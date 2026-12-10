@@ -1,0 +1,258 @@
+"""The runtime: following the entities, timers and the registry."""
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+
+from freezegun.api import FrozenDateTimeFactory
+from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+from custom_components.house_alarm.const import (
+    CONF_LOCK,
+    CONF_PERIMETER_SENSORS,
+    CONF_PERSONS,
+    DOMAIN,
+)
+from custom_components.house_alarm.engine import (
+    AlarmRaised,
+    Effect,
+    FaultReason,
+    FaultReported,
+    Mode,
+    Status,
+)
+from custom_components.house_alarm.runtime import HouseAlarm, ISSUE_MISSING
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
+
+from .conftest import (
+    DOOR,
+    LOCK,
+    MOTION,
+    PERSON_A,
+    SSID,
+    WIFI,
+    WINDOW_A,
+    WINDOW_B,
+    make_options,
+    setup_alarm,
+)
+
+GONE = "0123456789abcdef0123456789abcdef"
+
+
+async def _later(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, seconds: float
+) -> None:
+    freezer.tick(timedelta(seconds=seconds))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
+async def _set(hass: HomeAssistant, entity_id: str, state: str) -> None:
+    old = hass.states.get(entity_id)
+    hass.states.async_set(entity_id, state, old.attributes if old else None)
+    await hass.async_block_till_done()
+
+
+def _alarm(hass: HomeAssistant) -> HouseAlarm:
+    alarm: HouseAlarm = hass.config_entries.async_entries(DOMAIN)[0].runtime_data
+    return alarm
+
+
+async def test_locked_at_start_arms(
+    hass: HomeAssistant, house: dict[str, str], freezer: FrozenDateTimeFactory
+) -> None:
+    hass.states.async_set(LOCK, "locked")
+    await setup_alarm(hass, make_options(house))
+    alarm = _alarm(hass)
+    assert alarm.engine.status is Status.ARMING
+    await _later(hass, freezer, 31)
+    assert alarm.engine.status is Status.ARMED_AWAY
+
+
+async def test_lock_and_presence(
+    hass: HomeAssistant, house: dict[str, str], freezer: FrozenDateTimeFactory
+) -> None:
+    await setup_alarm(hass, make_options(house))
+    alarm = _alarm(hass)
+    await _set(hass, LOCK, "locked")
+    assert alarm.engine.status is Status.ARMING
+
+    # Someone comes home during the exit delay: armed home.
+    await _set(hass, PERSON_A, "home")
+    assert alarm.people_home() == ["Person A"]
+    await _later(hass, freezer, 31)
+    assert alarm.engine.status is Status.ARMED_HOME
+
+    await _set(hass, PERSON_A, "not_home")
+    assert alarm.engine.status is Status.ARMED_AWAY
+
+    # Locking and unlocking are transitions: wait for the result.
+    await _set(hass, LOCK, "unlocking")
+    assert alarm.engine.status is Status.ARMED_AWAY
+    await _set(hass, LOCK, "unlocked")
+    assert alarm.engine.status is Status.DISARMED
+
+
+async def test_wifi_presence(hass: HomeAssistant, house: dict[str, str]) -> None:
+    await setup_alarm(hass, make_options(house))
+    alarm = _alarm(hass)
+    assert alarm.engine.anyone_home is False
+    hass.states.async_set(WIFI, SSID, {"friendly_name": "Phone Wi-Fi"})
+    await hass.async_block_till_done()
+    assert alarm.engine.anyone_home is True
+    assert alarm.people_home() == ["Phone Wi-Fi"]
+    # Unknown counts as away.
+    await _set(hass, WIFI, "unknown")
+    assert alarm.engine.anyone_home is False
+
+
+async def test_sensors_raise_alarms(
+    hass: HomeAssistant, house: dict[str, str], freezer: FrozenDateTimeFactory
+) -> None:
+    await setup_alarm(hass, make_options(house))
+    alarm = _alarm(hass)
+    effects: list[Effect] = []
+    alarm.async_add_effect_listener(effects.append)
+
+    await _set(hass, LOCK, "locked")
+    await _later(hass, freezer, 31)
+    # The entry route starts the entry delay, the window raises the alarm.
+    await _set(hass, DOOR, "on")
+    assert alarm.engine.status is Status.PENDING
+    await _set(hass, WINDOW_A, "on")
+    assert alarm.engine.status is Status.TRIGGERED
+    raised = [effect for effect in effects if isinstance(effect, AlarmRaised)]
+    assert len(raised) == 1
+    # The entry route that started the delay comes first.
+    assert raised[0].incident.sensors == (house[DOOR], WINDOW_A)
+    assert raised[0].incident.mode is Mode.AWAY
+
+    alarm.acknowledge(None, "Person A")
+    await hass.async_block_till_done()
+    assert alarm.engine.incidents == {}
+    assert alarm.engine.display_status == "acknowledged"
+
+
+async def test_motion_and_unavailable_sensor(
+    hass: HomeAssistant, house: dict[str, str], freezer: FrozenDateTimeFactory
+) -> None:
+    await setup_alarm(hass, make_options(house))
+    alarm = _alarm(hass)
+    effects: list[Effect] = []
+    alarm.async_add_effect_listener(effects.append)
+    await _set(hass, LOCK, "locked")
+    await _later(hass, freezer, 31)
+
+    await _set(hass, MOTION, "unavailable")
+    await _later(hass, freezer, 5 * 60 + 1)
+    assert FaultReported(MOTION, FaultReason.UNAVAILABLE) in effects
+
+
+async def test_jammed_lock_is_a_fault(hass: HomeAssistant, house: dict[str, str]) -> None:
+    await setup_alarm(hass, make_options(house))
+    alarm = _alarm(hass)
+    effects: list[Effect] = []
+    remove = alarm.async_add_effect_listener(effects.append)
+    await _set(hass, LOCK, "jammed")
+    assert effects == [FaultReported(house[LOCK], FaultReason.JAMMED)]
+    remove()
+    await _set(hass, LOCK, "unlocked")
+    assert len(effects) == 1
+
+
+async def test_missing_entities_raise_an_issue(
+    hass: HomeAssistant, house: dict[str, str]
+) -> None:
+    options = make_options(
+        house,
+        **{
+            CONF_LOCK: "lock.test_gone",
+            CONF_PERSONS: ["person.test_gone"],
+            CONF_PERIMETER_SENSORS: [GONE, WINDOW_B],
+        },
+    )
+    entry = await setup_alarm(hass, options)
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_MISSING)
+    assert issue is not None
+    assert issue.translation_placeholders == {
+        "entities": f"{GONE}, lock.test_gone, person.test_gone"
+    }
+    # The panel still works without the lock.
+    assert entry.runtime_data.engine.status is Status.DISARMED
+
+    hass.states.async_set("lock.test_gone", "unlocked")
+    hass.states.async_set("person.test_gone", "not_home")
+    hass.config_entries.async_update_entry(
+        entry, options={**options, CONF_PERIMETER_SENSORS: [WINDOW_B]}
+    )
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_MISSING) is None
+
+
+async def test_renamed_entity_reloads(
+    hass: HomeAssistant, house: dict[str, str], freezer: FrozenDateTimeFactory
+) -> None:
+    entry = await setup_alarm(hass, make_options(house))
+    first = entry.runtime_data
+    registry = er.async_get(hass)
+
+    # A new name is not a new entity ID: nothing to do.
+    registry.async_update_entity(WINDOW_B, name="Renamed")
+    await hass.async_block_till_done()
+    assert entry.runtime_data is first
+
+    registry.async_update_entity(WINDOW_B, new_entity_id="binary_sensor.test_window_new")
+    hass.states.async_set("binary_sensor.test_window_new", "off")
+    await hass.async_block_till_done()
+    alarm = entry.runtime_data
+    assert alarm is not first
+    assert alarm.entity_id(house[WINDOW_B]) == "binary_sensor.test_window_new"
+
+    await _set(hass, LOCK, "locked")
+    await _later(hass, freezer, 31)
+    await _set(hass, "binary_sensor.test_window_new", "on")
+    assert alarm.engine.status is Status.TRIGGERED
+
+
+async def test_removed_entity_reloads_and_raises_an_issue(
+    hass: HomeAssistant, house: dict[str, str]
+) -> None:
+    entry = await setup_alarm(hass, make_options(house))
+    first = entry.runtime_data
+    er.async_get(hass).async_remove(WINDOW_B)
+    await hass.async_block_till_done()
+    alarm = entry.runtime_data
+    assert alarm is not first
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_MISSING)
+    assert issue is not None
+    # Named by the entity ID it had.
+    assert issue.translation_placeholders == {"entities": WINDOW_B}
+    assert alarm.entity_id(house[WINDOW_B]) == WINDOW_B
+
+
+async def test_actions(hass: HomeAssistant, house: dict[str, str]) -> None:
+    await setup_alarm(hass, make_options(house))
+    alarm = _alarm(hass)
+    calls: list[Any] = []
+    remove = alarm.async_add_listener(lambda: calls.append(None))
+
+    alarm.arm(Mode.HOME)
+    assert alarm.engine.status is Status.ARMED_HOME
+    assert alarm.engine.forced is True
+    alarm.trigger()
+    assert alarm.engine.status is Status.TRIGGERED
+    alarm.disarm()
+    assert alarm.engine.status is Status.DISARMED
+    alarm.set_siren_enabled(Mode.HOME, True)
+    assert alarm.engine.siren_enabled[Mode.HOME] is True
+    alarm.set_test_mode(True)
+    assert alarm.engine.test_mode_until is not None
+    alarm.set_test_mode(False)
+    assert alarm.engine.test_mode_until is None
+    assert len(calls) == 6
+    remove()
+    alarm.disarm()
+    assert len(calls) == 6

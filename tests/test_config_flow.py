@@ -453,7 +453,9 @@ async def test_options_code(hass: HomeAssistant, house: dict[str, str]) -> None:
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
     stored = entry.options[CONF_CODE_HASH]
-    assert "4711" not in stored
+    # Only the hash is stored (the random salt may contain any digits).
+    assert stored.startswith("pbkdf2_sha256$")
+    assert "4711" not in entry.options.values()
     assert check_code("4711", stored)
     assert entry.options[CONF_CODE_FORMAT] == "number"
 

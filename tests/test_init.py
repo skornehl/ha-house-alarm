@@ -6,10 +6,12 @@ from typing import Any
 from freezegun.api import FrozenDateTimeFactory
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
-from custom_components.house_alarm.const import DOMAIN
+from custom_components.house_alarm.const import CONF_LOCK, DOMAIN
 from custom_components.house_alarm.engine import Status
+from custom_components.house_alarm.runtime import ISSUE_MISSING
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
 
 from .conftest import LOCK, WINDOW_B, make_options, setup_alarm
 
@@ -72,10 +74,12 @@ async def test_unknown_storage_format_starts_fresh(
 async def test_removing_the_entry_deletes_the_state(
     hass: HomeAssistant, house: dict[str, str], hass_storage: dict[str, Any]
 ) -> None:
-    entry = await setup_alarm(hass, make_options(house))
+    entry = await setup_alarm(hass, make_options(house, **{CONF_LOCK: "lock.test_gone"}))
+    assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_MISSING) is not None
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert STORE_KEY in hass_storage
 
     await hass.config_entries.async_remove(entry.entry_id)
     await hass.async_block_till_done()
     assert STORE_KEY not in hass_storage
+    assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_MISSING) is None

@@ -11,8 +11,10 @@ from __future__ import annotations
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
 
-from .runtime import HouseAlarm, async_remove_store
+from .const import DOMAIN
+from .runtime import ISSUE_MISSING, HouseAlarm, async_remove_store
 
 type HouseAlarmConfigEntry = ConfigEntry[HouseAlarm]
 
@@ -46,5 +48,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: HouseAlarmConfigEntry) 
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: HouseAlarmConfigEntry) -> None:
-    """Delete the stored state."""
+    """Delete the stored state and the repair issue."""
     await async_remove_store(hass, entry.entry_id)
+    ir.async_delete_issue(hass, DOMAIN, ISSUE_MISSING)

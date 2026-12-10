@@ -113,7 +113,7 @@
           "water_max_duration": "Only when it also ends on its own.",
           "smoke_max_duration": "Only when it also ends on its own.",
           "fault_delay": "Short outages, for example during a restart, are not reported.",
-          "test_mode_duration": "So it is not forgotten."
+          "test_mode_duration": "0 keeps it on until you switch it off, for example while trying House Alarm next to existing automations. Otherwise it switches itself off so it is not forgotten."
         }
       },
       "push": {
@@ -297,6 +297,10 @@
     "test_mode": {
       "title": "House Alarm is in test mode",
       "description": "Until {ends}, alarms do not use the siren and their pushes are marked as test. Switch test mode off to end it earlier."
+    },
+    "test_mode_permanent": {
+      "title": "House Alarm is in test mode",
+      "description": "Until you switch test mode off, alarms do not use the siren and their pushes are marked as test."
     },
     "default_code": {
       "title": "A default code bypasses the House Alarm code",

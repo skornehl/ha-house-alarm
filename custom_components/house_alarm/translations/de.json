@@ -113,7 +113,7 @@
           "water_max_duration": "Nur, wenn er auch von selbst endet.",
           "smoke_max_duration": "Nur, wenn er auch von selbst endet.",
           "fault_delay": "Kurze Aussetzer, etwa bei einem Neustart, werden nicht gemeldet.",
-          "test_mode_duration": "Damit er nicht vergessen wird."
+          "test_mode_duration": "0 = bleibt an, bis du ihn ausschaltest, etwa während House Alarm neben bestehenden Automationen läuft. Sonst schaltet er sich ab, damit er nicht vergessen wird."
         }
       },
       "push": {
@@ -297,6 +297,10 @@
     "test_mode": {
       "title": "House Alarm ist im Testmodus",
       "description": "Bis {ends} nutzen Alarme keine Sirene und ihre Pushes sind als Test markiert. Den Testmodus ausschalten, um ihn früher zu beenden."
+    },
+    "test_mode_permanent": {
+      "title": "House Alarm ist im Testmodus",
+      "description": "Bis du den Testmodus ausschaltest, nutzen Alarme keine Sirene und ihre Pushes sind als Test markiert."
     },
     "default_code": {
       "title": "Ein Standardcode umgeht den House-Alarm-Code",

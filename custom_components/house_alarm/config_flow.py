@@ -245,7 +245,7 @@ ALARMS_SCHEMA = vol.Schema(
         vol.Required(CONF_SMOKE_END): _end_policy(),
         vol.Required(CONF_SMOKE_MAX_DURATION): _number(240, "min", 1),
         vol.Required(CONF_FAULT_DELAY): _number(60, "min", 1),
-        vol.Required(CONF_TEST_MODE_DURATION): _number(480, "min", 5),
+        vol.Required(CONF_TEST_MODE_DURATION): _number(480, "min"),
     }
 )
 

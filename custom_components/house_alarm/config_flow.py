@@ -16,25 +16,36 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
     OptionsFlowWithReload,
 )
+from homeassistant.components.siren.const import ATTR_AVAILABLE_TONES
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.selector import (
     BooleanSelector,
+    DeviceSelector,
+    DeviceSelectorConfig,
     EntitySelector,
     EntitySelectorConfig,
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
+    SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
     TextSelector,
     TextSelectorConfig,
+    TextSelectorType,
 )
 
+from .code import MIN_LENGTH, hash_code
 from .const import (
+    ACKNOWLEDGERS,
     CONF_AWAY_ENTRY_DELAY,
     CONF_AWAY_EXIT_DELAY,
+    CONF_CODE_FORMAT,
+    CONF_CODE_HASH,
+    CONF_CONFIRMATION,
+    CONF_CONFIRMATION_TIMEOUT,
     CONF_ENTRY_SENSORS,
     CONF_FAULT_DELAY,
     CONF_HOME_ENTRY_DELAY,
@@ -47,22 +58,32 @@ from .const import (
     CONF_PRESENCE_SOURCES,
     CONF_SMOKE_END,
     CONF_SMOKE_MAX_DURATION,
+    CONF_SIREN,
+    CONF_SIREN_TONE,
+    CONF_SIREN_VOLUME,
     CONF_SMOKE_SENSORS,
+    CONF_SMOKE_SIREN,
     CONF_STRICT_UNLOCK,
     CONF_TEST_MODE_DURATION,
     CONF_WATER_END,
     CONF_WATER_MAX_DURATION,
     CONF_WATER_SENSORS,
+    CONF_WATER_SIREN,
     DEFAULT_OPTIONS,
     DOMAIN,
+    RECIPIENTS,
     ROLE_OPTIONS,
+    SCRIPTS,
+    SIREN_DURATIONS,
+    TEXT_KEYS,
     TITLE,
 )
-from .engine import EndPolicy
+from .engine import EndPolicy, Kind
 from .helpers import resolve, stored_id, stored_ids
+from .texts import text
 
 # Options that hold one entity or a list of them.
-SINGLE_ENTITY = (CONF_LOCK,)
+SINGLE_ENTITY = (CONF_LOCK, CONF_SIREN, *SCRIPTS.values())
 ENTITY_LISTS = (CONF_PERSONS, CONF_PRESENCE_SOURCES, *ROLE_OPTIONS.values())
 NUMBERS = (
     CONF_HOME_EXIT_DELAY,
@@ -73,7 +94,13 @@ NUMBERS = (
     CONF_TEST_MODE_DURATION,
     CONF_WATER_MAX_DURATION,
     CONF_SMOKE_MAX_DURATION,
+    CONF_CONFIRMATION_TIMEOUT,
+    CONF_SIREN_VOLUME,
+    *SIREN_DURATIONS.values(),
 )
+TEXT_OPTIONS = tuple(f"{key}_{part}" for key in TEXT_KEYS for part in ("title", "message"))
+CONF_CODE = "code"
+CONF_REMOVE_CODE = "remove_code"
 
 
 def _entities(domain: str | list[str], device_class: list[str] | None = None) -> EntitySelector:
@@ -146,6 +173,71 @@ SENSORS_SCHEMA = vol.Schema(
     }
 )
 
+PHONES = DeviceSelector(DeviceSelectorConfig(integration="mobile_app", multiple=True))
+
+_PUSH_FIELDS: dict[vol.Marker, Any] = {
+    vol.Optional(key, default=[]): PHONES
+    for kind in Kind
+    for key in (RECIPIENTS[kind], ACKNOWLEDGERS[kind])
+}
+PUSH_SCHEMA = vol.Schema(
+    {
+        **_PUSH_FIELDS,
+        vol.Required(CONF_CONFIRMATION): BooleanSelector(),
+        vol.Required(CONF_CONFIRMATION_TIMEOUT): _number(600, "s", 15),
+    }
+)
+
+TEXTS_SCHEMA = vol.Schema(
+    {
+        vol.Optional(key): TextSelector(
+            TextSelectorConfig(multiline=key.endswith("_message"))
+        )
+        for key in TEXT_OPTIONS
+    }
+)
+
+CODE_SCHEMA = vol.Schema(
+    {
+        vol.Optional(CONF_CODE): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
+        vol.Optional(CONF_REMOVE_CODE, default=False): BooleanSelector(),
+    }
+)
+
+
+def _siren_schema(tones: list[SelectOptionDict]) -> vol.Schema:
+    fields: dict[vol.Marker, Any] = {
+        vol.Optional(CONF_SIREN): EntitySelector(EntitySelectorConfig(domain="siren")),
+        vol.Optional(CONF_SIREN_TONE): SelectSelector(
+            SelectSelectorConfig(
+                options=tones, custom_value=True, mode=SelectSelectorMode.DROPDOWN
+            )
+        ),
+        vol.Optional(CONF_SIREN_VOLUME): _number(100, "%"),
+    }
+    for kind in Kind:
+        fields[vol.Required(SIREN_DURATIONS[kind])] = _number(3600, "s", 1)
+    fields[vol.Required(CONF_WATER_SIREN)] = BooleanSelector()
+    fields[vol.Required(CONF_SMOKE_SIREN)] = BooleanSelector()
+    for kind in Kind:
+        fields[vol.Optional(SCRIPTS[kind])] = EntitySelector(
+            EntitySelectorConfig(domain="script")
+        )
+    return vol.Schema(fields)
+
+
+def _tones(hass: HomeAssistant, siren: str | None) -> list[SelectOptionDict] | None:
+    """Return the tones of a siren, or None if it does not list any."""
+    state = hass.states.get(siren) if siren else None
+    tones = state.attributes.get(ATTR_AVAILABLE_TONES) if state else None
+    if isinstance(tones, dict):
+        # By name: the siren turns a name into its own key, but not "2" into 2.
+        return [SelectOptionDict(value=str(name), label=str(name)) for name in tones.values()]
+    if isinstance(tones, list):
+        return [SelectOptionDict(value=str(tone), label=str(tone)) for tone in tones]
+    return None
+
+
 ALARMS_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_WATER_END): _end_policy(),
@@ -185,11 +277,25 @@ def _to_options(hass: HomeAssistant, user_input: Mapping[str, Any]) -> dict[str,
     return options
 
 
+def _check_push(user_input: Mapping[str, Any]) -> dict[str, str]:
+    """Only recipients of a kind can acknowledge it (they get the button)."""
+    for kind in Kind:
+        if not set(user_input.get(ACKNOWLEDGERS[kind], [])) <= set(
+            user_input.get(RECIPIENTS[kind], [])
+        ):
+            return {"base": "acknowledger_not_recipient"}
+    return {}
+
+
 def _to_form(hass: HomeAssistant, options: Mapping[str, Any]) -> dict[str, Any]:
-    """Show stored entities by their current entity IDs."""
+    """Show stored entities by their current entity IDs and the default texts."""
     registry = er.async_get(hass)
     shown = {**DEFAULT_OPTIONS, **options}
-    shown[CONF_LOCK] = resolve(registry, shown[CONF_LOCK])
+    for key in SINGLE_ENTITY:
+        if shown.get(key):
+            shown[key] = resolve(registry, shown[key])
+    for key in TEXT_OPTIONS:
+        shown.setdefault(key, text(hass, key))
     for key in ENTITY_LISTS:
         shown[key] = [
             entity_id for stored in shown[key] if (entity_id := resolve(registry, stored))
@@ -232,7 +338,10 @@ class HouseAlarmOptionsFlow(OptionsFlowWithReload):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Pick a section."""
-        return self.async_show_menu(step_id="init", menu_options=["general", "sensors", "alarms"])
+        return self.async_show_menu(
+            step_id="init",
+            menu_options=["general", "sensors", "alarms", "push", "siren", "texts", "code"],
+        )
 
     async def async_step_general(
         self, user_input: dict[str, Any] | None = None
@@ -252,20 +361,94 @@ class HouseAlarmOptionsFlow(OptionsFlowWithReload):
         """How water and smoke alarms end, fault and test mode times."""
         return self._step("alarms", ALARMS_SCHEMA, user_input)
 
+    async def async_step_push(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Which phones get which alarms and may acknowledge them."""
+        return self._step("push", PUSH_SCHEMA, user_input, _check_push)
+
+    async def async_step_siren(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Siren, tone, durations and a script per kind."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            tones = _tones(self.hass, user_input.get(CONF_SIREN))
+            tone = user_input.get(CONF_SIREN_TONE)
+            if tone and tones is not None and tone not in [t["value"] for t in tones]:
+                errors = {CONF_SIREN_TONE: "unknown_tone"}
+            else:
+                return self._save(_siren_schema([]), user_input)
+            siren = user_input.get(CONF_SIREN)
+            suggested: Mapping[str, Any] = user_input
+        else:
+            suggested = _to_form(self.hass, self.config_entry.options)
+            siren = suggested.get(CONF_SIREN)
+        schema = _siren_schema(_tones(self.hass, siren) or [])
+        return self.async_show_form(
+            step_id="siren",
+            data_schema=self.add_suggested_values_to_schema(schema, suggested),
+            errors=errors,
+        )
+
+    async def async_step_texts(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """The alarm texts; a text left as it is follows the built-in one."""
+        if user_input is not None:
+            user_input = {
+                key: value
+                for key, value in user_input.items()
+                if value.strip() and value != text(self.hass, key)
+            }
+        # Shown as they are in the description.
+        placeholders = {key: f"{{{key}}}" for key in ("room", "sensor", "time", "people")}
+        return self._step("texts", TEXTS_SCHEMA, user_input, placeholders=placeholders)
+
+    async def async_step_code(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Set, change or remove the code for disarming and acknowledging."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            options = dict(self.config_entry.options)
+            code = user_input.get(CONF_CODE, "")
+            if user_input[CONF_REMOVE_CODE]:
+                options.pop(CONF_CODE_HASH, None)
+                options.pop(CONF_CODE_FORMAT, None)
+                return self.async_create_entry(data=options)
+            if not code:
+                # Nothing entered: keep what is set.
+                return self.async_create_entry(data=options)
+            if len(code) < MIN_LENGTH:
+                errors = {CONF_CODE: "code_too_short"}
+            else:
+                options[CONF_CODE_HASH] = await self.hass.async_add_executor_job(
+                    hash_code, code
+                )
+                options[CONF_CODE_FORMAT] = "number" if code.isdigit() else "text"
+                return self.async_create_entry(data=options)
+        return self.async_show_form(
+            step_id="code",
+            data_schema=CODE_SCHEMA,
+            errors=errors,
+            description_placeholders={"min_length": str(MIN_LENGTH)},
+        )
+
     def _step(
         self,
         step_id: str,
         schema: vol.Schema,
         user_input: dict[str, Any] | None,
         check: Callable[[Mapping[str, Any]], dict[str, str]] | None = None,
+        *,
+        placeholders: dict[str, str] | None = None,
     ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
             errors = check(user_input) if check else {}
             if not errors:
-                return self.async_create_entry(
-                    data={**self.config_entry.options, **_to_options(self.hass, user_input)}
-                )
+                return self._save(schema, user_input)
             suggested: Mapping[str, Any] = user_input
         else:
             suggested = _to_form(self.hass, self.config_entry.options)
@@ -273,4 +456,14 @@ class HouseAlarmOptionsFlow(OptionsFlowWithReload):
             step_id=step_id,
             data_schema=self.add_suggested_values_to_schema(schema, suggested),
             errors=errors,
+            description_placeholders=placeholders,
         )
+
+    def _save(self, schema: vol.Schema, user_input: Mapping[str, Any]) -> ConfigFlowResult:
+        """Replace the options of this step; a field left empty is removed."""
+        options = {
+            key: value
+            for key, value in self.config_entry.options.items()
+            if key not in {str(field) for field in schema.schema}
+        }
+        return self.async_create_entry(data={**options, **_to_options(self.hass, user_input)})

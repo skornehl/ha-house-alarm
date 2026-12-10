@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Final
 
-from .engine import EndPolicy, Role
+from .engine import EndPolicy, Kind, Role
 
 DOMAIN: Final = "house_alarm"
 TITLE: Final = "House Alarm"
@@ -34,6 +34,55 @@ CONF_SMOKE_END: Final = "smoke_end"
 CONF_SMOKE_MAX_DURATION: Final = "smoke_max_duration"
 CONF_WATER_SIREN: Final = "water_siren"
 CONF_SMOKE_SIREN: Final = "smoke_siren"
+# Push: mobile_app devices (device registry IDs) per kind; who may acknowledge
+# (empty: every recipient of the kind).
+CONF_INTRUSION_RECIPIENTS: Final = "intrusion_recipients"
+CONF_WATER_RECIPIENTS: Final = "water_recipients"
+CONF_SMOKE_RECIPIENTS: Final = "smoke_recipients"
+CONF_INTRUSION_ACKNOWLEDGERS: Final = "intrusion_acknowledgers"
+CONF_WATER_ACKNOWLEDGERS: Final = "water_acknowledgers"
+CONF_SMOKE_ACKNOWLEDGERS: Final = "smoke_acknowledgers"
+# Android delivery receipts; seconds to wait for one.
+CONF_CONFIRMATION: Final = "confirmation"
+CONF_CONFIRMATION_TIMEOUT: Final = "confirmation_timeout"
+# Siren (durations in seconds, volume in percent) and a script per kind.
+CONF_SIREN: Final = "siren"
+CONF_SIREN_TONE: Final = "siren_tone"
+CONF_SIREN_VOLUME: Final = "siren_volume"
+CONF_INTRUSION_SIREN_DURATION: Final = "intrusion_siren_duration"
+CONF_WATER_SIREN_DURATION: Final = "water_siren_duration"
+CONF_SMOKE_SIREN_DURATION: Final = "smoke_siren_duration"
+CONF_INTRUSION_SCRIPT: Final = "intrusion_script"
+CONF_WATER_SCRIPT: Final = "water_script"
+CONF_SMOKE_SCRIPT: Final = "smoke_script"
+# Panel code: salted PBKDF2 hash (see code.py), never the code itself, and
+# whether it is a number (for the keypad).
+CONF_CODE_HASH: Final = "code_hash"
+CONF_CODE_FORMAT: Final = "code_format"
+
+RECIPIENTS: Final[dict[Kind, str]] = {
+    Kind.INTRUSION: CONF_INTRUSION_RECIPIENTS,
+    Kind.WATER: CONF_WATER_RECIPIENTS,
+    Kind.SMOKE: CONF_SMOKE_RECIPIENTS,
+}
+ACKNOWLEDGERS: Final[dict[Kind, str]] = {
+    Kind.INTRUSION: CONF_INTRUSION_ACKNOWLEDGERS,
+    Kind.WATER: CONF_WATER_ACKNOWLEDGERS,
+    Kind.SMOKE: CONF_SMOKE_ACKNOWLEDGERS,
+}
+SIREN_DURATIONS: Final[dict[Kind, str]] = {
+    Kind.INTRUSION: CONF_INTRUSION_SIREN_DURATION,
+    Kind.WATER: CONF_WATER_SIREN_DURATION,
+    Kind.SMOKE: CONF_SMOKE_SIREN_DURATION,
+}
+SCRIPTS: Final[dict[Kind, str]] = {
+    Kind.INTRUSION: CONF_INTRUSION_SCRIPT,
+    Kind.WATER: CONF_WATER_SCRIPT,
+    Kind.SMOKE: CONF_SMOKE_SCRIPT,
+}
+# Push texts that can be changed: "<key>_title" and "<key>_message".
+TEXT_KEYS: Final = ("intrusion_home", "intrusion_away", "water", "smoke")
+TEST_SIREN_DURATION: Final = 15
 
 ROLE_OPTIONS: Final[dict[Role, str]] = {
     Role.ENTRY: CONF_ENTRY_SENSORS,
@@ -65,7 +114,25 @@ DEFAULT_OPTIONS: Final[dict[str, Any]] = {
     CONF_SMOKE_MAX_DURATION: 15,
     CONF_WATER_SIREN: True,
     CONF_SMOKE_SIREN: True,
+    CONF_INTRUSION_RECIPIENTS: [],
+    CONF_WATER_RECIPIENTS: [],
+    CONF_SMOKE_RECIPIENTS: [],
+    CONF_INTRUSION_ACKNOWLEDGERS: [],
+    CONF_WATER_ACKNOWLEDGERS: [],
+    CONF_SMOKE_ACKNOWLEDGERS: [],
+    CONF_CONFIRMATION: False,
+    CONF_CONFIRMATION_TIMEOUT: 60,
+    CONF_INTRUSION_SIREN_DURATION: 180,
+    CONF_WATER_SIREN_DURATION: 180,
+    CONF_SMOKE_SIREN_DURATION: 900,
 }
+
+# Bus events for automations.
+EVENT_TRIGGERED: Final = f"{DOMAIN}_triggered"
+EVENT_ACKNOWLEDGED: Final = f"{DOMAIN}_acknowledged"
+EVENT_ENDED: Final = f"{DOMAIN}_ended"
+EVENT_OPEN_SENSORS: Final = f"{DOMAIN}_open_sensors"
+EVENT_FAULT: Final = f"{DOMAIN}_fault"
 
 # Panel states plus "acknowledged" (armed again after an alarm).
 STATUS_OPTIONS: Final = [

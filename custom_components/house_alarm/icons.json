@@ -64,6 +64,19 @@
           "on": "mdi:test-tube"
         }
       }
+    },
+    "button": {
+      "test_alarm": {
+        "default": "mdi:bell-ring-outline"
+      }
+    }
+  },
+  "services": {
+    "acknowledge": {
+      "service": "mdi:bell-off"
+    },
+    "test_alarm": {
+      "service": "mdi:bell-ring-outline"
     }
   }
 }

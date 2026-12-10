@@ -1,0 +1,25 @@
+acknowledge:
+  fields:
+    code:
+      required: false
+      selector:
+        text:
+          type: password
+test_alarm:
+  fields:
+    kind:
+      required: true
+      default: intrusion_home
+      selector:
+        select:
+          translation_key: test_kind
+          options:
+            - intrusion_home
+            - intrusion_away
+            - water
+            - smoke
+    siren:
+      required: false
+      default: false
+      selector:
+        boolean:

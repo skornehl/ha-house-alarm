@@ -32,7 +32,11 @@
         "menu_options": {
           "general": "Lock, presence and delays",
           "sensors": "Sensors",
-          "alarms": "Water, smoke, faults and test mode"
+          "alarms": "Water, smoke, faults and test mode",
+          "push": "Push notifications",
+          "siren": "Siren and scripts",
+          "texts": "Push texts",
+          "code": "Code"
         }
       },
       "general": {
@@ -94,10 +98,80 @@
           "fault_delay": "Short outages, for example during a restart, are not reported.",
           "test_mode_duration": "So it is not forgotten."
         }
+      },
+      "push": {
+        "title": "Push notifications",
+        "description": "Phones with the companion app get the alarm push with an \"Alarm off\" button. It stops the siren and takes the push away, but leaves the alarm armed. Swiping the push away sends it again.",
+        "data": {
+          "intrusion_recipients": "Phones for break-in alarms",
+          "intrusion_acknowledgers": "May acknowledge break-in alarms",
+          "water_recipients": "Phones for water alarms",
+          "water_acknowledgers": "May acknowledge water alarms",
+          "smoke_recipients": "Phones for smoke alarms",
+          "smoke_acknowledgers": "May acknowledge smoke alarms",
+          "confirmation": "Ask Android phones for a delivery receipt",
+          "confirmation_timeout": "Send again without a receipt after"
+        },
+        "data_description": {
+          "intrusion_acknowledgers": "Empty: every phone that gets the alarm.",
+          "water_acknowledgers": "Empty: every phone that gets the alarm.",
+          "smoke_acknowledgers": "Empty: every phone that gets the alarm.",
+          "confirmation": "An alarm push without a receipt is sent again, at most twice. iPhones send no receipts and are left out."
+        }
+      },
+      "siren": {
+        "title": "Siren and scripts",
+        "data": {
+          "siren": "Siren",
+          "siren_tone": "Tone",
+          "siren_volume": "Volume",
+          "intrusion_siren_duration": "Siren duration for break-in alarms",
+          "water_siren_duration": "Siren duration for water alarms",
+          "smoke_siren_duration": "Siren duration for smoke alarms",
+          "water_siren": "Siren for water alarms",
+          "smoke_siren": "Siren for smoke alarms",
+          "intrusion_script": "Script for break-in alarms",
+          "water_script": "Script for water alarms",
+          "smoke_script": "Script for smoke alarms"
+        },
+        "data_description": {
+          "siren_tone": "Only if the siren has tones.",
+          "siren_volume": "Only if the siren can set its volume.",
+          "intrusion_siren_duration": "Whether break-in alarms use the siren is switched per mode with the siren switches. A test alarm with siren runs for 15 seconds.",
+          "intrusion_script": "Started when the alarm goes off, with the alarm's data as variables (incident, kind, mode, test, entity_id, sensor, room, sensors, people, started). It can stop when the alarm binary sensor turns off."
+        }
+      },
+      "texts": {
+        "title": "Push texts",
+        "description": "Placeholders: {room}, {sensor}, {time}, {people}. A text left as it is follows the built-in one (also when the language changes); an empty one goes back to it.",
+        "data": {
+          "intrusion_home_title": "Break-in, someone at home: title",
+          "intrusion_home_message": "Break-in, someone at home: text",
+          "intrusion_away_title": "Break-in, nobody at home: title",
+          "intrusion_away_message": "Break-in, nobody at home: text",
+          "water_title": "Water: title",
+          "water_message": "Water: text",
+          "smoke_title": "Smoke: title",
+          "smoke_message": "Smoke: text"
+        }
+      },
+      "code": {
+        "title": "Code",
+        "description": "With a code, disarming on the panel and the acknowledge action need it. Locking and unlocking the door and the push button do not. Only a salted hash is kept. After 3 wrong codes it is locked for a minute.",
+        "data": {
+          "code": "New code",
+          "remove_code": "Remove the code"
+        },
+        "data_description": {
+          "code": "At least {min_length} characters; digits only show a keypad. Empty keeps the current code."
+        }
       }
     },
     "error": {
-      "duplicate_sensor": "A sensor can only be in one list."
+      "duplicate_sensor": "A sensor can only be in one list.",
+      "acknowledger_not_recipient": "Only phones that get an alarm can acknowledge it.",
+      "unknown_tone": "The siren does not know this tone.",
+      "code_too_short": "The code is too short."
     }
   },
   "selector": {
@@ -105,6 +179,14 @@
       "options": {
         "button": "Only with the button",
         "auto": "Also on its own when no sensor detects any more"
+      }
+    },
+    "test_kind": {
+      "options": {
+        "intrusion_home": "Break-in, someone at home",
+        "intrusion_away": "Break-in, nobody at home",
+        "water": "Water",
+        "smoke": "Smoke"
       }
     }
   },
@@ -183,12 +265,65 @@
           }
         }
       }
+    },
+    "button": {
+      "test_alarm": {
+        "name": "Test alarm"
+      }
     }
   },
   "issues": {
     "missing_entities": {
       "title": "House Alarm misses entities",
       "description": "These configured entities do not exist any more: {entities}. Until they are replaced, House Alarm does not watch them. Open the House Alarm options and pick them again (for example after moving devices to another integration)."
+    },
+    "test_mode": {
+      "title": "House Alarm is in test mode",
+      "description": "Until {ends}, alarms do not use the siren and their pushes are marked as test. Switch test mode off to end it earlier."
+    },
+    "default_code": {
+      "title": "A default code bypasses the House Alarm code",
+      "description": "{entity_id} has a default code in its entity settings. Home Assistant fills it in whenever disarming comes without a code, so anyone can disarm without knowing the code. Remove the default code in the entity settings of the panel."
+    }
+  },
+  "exceptions": {
+    "invalid_code": {
+      "message": "The code is wrong."
+    },
+    "code_required": {
+      "message": "The code is needed."
+    },
+    "code_locked": {
+      "message": "The code was wrong too often. Try again in a minute."
+    },
+    "not_loaded": {
+      "message": "House Alarm is not set up or not loaded."
+    }
+  },
+  "services": {
+    "acknowledge": {
+      "name": "Acknowledge",
+      "description": "Acknowledges every active alarm: the siren stops and the pushes go away. The alarm stays armed.",
+      "fields": {
+        "code": {
+          "name": "Code",
+          "description": "Needed if a code is set."
+        }
+      }
+    },
+    "test_alarm": {
+      "name": "Test alarm",
+      "description": "Raises a test alarm: push (marked as test), hook script and, if asked for, the siren for 15 seconds. It does not change the alarm state.",
+      "fields": {
+        "kind": {
+          "name": "Kind",
+          "description": "Which alarm to test."
+        },
+        "siren": {
+          "name": "Siren",
+          "description": "Let the siren sound for 15 seconds."
+        }
+      }
     }
   }
 }

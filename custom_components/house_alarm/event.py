@@ -10,7 +10,6 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import HouseAlarmConfigEntry
 from .engine import AlarmAcknowledged, AlarmEnded, AlarmRaised, Effect
 from .entity import HouseAlarmEntity
-from .helpers import describe
 from .runtime import HouseAlarm
 
 PARALLEL_UPDATES = 0
@@ -45,16 +44,7 @@ class AlarmEvent(HouseAlarmEntity, EventEntity):
     def _on_effect(self, effect: Effect) -> None:
         if isinstance(effect, AlarmRaised):
             incident = effect.incident
-            attributes: dict[str, Any] = {
-                "incident": incident.id,
-                "kind": incident.kind.value,
-                "mode": incident.mode.value if incident.mode else None,
-                "test": incident.test,
-            }
-            if incident.sensors:
-                entity_id = self._alarm.entity_id(incident.sensors[0])
-                place = describe(self.hass, entity_id)
-                attributes |= {"entity_id": entity_id, "room": place.room, "sensor": place.name}
+            attributes: dict[str, Any] = self._alarm.incident_values(incident, for_event=True)
             event_type = "test" if incident.detached else incident.kind.value
         elif isinstance(effect, AlarmAcknowledged):
             event_type = "acknowledged"

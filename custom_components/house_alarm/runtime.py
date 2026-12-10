@@ -7,11 +7,13 @@ whoever listens (entities now; push, siren and hooks build on this).
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 import logging
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.event import (
     EventStateChangedData,
@@ -23,7 +25,9 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from .code import check_code
 from .const import (
+    CONF_CODE_HASH,
     CONF_HOME_SSIDS,
     CONF_LOCK,
     CONF_PERSONS,
@@ -31,8 +35,9 @@ from .const import (
     DOMAIN,
     ROLE_OPTIONS,
 )
-from .engine import STORAGE_FORMAT, Effect, Engine, Mode
+from .engine import STORAGE_FORMAT, Effect, Engine, Incident, Kind, Mode
 from .helpers import (
+    describe,
     engine_config,
     is_present,
     lock_state,
@@ -40,6 +45,9 @@ from .helpers import (
     resolve,
     sensor_state,
 )
+from .outputs import Outputs
+from .push import Pusher
+from .texts import text
 
 if TYPE_CHECKING:
     from . import HouseAlarmConfigEntry
@@ -48,6 +56,19 @@ _LOGGER = logging.getLogger(__name__)
 
 STORAGE_VERSION = 1
 ISSUE_MISSING = "missing_entities"
+ISSUE_TEST_MODE = "test_mode"
+# Wrong codes in a row before the code is locked, and for how long.
+CODE_ATTEMPTS = 3
+CODE_LOCK_TIME = timedelta(seconds=60)
+
+
+@dataclass(frozen=True, slots=True)
+class AckSource:
+    """Who acknowledges, while the acknowledgement is handled."""
+
+    by: str | None
+    user_id: str | None = None
+    device_id: str | None = None
 
 
 def _store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
@@ -79,6 +100,15 @@ class HouseAlarm:
         self._effect_listeners: list[Callable[[Effect], None]] = []
         self._unsubs: list[CALLBACK_TYPE] = []
         self._timer: CALLBACK_TYPE | None = None
+        self.push = Pusher(self)
+        self.outputs = Outputs(self)
+        # Set while an acknowledgement is handled (for the push and the event).
+        self.ack_source: AckSource | None = None
+        self._code_failures = 0
+        self._code_locked_until: datetime | None = None
+        # End of test mode as the repair issue shows it; unset before the first check.
+        self._test_mode_issue: datetime | None = None
+        self._test_mode_issue_known = False
 
     # Lifecycle
 
@@ -97,6 +127,8 @@ class HouseAlarm:
         Waiting for the start keeps half-loaded integrations (persons not yet
         restored, sensors not yet there) from flipping the alarm.
         """
+        self.push.async_start()
+        self.outputs.async_start()
         self._unsubs.append(async_at_started(self.hass, self._async_started))
 
     async def _async_started(self, _hass: HomeAssistant) -> None:
@@ -162,6 +194,11 @@ class HouseAlarm:
         if self._timer is not None:
             self._timer()
             self._timer = None
+        self.push.async_stop()
+        self.outputs.async_stop()
+        # Nothing runs in test mode any more; shown again after a reload.
+        ir.async_delete_issue(self.hass, DOMAIN, ISSUE_TEST_MODE)
+        self._test_mode_issue_known = False
 
     async def async_save_now(self) -> None:
         """Write the state at once (unload)."""
@@ -201,9 +238,49 @@ class HouseAlarm:
         self._handle(self.engine.trigger(dt_util.utcnow()))
 
     @callback
-    def acknowledge(self, incident_id: str | None, by: str | None) -> None:
-        """Acknowledge one alarm or all."""
-        self._handle(self.engine.acknowledge(incident_id, by, dt_util.utcnow()))
+    def acknowledge(
+        self,
+        incident_id: str | None,
+        by: str | None,
+        *,
+        user_id: str | None = None,
+        device_id: str | None = None,
+    ) -> None:
+        """Acknowledge one alarm or all: siren off, push away, still armed."""
+        self.ack_source = AckSource(by, user_id, device_id)
+        try:
+            self._handle(self.engine.acknowledge(incident_id, by, dt_util.utcnow()))
+        finally:
+            self.ack_source = None
+
+    @callback
+    def test_alarm(self, kind: Kind, mode: Mode | None, siren: bool) -> None:
+        """Raise a test alarm: push, siren (if asked for) and hook only."""
+        self._handle(self.engine.test_alarm(kind, mode, siren, dt_util.utcnow()))
+
+    async def async_check_code(self, code: str | None) -> None:
+        """Raise unless the code is right (or none is set).
+
+        After three wrong codes the code is locked for a minute and the
+        intrusion recipients get a push.
+        """
+        stored = self.entry.options.get(CONF_CODE_HASH)
+        if not stored:
+            return
+        now = dt_util.utcnow()
+        if self._code_locked_until is not None and now < self._code_locked_until:
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="code_locked")
+        if not code:
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="code_required")
+        if await self.hass.async_add_executor_job(check_code, code, stored):
+            self._code_failures = 0
+            return
+        self._code_failures += 1
+        if self._code_failures >= CODE_ATTEMPTS:
+            self._code_failures = 0
+            self._code_locked_until = now + CODE_LOCK_TIME
+            self.push.send_code_locked()
+        raise ServiceValidationError(translation_domain=DOMAIN, translation_key="invalid_code")
 
     @callback
     def set_siren_enabled(self, mode: Mode, enabled: bool) -> None:
@@ -222,6 +299,40 @@ class HouseAlarm:
     def entity_id(self, stored: str) -> str:
         """Return the entity ID of a stored reference (or the reference)."""
         return resolve(er.async_get(self.hass), stored) or self._known.get(stored, stored)
+
+    def incident_values(
+        self, incident: Incident, *, for_event: bool = False
+    ) -> dict[str, Any]:
+        """Return what is known about an alarm.
+
+        For texts: room, sensor, time and people as words. For events and
+        hook scripts: IDs, the first sensor, all sensors and the people.
+        """
+        entity_ids = [self.entity_id(stored) for stored in incident.sensors]
+        places = [describe(self.hass, entity_id) for entity_id in entity_ids]
+        people = self.people_home()
+        if for_event:
+            first = places[0] if places else None
+            return {
+                "incident": incident.id,
+                "kind": incident.kind.value,
+                "mode": incident.mode.value if incident.mode else None,
+                "test": incident.test,
+                "manual": incident.manual,
+                "entity_id": entity_ids[0] if entity_ids else None,
+                "sensor": first.name if first else None,
+                "room": first.room if first else None,
+                "sensors": entity_ids,
+                "people": people,
+                "started": incident.started.isoformat(),
+            }
+        rooms = list(dict.fromkeys(place.room for place in places if place.room))
+        return {
+            "room": ", ".join(rooms) or text(self.hass, "unknown_room"),
+            "sensor": ", ".join(place.name for place in places) or text(self.hass, "manual"),
+            "time": dt_util.as_local(incident.started).strftime("%H:%M"),
+            "people": ", ".join(people) or text(self.hass, "nobody"),
+        }
 
     def people_home(self) -> list[str]:
         """Return the names of the presence sources that say "at home"."""
@@ -281,11 +392,34 @@ class HouseAlarm:
             self._timer = None
         if (deadline := self.engine.next_deadline()) is not None:
             self._timer = async_track_point_in_utc_time(self.hass, self._on_timer, deadline)
+        self._update_test_mode_issue()
         for listener in list(self._listeners):
             listener()
 
     def _data(self) -> dict[str, Any]:
         return {"engine": self.engine.as_dict(), "known": self._known}
+
+    def _update_test_mode_issue(self) -> None:
+        until = self.engine.test_mode_until
+        shown = until if self.engine.test_mode(dt_util.utcnow()) else None
+        if self._test_mode_issue_known and shown == self._test_mode_issue:
+            return
+        self._test_mode_issue_known = True
+        self._test_mode_issue = shown
+        if shown is not None:
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                ISSUE_TEST_MODE,
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key=ISSUE_TEST_MODE,
+                translation_placeholders={
+                    "ends": dt_util.as_local(shown).strftime("%H:%M")
+                },
+            )
+        else:
+            ir.async_delete_issue(self.hass, DOMAIN, ISSUE_TEST_MODE)
 
     def _update_missing_issue(self, missing: list[str]) -> None:
         if missing:

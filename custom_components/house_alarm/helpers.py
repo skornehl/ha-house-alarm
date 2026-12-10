@@ -1,0 +1,179 @@
+"""Entity references, names, presence and the engine configuration."""
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import Any
+
+from homeassistant.const import STATE_HOME, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.core import HomeAssistant, State
+from homeassistant.helpers import (
+    area_registry as ar,
+    device_registry as dr,
+    entity_registry as er,
+)
+
+from .const import (
+    CONF_AWAY_ENTRY_DELAY,
+    CONF_AWAY_EXIT_DELAY,
+    CONF_FAULT_DELAY,
+    CONF_HOME_ENTRY_DELAY,
+    CONF_HOME_EXIT_DELAY,
+    CONF_LOCK,
+    CONF_SMOKE_END,
+    CONF_SMOKE_MAX_DURATION,
+    CONF_SMOKE_SIREN,
+    CONF_STRICT_UNLOCK,
+    CONF_TEST_MODE_DURATION,
+    CONF_WATER_END,
+    CONF_WATER_MAX_DURATION,
+    CONF_WATER_SIREN,
+    DEFAULT_OPTIONS,
+    ROLE_OPTIONS,
+)
+from .engine import (
+    EndPolicy,
+    EngineConfig,
+    Kind,
+    KindSettings,
+    LockState,
+    ModeSettings,
+    Role,
+    SensorState,
+)
+
+LOCK_STATES: Mapping[str, LockState] = {
+    "locked": LockState.LOCKED,
+    "unlocked": LockState.UNLOCKED,
+    # Unlatched: the door can be opened.
+    "open": LockState.UNLOCKED,
+    "jammed": LockState.JAMMED,
+    STATE_UNAVAILABLE: LockState.UNAVAILABLE,
+    STATE_UNKNOWN: LockState.UNAVAILABLE,
+}
+
+
+def option(options: Mapping[str, Any], key: str) -> Any:
+    """Return an option or its default."""
+    return options.get(key, DEFAULT_OPTIONS.get(key))
+
+
+def stored_id(registry: er.EntityRegistry, entity_id: str) -> str:
+    """Return the registry ID of an entity, or the entity ID if it has none."""
+    entry = registry.async_get(entity_id)
+    return entry.id if entry is not None else entity_id
+
+
+def stored_ids(registry: er.EntityRegistry, entity_ids: Iterable[str]) -> list[str]:
+    """Return the registry IDs of entities (see ``stored_id``)."""
+    return [stored_id(registry, entity_id) for entity_id in entity_ids]
+
+
+def resolve(registry: er.EntityRegistry, stored: str) -> str | None:
+    """Return the current entity ID of a stored reference."""
+    return er.async_resolve_entity_id(registry, stored)
+
+
+def lock_state(state: State | None) -> LockState | None:
+    """Map a lock state; ``None`` for locking/unlocking (wait for the result)."""
+    if state is None:
+        return LockState.UNAVAILABLE
+    return LOCK_STATES.get(state.state)
+
+
+def sensor_state(state: State | None) -> SensorState:
+    """Map a binary sensor state."""
+    if state is None or state.state not in ("on", "off"):
+        return SensorState.UNAVAILABLE
+    return SensorState.OPEN if state.state == STATE_ON else SensorState.CLOSED
+
+
+def is_present(state: State | None, home_ssids: Iterable[str]) -> bool:
+    """Return whether a person or another presence source says "at home".
+
+    Unknown and unavailable count as away.
+    """
+    if state is None:
+        return False
+    if state.domain in ("person", "device_tracker"):
+        return state.state == STATE_HOME
+    if state.domain == "binary_sensor":
+        return state.state == STATE_ON
+    # A Wi-Fi sensor of the companion app: connected to a home network.
+    return state.state in set(home_ssids)
+
+
+@dataclass(frozen=True, slots=True)
+class Place:
+    """Where an entity is and what it is called, for texts."""
+
+    room: str | None
+    name: str
+
+
+def describe(hass: HomeAssistant, entity_id: str) -> Place:
+    """Return the room and the name of an entity.
+
+    The room is the area of the entity, else the one of its device. The name is
+    the device name (what people call the window), else the entity's name.
+    """
+    entry = er.async_get(hass).async_get(entity_id)
+    device = None
+    if entry is not None and entry.device_id:
+        device = dr.async_get(hass).async_get(entry.device_id)
+    area_id = (entry.area_id if entry else None) or (device.area_id if device else None)
+    area = ar.async_get(hass).async_get_area(area_id) if area_id else None
+    if device is not None:
+        name = device.name_by_user or device.name or entity_id
+    elif (state := hass.states.get(entity_id)) is not None:
+        name = state.name
+    else:
+        name = entity_id
+    return Place(area.name if area else None, name)
+
+
+def engine_config(hass: HomeAssistant, options: Mapping[str, Any]) -> EngineConfig:
+    """Build the engine configuration from the options.
+
+    Sensors are keyed by their stored reference, so renaming them does not
+    lose their state.
+    """
+    registry = er.async_get(hass)
+    sensors: dict[str, Role] = {}
+    groups: dict[str, str] = {}
+    for role, key in ROLE_OPTIONS.items():
+        for stored in option(options, key):
+            sensors[stored] = role
+            entity_id = resolve(registry, stored)
+            entry = registry.async_get(entity_id) if entity_id else None
+            if entry is not None and entry.device_id:
+                groups[stored] = entry.device_id
+    return EngineConfig(
+        sensors=sensors,
+        lock=options[CONF_LOCK],
+        groups=groups,
+        home=ModeSettings(
+            exit_delay=timedelta(seconds=option(options, CONF_HOME_EXIT_DELAY)),
+            entry_delay=timedelta(seconds=option(options, CONF_HOME_ENTRY_DELAY)),
+        ),
+        away=ModeSettings(
+            exit_delay=timedelta(seconds=option(options, CONF_AWAY_EXIT_DELAY)),
+            entry_delay=timedelta(seconds=option(options, CONF_AWAY_ENTRY_DELAY)),
+        ),
+        kinds={
+            Kind.WATER: KindSettings(
+                end_policy=EndPolicy(option(options, CONF_WATER_END)),
+                max_duration=timedelta(minutes=option(options, CONF_WATER_MAX_DURATION)),
+                siren=option(options, CONF_WATER_SIREN),
+            ),
+            Kind.SMOKE: KindSettings(
+                end_policy=EndPolicy(option(options, CONF_SMOKE_END)),
+                max_duration=timedelta(minutes=option(options, CONF_SMOKE_MAX_DURATION)),
+                siren=option(options, CONF_SMOKE_SIREN),
+            ),
+        },
+        strict_unlock=option(options, CONF_STRICT_UNLOCK),
+        fault_delay=timedelta(minutes=option(options, CONF_FAULT_DELAY)),
+        test_mode_duration=timedelta(minutes=option(options, CONF_TEST_MODE_DURATION)),
+    )

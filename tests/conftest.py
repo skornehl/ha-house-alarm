@@ -1,9 +1,148 @@
-"""Shared fixtures."""
+"""Shared fixtures: a made-up house with a lock, persons and sensors.
+
+Nothing here is real: entity IDs, names and rooms are invented for the tests.
+"""
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.house_alarm.const import (
+    CONF_ENTRY_SENSORS,
+    CONF_HOME_SSIDS,
+    CONF_INTERIOR_SENSORS,
+    CONF_LOCK,
+    CONF_PERIMETER_SENSORS,
+    CONF_PERSONS,
+    CONF_PRESENCE_SOURCES,
+    CONF_SMOKE_SENSORS,
+    CONF_WATER_SENSORS,
+    DEFAULT_OPTIONS,
+    DOMAIN,
+    TITLE,
+)
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import (
+    area_registry as ar,
+    device_registry as dr,
+    entity_registry as er,
+)
+
+LOCK = "lock.test_door"
+PERSON_A = "person.test_a"
+PERSON_B = "person.test_b"
+WIFI = "sensor.test_phone_wifi"
+DOOR = "binary_sensor.test_front_door"
+WINDOW_A = "binary_sensor.test_window_a"
+WINDOW_B = "binary_sensor.test_window_b"
+MOTION = "binary_sensor.test_motion"
+WATER = "binary_sensor.test_water"
+SMOKE = "binary_sensor.test_smoke"
+SSID = "test-home-wifi"
+
+# Entities in the registry: device name, area of the device, area of the entity.
+# The others exist as states only.
+REGISTERED: dict[str, tuple[str | None, str | None, str | None]] = {
+    LOCK: ("Front door lock", "Hall", None),
+    DOOR: ("Front door contact", "Hall", None),
+    WINDOW_B: ("Kitchen window", "Kitchen", None),
+    WATER: ("Washing machine sensor", None, "Utility room"),
+    SMOKE: (None, None, None),
+}
 
 
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
     """Let Home Assistant load the integration from custom_components."""
+
+
+@pytest.fixture
+def house(hass: HomeAssistant) -> dict[str, str]:
+    """Create the made-up entities; return entity ID -> registry ID."""
+    entities = er.async_get(hass)
+    devices = dr.async_get(hass)
+    areas = ar.async_get(hass)
+    source = MockConfigEntry(domain="test")
+    source.add_to_hass(hass)
+    ids: dict[str, str] = {}
+    for entity_id, (device_name, device_area, entity_area) in REGISTERED.items():
+        domain, object_id = entity_id.split(".")
+        device_id = None
+        if device_name is not None:
+            device = devices.async_get_or_create(
+                config_entry_id=source.entry_id,
+                identifiers={("test", object_id)},
+                name=device_name,
+            )
+            if device_area is not None:
+                area = areas.async_get_or_create(device_area)
+                devices.async_update_device(device.id, area_id=area.id)
+            device_id = device.id
+        entry = entities.async_get_or_create(
+            domain,
+            "test",
+            object_id,
+            suggested_object_id=object_id,
+            config_entry=source,
+            device_id=device_id,
+        )
+        if entity_area is not None:
+            area = areas.async_get_or_create(entity_area)
+            # An area of its own needs a name of its own (Home Assistant 2026.10).
+            entities.async_update_entity(entry.entity_id, area_id=area.id, name="Leak")
+        ids[entity_id] = entry.id
+    hass.states.async_set(LOCK, "unlocked")
+    hass.states.async_set(PERSON_A, "not_home", {"friendly_name": "Person A"})
+    hass.states.async_set(PERSON_B, "not_home", {"friendly_name": "Person B"})
+    hass.states.async_set(WIFI, "other-wifi", {"friendly_name": "Phone Wi-Fi"})
+    for sensor in (DOOR, WINDOW_A, WINDOW_B, MOTION, WATER, SMOKE):
+        hass.states.async_set(sensor, "off", {"friendly_name": sensor.split(".")[1]})
+    return ids
+
+
+def make_options(ids: Mapping[str, str], **changes: Any) -> dict[str, Any]:
+    """Return options as the config flow stores them (registry IDs where there are)."""
+
+    def ref(entity_id: str) -> str:
+        return ids.get(entity_id, entity_id)
+
+    return {
+        **DEFAULT_OPTIONS,
+        CONF_LOCK: ref(LOCK),
+        CONF_PERSONS: [PERSON_A, PERSON_B],
+        CONF_PRESENCE_SOURCES: [WIFI],
+        CONF_HOME_SSIDS: [SSID],
+        CONF_ENTRY_SENSORS: [ref(DOOR)],
+        CONF_PERIMETER_SENSORS: [ref(WINDOW_A), ref(WINDOW_B)],
+        CONF_INTERIOR_SENSORS: [ref(MOTION)],
+        CONF_WATER_SENSORS: [ref(WATER)],
+        CONF_SMOKE_SENSORS: [ref(SMOKE)],
+        **changes,
+    }
+
+
+async def setup_alarm(
+    hass: HomeAssistant, options: dict[str, Any], entry_id: str = "alarm"
+) -> MockConfigEntry:
+    """Add and set up the House Alarm entry."""
+    entry = MockConfigEntry(domain=DOMAIN, title=TITLE, options=options, entry_id=entry_id)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+def entity(hass: HomeAssistant, platform: str, key: str) -> str:
+    """Return the entity ID of a House Alarm entity by its key."""
+    entity_id = er.async_get(hass).async_get_entity_id(platform, DOMAIN, f"alarm_{key}")
+    assert entity_id is not None
+    return entity_id
+
+
+@pytest.fixture
+async def alarm_entry(hass: HomeAssistant, house: dict[str, str]) -> MockConfigEntry:
+    """The House Alarm entry, set up with every made-up entity."""
+    return await setup_alarm(hass, make_options(house))

@@ -10,8 +10,8 @@ An alarm system for Home Assistant that is armed by the door lock.
   "Alarm off" button ends the alarm, and that button only acknowledges: it never
   disarms the house.
 
-> **Status:** work in progress, not released yet. This first version holds the
-> state machine; entities, options, push and siren follow.
+> **Status:** work in progress, not released yet. The state machine, the
+> entities and the setup and options work; push, siren and hooks follow.
 
 ## How it decides
 

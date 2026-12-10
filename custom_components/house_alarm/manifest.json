@@ -1,0 +1,13 @@
+{
+  "domain": "house_alarm",
+  "name": "House Alarm",
+  "codeowners": ["@skornehl"],
+  "config_flow": true,
+  "documentation": "https://github.com/skornehl/ha-house-alarm",
+  "integration_type": "helper",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/skornehl/ha-house-alarm/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

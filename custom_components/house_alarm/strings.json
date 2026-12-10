@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "House Alarm",
+        "description": "Adds the alarm system. Locking the door arms it, unlocking disarms it."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "House Alarm is already set up."
+    }
+  }
+}

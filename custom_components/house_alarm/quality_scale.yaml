@@ -90,10 +90,10 @@ rules:
   diagnostics: done
   discovery:
     status: exempt
-    comment: A helper that works on existing entities; nothing to discover.
+    comment: No device of its own; it works on entities that are already set up.
   discovery-update-info:
     status: exempt
-    comment: A helper that works on existing entities; nothing to discover.
+    comment: No device of its own; it works on entities that are already set up.
   docs-data-update: done
   docs-examples: done
   docs-known-limitations: done

@@ -4,7 +4,7 @@
   "codeowners": ["@skornehl"],
   "config_flow": true,
   "documentation": "https://github.com/skornehl/ha-house-alarm",
-  "integration_type": "helper",
+  "integration_type": "service",
   "iot_class": "calculated",
   "issue_tracker": "https://github.com/skornehl/ha-house-alarm/issues",
   "requirements": [],

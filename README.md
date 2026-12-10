@@ -22,8 +22,6 @@ House Alarm works on entities you already have (a lock, persons, door and
 window contacts, water and smoke sensors, a siren, phones with the companion
 app) and adds no hardware of its own.
 
-> **Status:** not released yet.
-
 ## Use cases
 
 - The door lock is how everyone arms the house anyway; nobody has to remember

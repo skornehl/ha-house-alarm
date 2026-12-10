@@ -18,9 +18,9 @@ An alarm system for Home Assistant that is armed by the door lock.
   **Alarm off** button acknowledges the alarm (siren off, push gone) but never
   disarms the house.
 
-House Alarm is a helper: it works on entities you already have (a lock,
-persons, door and window contacts, water and smoke sensors, a siren, phones
-with the companion app) and adds no hardware of its own.
+House Alarm works on entities you already have (a lock, persons, door and
+window contacts, water and smoke sensors, a siren, phones with the companion
+app) and adds no hardware of its own.
 
 > **Status:** not released yet.
 

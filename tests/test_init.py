@@ -1,17 +1,23 @@
 """Setting up, unloading, restoring and removing."""
 from __future__ import annotations
 
+from copy import deepcopy
+import json
+from pathlib import Path
 from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
+from pytest_homeassistant_custom_component.typing import WebSocketGenerator
 
-from custom_components.house_alarm.const import CONF_LOCK, DOMAIN
+from custom_components.house_alarm.const import CONF_LOCK, CONF_TEST_MODE_DURATION, DOMAIN
 from custom_components.house_alarm.engine import Status
 from custom_components.house_alarm.runtime import ISSUE_MISSING
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.loader import async_get_integration_descriptions
+from homeassistant.setup import async_setup_component
 
 from .conftest import LOCK, WINDOW_B, make_options, setup_alarm
 
@@ -83,3 +89,42 @@ async def test_removing_the_entry_deletes_the_state(
     await hass.async_block_till_done()
     assert STORE_KEY not in hass_storage
     assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_MISSING) is None
+
+
+async def test_listed_under_integrations(
+    hass: HomeAssistant, house: dict[str, str], hass_ws_client: WebSocketGenerator
+) -> None:
+    manifest_path = Path(__file__).parents[1] / "custom_components" / DOMAIN / "manifest.json"
+    assert json.loads(manifest_path.read_text())["integration_type"] == "service"
+    # Offered under "Add integration", not under "Create helper".
+    descriptions = await async_get_integration_descriptions(hass)
+    assert DOMAIN in descriptions["custom"]["integration"]
+    assert DOMAIN not in descriptions["custom"]["helper"]
+
+    entry = await setup_alarm(hass, make_options(house))
+    assert await async_setup_component(hass, "config", {})
+    client = await hass_ws_client(hass)
+    # The type filters of the Integrations page and of the Helpers page.
+    for type_filter, listed in (
+        (["device", "hub", "service", "hardware"], [entry.entry_id]),
+        (["helper"], []),
+    ):
+        await client.send_json_auto_id(
+            {"type": "config_entries/get", "type_filter": type_filter, "domain": DOMAIN}
+        )
+        response = await client.receive_json()
+        assert [found["entry_id"] for found in response["result"]] == listed
+
+
+async def test_an_existing_entry_stays_as_it_is(
+    hass: HomeAssistant, house: dict[str, str]
+) -> None:
+    # The integration type is not part of the entry: no migration, same options.
+    options = make_options(house, **{CONF_TEST_MODE_DURATION: 0})
+    entry = await setup_alarm(hass, deepcopy(options))
+    assert entry.state is ConfigEntryState.LOADED
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert (entry.version, entry.minor_version, entry.unique_id) == (1, 1, None)
+    assert entry.options == options

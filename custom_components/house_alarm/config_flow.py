@@ -330,6 +330,25 @@ class HouseAlarmConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Change what the setup asked for; the other options stay."""
+        entry = self._get_reconfigure_entry()
+        shown = _to_form(self.hass, entry.options)
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            errors = _check_sensors({**shown, **user_input})
+            if not errors:
+                return self.async_update_reload_and_abort(
+                    entry, options={**entry.options, **_to_options(self.hass, user_input)}
+                )
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(USER_SCHEMA, user_input or shown),
+            errors=errors,
+        )
+
 
 class HouseAlarmOptionsFlow(OptionsFlowWithReload):
     """Change everything; saving reloads the entry."""

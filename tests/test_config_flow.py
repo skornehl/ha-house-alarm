@@ -139,6 +139,48 @@ async def test_user_flow_rejects_a_sensor_twice(
     assert suggested(result)[CONF_PERIMETER_SENSORS] == [DOOR]
 
 
+async def test_reconfigure(hass: HomeAssistant, house: dict[str, str]) -> None:
+    entry = await setup_alarm(hass, make_options(house, **{CONF_STRICT_UNLOCK: True}))
+    before = entry.runtime_data
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_RECONFIGURE, "entry_id": entry.entry_id},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+    assert suggested(result) == {
+        CONF_LOCK: LOCK,
+        CONF_PERSONS: [PERSON_A, PERSON_B],
+        CONF_ENTRY_SENSORS: [DOOR],
+        CONF_PERIMETER_SENSORS: [WINDOW_A, WINDOW_B],
+    }
+
+    # The motion sensor already has a role in the options.
+    user_input = {
+        CONF_LOCK: LOCK,
+        CONF_PERSONS: [PERSON_A],
+        CONF_ENTRY_SENSORS: [DOOR],
+        CONF_PERIMETER_SENSORS: [WINDOW_A, MOTION],
+    }
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], user_input)
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "duplicate_sensor"}
+    assert suggested(result)[CONF_PERIMETER_SENSORS] == [WINDOW_A, MOTION]
+
+    user_input[CONF_PERIMETER_SENSORS] = [WINDOW_A]
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], user_input)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+    assert entry.options[CONF_PERSONS] == [PERSON_A]
+    assert entry.options[CONF_PERIMETER_SENSORS] == [house.get(WINDOW_A, WINDOW_A)]
+    # The rest stays, and the entry runs with the new settings.
+    assert entry.options[CONF_STRICT_UNLOCK] is True
+    assert entry.options[CONF_INTERIOR_SENSORS] == [house.get(MOTION, MOTION)]
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.runtime_data is not before
+
+
 async def test_only_one_entry(hass: HomeAssistant) -> None:
     MockConfigEntry(domain=DOMAIN, title=TITLE).add_to_hass(hass)
     result = await hass.config_entries.flow.async_init(

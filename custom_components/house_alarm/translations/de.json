@@ -16,13 +16,30 @@
           "entry_sensors": "Meist die Haustür. Öffnen startet die Eingangsverzögerung statt eines Alarms.",
           "perimeter_sensors": "Lösen sofort aus."
         }
+      },
+      "reconfigure": {
+        "title": "Einrichtung ändern",
+        "description": "Schloss, Personen, Zugangsweg sowie Türen und Fenster. Alles andere bleibt, wie es ist.",
+        "data": {
+          "lock": "Türschloss",
+          "persons": "Personen",
+          "entry_sensors": "Eingangsweg",
+          "perimeter_sensors": "Türen und Fenster"
+        },
+        "data_description": {
+          "lock": "Abgeschlossen heißt scharf, aufgeschlossen unscharf.",
+          "persons": "Ist eine davon zu Hause, ist der Alarm still. Unbekannt zählt als abwesend.",
+          "entry_sensors": "Meist die Haustür. Öffnen startet die Eingangsverzögerung statt eines Alarms.",
+          "perimeter_sensors": "Lösen sofort aus."
+        }
       }
     },
     "error": {
       "duplicate_sensor": "Ein Melder darf nur in einer Liste stehen."
     },
     "abort": {
-      "single_instance_allowed": "House Alarm ist bereits eingerichtet."
+      "single_instance_allowed": "House Alarm ist bereits eingerichtet.",
+      "reconfigure_successful": "Die Einrichtung wurde geändert."
     }
   },
   "options": {

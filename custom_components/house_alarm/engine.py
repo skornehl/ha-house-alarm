@@ -1,0 +1,881 @@
+"""The alarm state machine.
+
+Plain Python without Home Assistant imports. The integration feeds it the
+state of the lock, the presence and the sensors and carries out the effects it
+returns (pushes, siren, hooks, events). Time comes in as an argument, and
+delays are kept as deadlines the integration wakes it up for with ``tick``.
+
+Intrusion follows the lock: locking arms (after the exit delay), unlocking
+disarms. Whether it arms "home" (silent) or "away" (loud) follows presence.
+Water and smoke are always armed and share the push, siren and acknowledge
+logic.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
+from enum import StrEnum
+import secrets
+from typing import Any
+
+STORAGE_FORMAT = 1
+
+
+class Kind(StrEnum):
+    """What an alarm is about."""
+
+    INTRUSION = "intrusion"
+    WATER = "water"
+    SMOKE = "smoke"
+
+
+class Role(StrEnum):
+    """What a sensor is used for."""
+
+    # Entry route (front door): starts the entry delay.
+    ENTRY = "entry"
+    # Doors and windows: trigger at once.
+    PERIMETER = "perimeter"
+    # Motion inside: only when armed away.
+    INTERIOR = "interior"
+    WATER = "water"
+    SMOKE = "smoke"
+
+
+ROLE_KIND: Mapping[Role, Kind] = {
+    Role.ENTRY: Kind.INTRUSION,
+    Role.PERIMETER: Kind.INTRUSION,
+    Role.INTERIOR: Kind.INTRUSION,
+    Role.WATER: Kind.WATER,
+    Role.SMOKE: Kind.SMOKE,
+}
+
+
+class Mode(StrEnum):
+    """Armed mode."""
+
+    HOME = "home"
+    AWAY = "away"
+
+
+class Status(StrEnum):
+    """Intrusion status, named like the alarm control panel states."""
+
+    DISARMED = "disarmed"
+    ARMING = "arming"
+    ARMED_HOME = "armed_home"
+    ARMED_AWAY = "armed_away"
+    PENDING = "pending"
+    TRIGGERED = "triggered"
+
+
+ARMED: Mapping[Mode, Status] = {Mode.HOME: Status.ARMED_HOME, Mode.AWAY: Status.ARMED_AWAY}
+
+
+class LockState(StrEnum):
+    """Lock state as the engine sees it."""
+
+    LOCKED = "locked"
+    UNLOCKED = "unlocked"
+    JAMMED = "jammed"
+    UNAVAILABLE = "unavailable"
+
+
+class SensorState(StrEnum):
+    """Sensor state as the engine sees it."""
+
+    # Detecting: contact open, motion, water or smoke.
+    OPEN = "open"
+    CLOSED = "closed"
+    UNAVAILABLE = "unavailable"
+
+
+class EndPolicy(StrEnum):
+    """How an alarm of a kind ends besides acknowledging it."""
+
+    # Only acknowledging ends it.
+    BUTTON = "button"
+    # It also ends when no sensor of the kind detects any more, or after the
+    # maximum duration.
+    AUTO = "auto"
+
+
+class EndReason(StrEnum):
+    """Why an alarm ended without being acknowledged."""
+
+    DISARMED = "disarmed"
+    CLEARED = "cleared"
+    TIMEOUT = "timeout"
+
+
+class UpdateReason(StrEnum):
+    """Why an active alarm changed."""
+
+    SENSOR_ADDED = "sensor_added"
+    # The door was unlocked while the alarm was on; it stays on.
+    UNLOCKED = "unlocked"
+    # No sensor detects any more, but the alarm still needs the button.
+    CLEARED = "cleared"
+
+
+class FaultReason(StrEnum):
+    """Why a sensor or the lock is reported."""
+
+    UNAVAILABLE = "unavailable"
+    JAMMED = "jammed"
+
+
+@dataclass(frozen=True, slots=True)
+class ModeSettings:
+    """Delays of one armed mode."""
+
+    exit_delay: timedelta = timedelta(0)
+    entry_delay: timedelta = timedelta(0)
+
+
+@dataclass(frozen=True, slots=True)
+class KindSettings:
+    """Settings of one alarm kind."""
+
+    end_policy: EndPolicy = EndPolicy.BUTTON
+    max_duration: timedelta = timedelta(minutes=15)
+    # Water and smoke only; intrusion uses the siren switch of its mode.
+    siren: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class EngineConfig:
+    """Everything the engine needs from the options."""
+
+    sensors: Mapping[str, Role]
+    lock: str
+    # Sensors of the same device count once per alarm (sensor -> device).
+    groups: Mapping[str, str] = field(default_factory=dict)
+    home: ModeSettings = ModeSettings()
+    away: ModeSettings = ModeSettings(
+        exit_delay=timedelta(seconds=30), entry_delay=timedelta(seconds=30)
+    )
+    kinds: Mapping[Kind, KindSettings] = field(default_factory=dict)
+    # Away: unlocking only starts the entry delay; someone has to come home
+    # (or the code has to be entered) within it.
+    strict_unlock: bool = False
+    fault_delay: timedelta = timedelta(minutes=5)
+    test_mode_duration: timedelta = timedelta(minutes=60)
+
+    def mode_settings(self, mode: Mode) -> ModeSettings:
+        """Return the settings of an armed mode."""
+        return self.home if mode is Mode.HOME else self.away
+
+    def kind_settings(self, kind: Kind) -> KindSettings:
+        """Return the settings of an alarm kind."""
+        return self.kinds.get(kind, KindSettings())
+
+
+@dataclass(frozen=True, slots=True)
+class Incident:
+    """One alarm, from triggering until it is acknowledged or ends."""
+
+    id: str
+    # Secret part of the push button, so old or guessed buttons do nothing.
+    token: str
+    kind: Kind
+    started: datetime
+    sensors: tuple[str, ...] = ()
+    mode: Mode | None = None
+    test: bool = False
+    siren: bool = False
+    # Intrusion: the door was unlocked while it was on.
+    unlocked: bool = False
+    # No sensor detects any more, but it still needs the button.
+    cleared: bool = False
+    # Raised by the trigger service, not by a sensor.
+    manual: bool = False
+    # Test alarm: does not touch the panel.
+    detached: bool = False
+
+    def as_dict(self) -> dict[str, Any]:
+        """Return the incident for storage."""
+        return {
+            "id": self.id,
+            "token": self.token,
+            "kind": self.kind.value,
+            "started": self.started.isoformat(),
+            "sensors": list(self.sensors),
+            "mode": self.mode.value if self.mode else None,
+            "test": self.test,
+            "siren": self.siren,
+            "unlocked": self.unlocked,
+            "cleared": self.cleared,
+            "manual": self.manual,
+            "detached": self.detached,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> Incident:
+        """Build an incident from storage."""
+        return cls(
+            id=data["id"],
+            token=data["token"],
+            kind=Kind(data["kind"]),
+            started=datetime.fromisoformat(data["started"]),
+            sensors=tuple(data.get("sensors", ())),
+            mode=Mode(data["mode"]) if data.get("mode") else None,
+            test=data.get("test", False),
+            siren=data.get("siren", False),
+            unlocked=data.get("unlocked", False),
+            cleared=data.get("cleared", False),
+            manual=data.get("manual", False),
+            detached=data.get("detached", False),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class AlarmRaised:
+    """A new alarm: push, siren (if ``incident.siren``), hook and event."""
+
+    incident: Incident
+
+
+@dataclass(frozen=True, slots=True)
+class AlarmUpdated:
+    """An active alarm changed; the push is sent again with the new text."""
+
+    incident: Incident
+    reason: UpdateReason
+    sensor: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AlarmAcknowledged:
+    """The button (or the service) acknowledged an alarm."""
+
+    incident: Incident
+    by: str | None
+    # Turn the siren off: this alarm used it and no other active one does.
+    siren_off: bool
+
+
+@dataclass(frozen=True, slots=True)
+class AlarmEnded:
+    """An alarm ended without the button."""
+
+    incident: Incident
+    reason: EndReason
+    siren_off: bool
+    # Sensors of the kind that still detect (ended by the maximum duration).
+    still_active: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ArmingWarning:
+    """Arming with open or unreachable sensors; the open ones are bypassed."""
+
+    open: tuple[str, ...]
+    unavailable: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class FaultReported:
+    """A sensor or the lock does not answer (or is jammed)."""
+
+    entity: str
+    reason: FaultReason
+
+
+type Effect = (
+    AlarmRaised
+    | AlarmUpdated
+    | AlarmAcknowledged
+    | AlarmEnded
+    | ArmingWarning
+    | FaultReported
+)
+
+_EXIT = "exit"
+_ENTRY = "entry"
+_TEST_MODE = "test_mode"
+_END = "end:"
+_FAULT = "fault:"
+
+
+def _new_token() -> str:
+    return secrets.token_urlsafe(16)
+
+
+class Engine:
+    """The alarm state machine."""
+
+    def __init__(
+        self, config: EngineConfig, *, token_factory: Callable[[], str] = _new_token
+    ) -> None:
+        """Start disarmed with nothing known."""
+        self._config = config
+        self._new_token = token_factory
+        self.status = Status.DISARMED
+        # Armed mode; kept while pending or triggered.
+        self.mode: Mode | None = None
+        # The mode came from a service call and does not follow presence.
+        self.forced = False
+        # Armed again after an acknowledged intrusion alarm.
+        self.acknowledged = False
+        self.lock: LockState | None = None
+        self.anyone_home = False
+        self.sensors: dict[str, SensorState] = {}
+        self.bypassed: set[str] = set()
+        self.incidents: dict[str, Incident] = {}
+        self.last: Incident | None = None
+        self.siren_enabled: dict[Mode, bool] = {Mode.HOME: False, Mode.AWAY: True}
+        self.test_mode_until: datetime | None = None
+        self._pending_sensor: str | None = None
+        self._pending_unlock = False
+        self._deadlines: dict[str, datetime] = {}
+        self._faults: set[str] = set()
+
+    # Views
+
+    @property
+    def config(self) -> EngineConfig:
+        """Return the configuration."""
+        return self._config
+
+    @property
+    def display_status(self) -> str:
+        """Return the status including "acknowledged" (armed again after an alarm)."""
+        if self.acknowledged and self.status in (Status.ARMED_HOME, Status.ARMED_AWAY):
+            return "acknowledged"
+        return self.status.value
+
+    def test_mode(self, now: datetime) -> bool:
+        """Return whether test mode is on."""
+        return self.test_mode_until is not None and now < self.test_mode_until
+
+    def open_sensors(self, kind: Kind | None = None) -> list[str]:
+        """Return the sensors that detect, optionally of one kind."""
+        return [
+            sensor
+            for sensor, role in self._config.sensors.items()
+            if self.sensors.get(sensor) is SensorState.OPEN
+            and (kind is None or ROLE_KIND[role] is kind)
+        ]
+
+    def active(self, kind: Kind) -> Incident | None:
+        """Return the active alarm of a kind (test alarms excluded)."""
+        for incident in self.incidents.values():
+            if incident.kind is kind and not incident.detached:
+                return incident
+        return None
+
+    def incident_for_token(self, token: str) -> Incident | None:
+        """Return the active alarm a push button belongs to."""
+        for incident in self.incidents.values():
+            if secrets.compare_digest(incident.token, token):
+                return incident
+        return None
+
+    def next_deadline(self) -> datetime | None:
+        """Return when ``tick`` has to run next."""
+        return min(self._deadlines.values(), default=None)
+
+    # Inputs
+
+    def set_lock(self, state: LockState, now: datetime) -> list[Effect]:
+        """Handle a new lock state."""
+        if state is self.lock:
+            return []
+        self.lock = state
+        lock = self._config.lock
+        if state is LockState.JAMMED:
+            return self._report_fault(lock, FaultReason.JAMMED)
+        if state is LockState.UNAVAILABLE:
+            self._start_fault(lock, now)
+            return []
+        self._clear_fault(lock)
+        if state is LockState.LOCKED:
+            return self._on_locked(now)
+        return self._on_unlocked(now)
+
+    def set_presence(self, anyone_home: bool, now: datetime) -> list[Effect]:
+        """Handle a change of "anyone at home"."""
+        if anyone_home == self.anyone_home:
+            return []
+        self.anyone_home = anyone_home
+        if self.status is Status.PENDING and self._pending_unlock and anyone_home:
+            return self._disarm()
+        if self.mode is not None and not self.forced:
+            self.mode = self._presence_mode()
+            if self.status in (Status.ARMED_HOME, Status.ARMED_AWAY):
+                self.status = ARMED[self.mode]
+        return []
+
+    def set_sensor(self, sensor: str, state: SensorState, now: datetime) -> list[Effect]:
+        """Handle a new sensor state."""
+        role = self._config.sensors.get(sensor)
+        if role is None:
+            return []
+        previous = self.sensors.get(sensor)
+        if previous is state:
+            return []
+        self.sensors[sensor] = state
+        kind = ROLE_KIND[role]
+        if state is SensorState.UNAVAILABLE:
+            if self._fault_relevant(sensor):
+                self._start_fault(sensor, now)
+            return []
+        self._clear_fault(sensor)
+        if state is SensorState.CLOSED:
+            self.bypassed.discard(sensor)
+            if kind is Kind.INTRUSION:
+                return []
+            return self._on_hazard_cleared(kind)
+        if kind is not Kind.INTRUSION:
+            return self._raise_hazard(kind, sensor, now)
+        if previous is None and self.status is not Status.DISARMED:
+            # First report of a sensor (new in the options): no transition
+            # seen, so it is bypassed like at arming instead of triggering.
+            self.bypassed.add(sensor)
+            return []
+        return self._on_intrusion_open(sensor, role, now)
+
+    def arm(self, mode: Mode, now: datetime) -> list[Effect]:
+        """Arm in a fixed mode (service call); it does not follow presence."""
+        if self.status is Status.DISARMED:
+            return self._start_arming(mode, now)
+        if self.status in (Status.ARMING, Status.ARMED_HOME, Status.ARMED_AWAY):
+            self.forced = True
+            self.mode = mode
+            if self.status is not Status.ARMING:
+                self.status = ARMED[mode]
+        return []
+
+    def disarm(self, now: datetime) -> list[Effect]:
+        """Disarm (code checked by the caller); water and smoke stay armed."""
+        return self._disarm()
+
+    def trigger(self, now: datetime) -> list[Effect]:
+        """Raise an intrusion alarm by hand."""
+        if self.status is Status.TRIGGERED:
+            return []
+        return self._raise_intrusion(None, now, manual=True)
+
+    def test_alarm(
+        self, kind: Kind, mode: Mode | None, siren: bool, now: datetime
+    ) -> list[Effect]:
+        """Raise a test alarm; it runs the push, siren and hook path only."""
+        if kind is Kind.INTRUSION:
+            mode = mode or self._presence_mode()
+        else:
+            mode = None
+        incident = Incident(
+            id=self._new_token(),
+            token=self._new_token(),
+            kind=kind,
+            started=now,
+            mode=mode,
+            test=True,
+            siren=siren,
+            detached=True,
+        )
+        self._add(incident, now)
+        return [AlarmRaised(incident)]
+
+    def acknowledge(
+        self, incident_id: str | None, by: str | None, now: datetime
+    ) -> list[Effect]:
+        """Acknowledge one alarm (or all with ``None``): siren off, push away."""
+        if incident_id is None:
+            targets = list(self.incidents.values())
+        elif (incident := self.incidents.get(incident_id)) is not None:
+            targets = [incident]
+        else:
+            return []
+        effects: list[Effect] = []
+        for incident in targets:
+            siren_off = self._remove(incident)
+            effects.append(AlarmAcknowledged(incident, by, siren_off))
+            if incident.kind is Kind.INTRUSION and not incident.detached:
+                effects.extend(self._resume_after_alarm(incident, now))
+        return effects
+
+    def set_siren_enabled(self, mode: Mode, enabled: bool) -> None:
+        """Switch the intrusion siren of a mode on or off."""
+        self.siren_enabled[mode] = enabled
+
+    def set_test_mode(self, enabled: bool, now: datetime) -> None:
+        """Switch test mode on (for the configured time) or off."""
+        if enabled:
+            self.test_mode_until = now + self._config.test_mode_duration
+            self._deadlines[_TEST_MODE] = self.test_mode_until
+        else:
+            self.test_mode_until = None
+            self._deadlines.pop(_TEST_MODE, None)
+
+    def tick(self, now: datetime) -> list[Effect]:
+        """Run every deadline that is due."""
+        effects: list[Effect] = []
+        while due := [(when, key) for key, when in self._deadlines.items() if when <= now]:
+            _, key = min(due)
+            del self._deadlines[key]
+            effects.extend(self._on_deadline(key, now))
+        return effects
+
+    # Intrusion
+
+    def _presence_mode(self) -> Mode:
+        return Mode.HOME if self.anyone_home else Mode.AWAY
+
+    def _intrusion_sensors(self) -> list[str]:
+        return [
+            sensor
+            for sensor, role in self._config.sensors.items()
+            if ROLE_KIND[role] is Kind.INTRUSION
+        ]
+
+    def _on_locked(self, now: datetime) -> list[Effect]:
+        if self.status is Status.DISARMED:
+            return self._start_arming(None, now)
+        if self.status is Status.PENDING and self._pending_unlock:
+            # Locked again within the strict entry delay.
+            self._clear_pending()
+            assert self.mode is not None
+            self.status = ARMED[self.mode]
+        return []
+
+    def _on_unlocked(self, now: datetime) -> list[Effect]:
+        if self.status in (Status.ARMING, Status.ARMED_HOME, Status.ARMED_AWAY):
+            if (
+                self.status is Status.ARMED_AWAY
+                and self._config.strict_unlock
+                and not self.anyone_home
+            ):
+                self._pending_unlock = True
+                return self._start_entry_delay(self._config.lock, now)
+            return self._disarm()
+        if self.status is Status.PENDING:
+            # The entry delay is there for exactly this; not when unlocking
+            # started it (strict mode needs someone at home or the code).
+            return [] if self._pending_unlock else self._disarm()
+        if self.status is Status.TRIGGERED:
+            # Unlocking from inside must not end the alarm.
+            incident = self.active(Kind.INTRUSION)
+            if incident is not None and not incident.unlocked:
+                incident = replace(incident, unlocked=True)
+                self.incidents[incident.id] = incident
+                return [AlarmUpdated(incident, UpdateReason.UNLOCKED, self._config.lock)]
+        return []
+
+    def _start_arming(self, mode: Mode | None, now: datetime) -> list[Effect]:
+        self.forced = mode is not None
+        self.mode = mode or self._presence_mode()
+        self.acknowledged = False
+        effects: list[Effect] = []
+        sensors = self._intrusion_sensors()
+        open_ = tuple(s for s in sensors if self.sensors.get(s) is SensorState.OPEN)
+        unavailable = tuple(
+            s for s in sensors if self.sensors.get(s) is SensorState.UNAVAILABLE
+        )
+        if open_ or unavailable:
+            effects.append(ArmingWarning(open_, unavailable))
+            # Already reported with the warning.
+            self._faults.update(unavailable)
+        delay = self._config.mode_settings(self.mode).exit_delay
+        if delay > timedelta(0):
+            self.status = Status.ARMING
+            self._deadlines[_EXIT] = now + delay
+        else:
+            self._arm_now()
+        return effects
+
+    def _arm_now(self) -> None:
+        if not self.forced:
+            self.mode = self._presence_mode()
+        assert self.mode is not None
+        self.status = ARMED[self.mode]
+        self.bypassed = set(self.open_sensors(Kind.INTRUSION))
+
+    def _on_intrusion_open(self, sensor: str, role: Role, now: datetime) -> list[Effect]:
+        if sensor in self.bypassed or self.status in (Status.DISARMED, Status.ARMING):
+            return []
+        if role is Role.INTERIOR and self.mode is Mode.HOME:
+            return []
+        if self.status is Status.PENDING:
+            # Entry route and inside follow the running entry delay.
+            if role is Role.PERIMETER:
+                return self._raise_intrusion(sensor, now)
+            return []
+        if self.status is Status.TRIGGERED:
+            return self._add_sensor(Kind.INTRUSION, sensor)
+        assert self.mode is not None
+        if (
+            role is Role.ENTRY
+            and self._config.mode_settings(self.mode).entry_delay > timedelta(0)
+        ):
+            return self._start_entry_delay(sensor, now)
+        return self._raise_intrusion(sensor, now)
+
+    def _start_entry_delay(self, sensor: str, now: datetime) -> list[Effect]:
+        assert self.mode is not None
+        delay = self._config.mode_settings(self.mode).entry_delay
+        if delay <= timedelta(0):
+            return self._raise_intrusion(sensor, now)
+        self.status = Status.PENDING
+        self._pending_sensor = sensor
+        self._deadlines[_ENTRY] = now + delay
+        return []
+
+    def _clear_pending(self) -> None:
+        self._deadlines.pop(_ENTRY, None)
+        self._pending_sensor = None
+        self._pending_unlock = False
+
+    def _raise_intrusion(
+        self, sensor: str | None, now: datetime, *, manual: bool = False
+    ) -> list[Effect]:
+        sensors = [s for s in (self._pending_sensor, sensor) if s is not None]
+        self._clear_pending()
+        self._deadlines.pop(_EXIT, None)
+        mode = self.mode or self._presence_mode()
+        test = self.test_mode(now)
+        incident = Incident(
+            id=self._new_token(),
+            token=self._new_token(),
+            kind=Kind.INTRUSION,
+            started=now,
+            sensors=tuple(self._dedupe(sensors)),
+            mode=mode,
+            test=test,
+            siren=not test and self.siren_enabled[mode],
+            manual=manual,
+        )
+        self._add(incident, now)
+        self.status = Status.TRIGGERED
+        self.acknowledged = False
+        return [AlarmRaised(incident)]
+
+    def _resume_after_alarm(self, incident: Incident, now: datetime) -> list[Effect]:
+        """Arm again after an acknowledged intrusion alarm (or disarm after a manual one)."""
+        if self.mode is None:
+            self.status = Status.DISARMED
+            self.acknowledged = False
+            if self.lock is LockState.LOCKED:
+                return self._start_arming(None, now)
+            return []
+        self.status = ARMED[self.mode]
+        self.acknowledged = True
+        # Whatever is still open stays out until it closes.
+        self.bypassed.update(
+            s for s in incident.sensors if self.sensors.get(s) is SensorState.OPEN
+        )
+        return []
+
+    def _disarm(self) -> list[Effect]:
+        effects: list[Effect] = []
+        if (incident := self.active(Kind.INTRUSION)) is not None:
+            siren_off = self._remove(incident)
+            effects.append(AlarmEnded(incident, EndReason.DISARMED, siren_off))
+        self._clear_pending()
+        self._deadlines.pop(_EXIT, None)
+        self.status = Status.DISARMED
+        self.mode = None
+        self.forced = False
+        self.acknowledged = False
+        self.bypassed.clear()
+        for sensor in self._intrusion_sensors():
+            self._clear_fault(sensor)
+        return effects
+
+    # Water and smoke
+
+    def _raise_hazard(self, kind: Kind, sensor: str, now: datetime) -> list[Effect]:
+        if self.active(kind) is not None:
+            return self._add_sensor(kind, sensor)
+        test = self.test_mode(now)
+        incident = Incident(
+            id=self._new_token(),
+            token=self._new_token(),
+            kind=kind,
+            started=now,
+            sensors=(sensor,),
+            test=test,
+            siren=not test and self._config.kind_settings(kind).siren,
+        )
+        self._add(incident, now)
+        return [AlarmRaised(incident)]
+
+    def _on_hazard_cleared(self, kind: Kind) -> list[Effect]:
+        incident = self.active(kind)
+        if incident is None or self.open_sensors(kind):
+            return []
+        if self._config.kind_settings(kind).end_policy is EndPolicy.AUTO:
+            siren_off = self._remove(incident)
+            return [AlarmEnded(incident, EndReason.CLEARED, siren_off)]
+        if incident.cleared:
+            return []
+        incident = replace(incident, cleared=True)
+        self.incidents[incident.id] = incident
+        return [AlarmUpdated(incident, UpdateReason.CLEARED)]
+
+    # Incidents
+
+    def _dedupe(self, sensors: list[str]) -> list[str]:
+        result: list[str] = []
+        seen: set[str] = set()
+        for sensor in sensors:
+            group = self._config.groups.get(sensor, sensor)
+            if group not in seen:
+                seen.add(group)
+                result.append(sensor)
+        return result
+
+    def _add_sensor(self, kind: Kind, sensor: str) -> list[Effect]:
+        incident = self.active(kind)
+        assert incident is not None
+        sensors = self._dedupe([*incident.sensors, sensor])
+        if len(sensors) == len(incident.sensors):
+            if not incident.cleared:
+                return []
+            incident = replace(incident, cleared=False)
+            self.incidents[incident.id] = incident
+            return [AlarmUpdated(incident, UpdateReason.SENSOR_ADDED, sensor)]
+        incident = replace(incident, sensors=tuple(sensors), cleared=False)
+        self.incidents[incident.id] = incident
+        return [AlarmUpdated(incident, UpdateReason.SENSOR_ADDED, sensor)]
+
+    def _add(self, incident: Incident, now: datetime) -> None:
+        self.incidents[incident.id] = incident
+        if not incident.detached:
+            self.last = incident
+        settings = self._config.kind_settings(incident.kind)
+        if incident.kind is not Kind.INTRUSION and settings.end_policy is EndPolicy.AUTO:
+            self._deadlines[_END + incident.id] = now + settings.max_duration
+
+    def _remove(self, incident: Incident) -> bool:
+        """Drop an alarm; return whether the siren has to go off."""
+        self.incidents.pop(incident.id, None)
+        self._deadlines.pop(_END + incident.id, None)
+        return incident.siren and not any(i.siren for i in self.incidents.values())
+
+    # Deadlines and faults
+
+    def _on_deadline(self, key: str, now: datetime) -> list[Effect]:
+        if key == _EXIT:
+            if self.status is Status.ARMING:
+                self._arm_now()
+            return []
+        if key == _ENTRY:
+            if self.status is Status.PENDING:
+                return self._raise_intrusion(None, now)
+            return []
+        if key == _TEST_MODE:
+            self.test_mode_until = None
+            return []
+        if key.startswith(_END):
+            incident = self.incidents.get(key.removeprefix(_END))
+            if incident is None:
+                return []
+            siren_off = self._remove(incident)
+            return [
+                AlarmEnded(
+                    incident,
+                    EndReason.TIMEOUT,
+                    siren_off,
+                    tuple(self.open_sensors(incident.kind)),
+                )
+            ]
+        entity = key.removeprefix(_FAULT)
+        if self._is_unavailable(entity) and self._fault_relevant(entity):
+            return self._report_fault(entity, FaultReason.UNAVAILABLE)
+        return []
+
+    def _is_unavailable(self, entity: str) -> bool:
+        if entity == self._config.lock:
+            return self.lock is LockState.UNAVAILABLE
+        return self.sensors.get(entity) is SensorState.UNAVAILABLE
+
+    def _fault_relevant(self, entity: str) -> bool:
+        role = self._config.sensors.get(entity)
+        if role is None or ROLE_KIND[role] is not Kind.INTRUSION:
+            # The lock, water and smoke always count.
+            return True
+        return self.status is not Status.DISARMED
+
+    def _start_fault(self, entity: str, now: datetime) -> None:
+        if entity not in self._faults:
+            self._deadlines[_FAULT + entity] = now + self._config.fault_delay
+
+    def _report_fault(self, entity: str, reason: FaultReason) -> list[Effect]:
+        self._deadlines.pop(_FAULT + entity, None)
+        if entity in self._faults:
+            return []
+        self._faults.add(entity)
+        return [FaultReported(entity, reason)]
+
+    def _clear_fault(self, entity: str) -> None:
+        self._deadlines.pop(_FAULT + entity, None)
+        self._faults.discard(entity)
+
+    # Storage
+
+    def as_dict(self) -> dict[str, Any]:
+        """Return the state for storage."""
+        return {
+            "format": STORAGE_FORMAT,
+            "status": self.status.value,
+            "mode": self.mode.value if self.mode else None,
+            "forced": self.forced,
+            "acknowledged": self.acknowledged,
+            "lock": self.lock.value if self.lock else None,
+            "anyone_home": self.anyone_home,
+            "sensors": {s: v.value for s, v in self.sensors.items()},
+            "bypassed": sorted(self.bypassed),
+            "incidents": [i.as_dict() for i in self.incidents.values()],
+            "last": self.last.as_dict() if self.last else None,
+            "siren_enabled": {m.value: v for m, v in self.siren_enabled.items()},
+            "test_mode_until": (
+                self.test_mode_until.isoformat() if self.test_mode_until else None
+            ),
+            "pending_sensor": self._pending_sensor,
+            "pending_unlock": self._pending_unlock,
+            "deadlines": {k: v.isoformat() for k, v in self._deadlines.items()},
+            "faults": sorted(self._faults),
+        }
+
+    @classmethod
+    def from_dict(
+        cls,
+        config: EngineConfig,
+        data: Mapping[str, Any],
+        *,
+        token_factory: Callable[[], str] = _new_token,
+    ) -> Engine:
+        """Restore the state; sensors that left the options are dropped."""
+        engine = cls(config, token_factory=token_factory)
+        known = set(config.sensors) | {config.lock}
+        engine.status = Status(data["status"])
+        engine.mode = Mode(data["mode"]) if data.get("mode") else None
+        engine.forced = data.get("forced", False)
+        engine.acknowledged = data.get("acknowledged", False)
+        engine.lock = LockState(data["lock"]) if data.get("lock") else None
+        engine.anyone_home = data.get("anyone_home", False)
+        engine.sensors = {
+            s: SensorState(v) for s, v in data.get("sensors", {}).items() if s in known
+        }
+        engine.bypassed = {s for s in data.get("bypassed", ()) if s in known}
+        for item in data.get("incidents", ()):
+            incident = Incident.from_dict(item)
+            engine.incidents[incident.id] = incident
+        if last := data.get("last"):
+            engine.last = Incident.from_dict(last)
+        for mode, enabled in data.get("siren_enabled", {}).items():
+            engine.siren_enabled[Mode(mode)] = enabled
+        if until := data.get("test_mode_until"):
+            engine.test_mode_until = datetime.fromisoformat(until)
+        engine._pending_sensor = data.get("pending_sensor")
+        engine._pending_unlock = data.get("pending_unlock", False)
+        engine._deadlines = {
+            key: datetime.fromisoformat(when)
+            for key, when in data.get("deadlines", {}).items()
+            if not key.startswith(_FAULT) or key.removeprefix(_FAULT) in known
+        }
+        engine._faults = {f for f in data.get("faults", ()) if f in known}
+        return engine

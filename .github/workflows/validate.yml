@@ -1,0 +1,87 @@
+name: Validate
+
+# hacs/action validates the repo structure/hacs.json against HACS' own
+# requirements; hassfest validates manifest.json against the same schema
+# Home Assistant Core runs against every integration, official or custom.
+# The tests run the state machine and the integration inside Home Assistant
+# with made-up entities, and mypy checks the types. None of it touches a live
+# Home Assistant.
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+
+# All checks only read the repository.
+permissions:
+  contents: read
+
+jobs:
+  hacs:
+    name: HACS
+    runs-on: ubuntu-latest
+    steps:
+      - name: HACS validation
+        uses: hacs/action@d556e736723344f83838d08488c983a15381059a # 22.5.0
+        with:
+          category: integration
+
+  hassfest:
+    name: Hassfest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Hassfest validation
+        uses: home-assistant/actions/hassfest@86d4564712fa02543c808e3a693dd04f9d3f8361 # master 2026-10-28
+
+  tests:
+    name: Tests (Home Assistant ${{ matrix.ha }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Oldest supported version, as in hacs.json.
+          - ha: "2026.1.3"
+            phcc: "0.13.308"
+            python: "3.13"
+          # Newest pytest-homeassistant-custom-component release when this was set.
+          - ha: "2026.10.4"
+            phcc: "0.13.375"
+            python: "3.14"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      # Each pytest-homeassistant-custom-component release pins one Home
+      # Assistant version; it brings pytest-cov.
+      - run: pip install "pytest-homeassistant-custom-component==${{ matrix.phcc }}"
+      # The quality scale asks for more than 95 % (test-coverage) and 100 %
+      # for the config flow (config-flow-test-coverage); the state machine
+      # needs 100 % too, see check_coverage.py.
+      - run: >-
+          pytest -q tests
+          --cov=custom_components.house_alarm
+          --cov-report=term-missing
+          --cov-report=json
+          --cov-fail-under=95
+      - name: Coverage per module
+        run: python .github/scripts/check_coverage.py coverage.json
+
+  typing:
+    name: Typing (mypy strict)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      # Against the oldest supported Home Assistant: forms are built with
+      # voluptuous, which 2026.1 types. Later versions validate with probatio,
+      # type their forms with that and only alias the voluptuous import at
+      # runtime.
+      - run: pip install "pytest-homeassistant-custom-component==0.13.308" mypy==2.4.1
+      # Settings in pyproject.toml.
+      - run: mypy

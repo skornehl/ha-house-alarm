@@ -1,0 +1,842 @@
+"""The alarm state machine, without Home Assistant.
+
+All sensors are made up. Time is a fixed clock moved by hand.
+"""
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+import itertools
+
+import pytest
+
+from custom_components.house_alarm.engine import (
+    AlarmAcknowledged,
+    AlarmEnded,
+    AlarmRaised,
+    AlarmUpdated,
+    ArmingWarning,
+    EndPolicy,
+    EndReason,
+    Engine,
+    EngineConfig,
+    FaultReason,
+    FaultReported,
+    Incident,
+    Kind,
+    KindSettings,
+    LockState,
+    Mode,
+    ModeSettings,
+    Role,
+    SensorState,
+    Status,
+    UpdateReason,
+)
+
+T0 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+LOCK = "lock.test_door"
+DOOR = "binary_sensor.test_door"
+WIN_A = "binary_sensor.test_window_a"
+WIN_B = "binary_sensor.test_window_b"
+WIN_B_TILT = "binary_sensor.test_window_b_tilt"
+MOTION = "binary_sensor.test_motion"
+WATER_A = "binary_sensor.test_water_a"
+WATER_A_LEVEL = "binary_sensor.test_water_a_level"
+WATER_B = "binary_sensor.test_water_b"
+SMOKE_A = "binary_sensor.test_smoke_a"
+SMOKE_B = "binary_sensor.test_smoke_b"
+
+OPEN = SensorState.OPEN
+CLOSED = SensorState.CLOSED
+GONE = SensorState.UNAVAILABLE
+
+SENSORS = {
+    DOOR: Role.ENTRY,
+    WIN_A: Role.PERIMETER,
+    WIN_B: Role.PERIMETER,
+    WIN_B_TILT: Role.PERIMETER,
+    MOTION: Role.INTERIOR,
+    WATER_A: Role.WATER,
+    WATER_A_LEVEL: Role.WATER,
+    WATER_B: Role.WATER,
+    SMOKE_A: Role.SMOKE,
+    SMOKE_B: Role.SMOKE,
+}
+GROUPS = {WIN_B: "device_b", WIN_B_TILT: "device_b", WATER_A: "device_w", WATER_A_LEVEL: "device_w"}
+KINDS = {
+    Kind.WATER: KindSettings(end_policy=EndPolicy.BUTTON, siren=True),
+    Kind.SMOKE: KindSettings(
+        end_policy=EndPolicy.AUTO, max_duration=timedelta(minutes=15), siren=True
+    ),
+}
+
+
+def at(seconds: float) -> datetime:
+    """Return T0 plus some seconds."""
+    return T0 + timedelta(seconds=seconds)
+
+
+def make(**changes: object) -> Engine:
+    """Return an engine with every sensor closed and the door unlocked."""
+    config = EngineConfig(sensors=SENSORS, lock=LOCK, groups=GROUPS, kinds=KINDS)
+    config = replace(config, **changes)  # type: ignore[arg-type]
+    counter = itertools.count(1)
+    engine = Engine(config, token_factory=lambda: f"t{next(counter)}")
+    for sensor in SENSORS:
+        engine.set_sensor(sensor, CLOSED, T0)
+    engine.set_lock(LockState.UNLOCKED, T0)
+    return engine
+
+
+def armed(mode: Mode, **changes: object) -> Engine:
+    """Return an engine armed in a mode by locking the door."""
+    engine = make(**changes)
+    engine.set_presence(mode is Mode.HOME, T0)
+    engine.set_lock(LockState.LOCKED, T0)
+    engine.tick(at(60))
+    assert engine.status is (Status.ARMED_HOME if mode is Mode.HOME else Status.ARMED_AWAY)
+    return engine
+
+
+def raised(effects: list[object]) -> Incident:
+    """Return the incident of the only effect, an AlarmRaised."""
+    assert len(effects) == 1
+    effect = effects[0]
+    assert isinstance(effect, AlarmRaised)
+    return effect.incident
+
+
+# Arming and disarming with the lock
+
+
+def test_lock_with_someone_home_arms_home_at_once() -> None:
+    engine = make()
+    engine.set_presence(True, T0)
+    assert engine.set_lock(LockState.LOCKED, T0) == []
+    assert engine.status is Status.ARMED_HOME
+    assert engine.display_status == "armed_home"
+    assert engine.next_deadline() is None
+
+
+def test_lock_with_nobody_home_waits_for_the_exit_delay() -> None:
+    engine = make()
+    engine.set_lock(LockState.LOCKED, T0)
+    assert engine.status is Status.ARMING
+    assert engine.next_deadline() == at(30)
+    assert engine.tick(at(29)) == []
+    assert engine.status is Status.ARMING
+    assert engine.tick(at(30)) == []
+    assert engine.status is Status.ARMED_AWAY
+
+
+def test_mode_is_decided_when_the_exit_delay_ends() -> None:
+    engine = make()
+    engine.set_lock(LockState.LOCKED, T0)
+    engine.set_presence(True, at(10))
+    assert engine.status is Status.ARMING
+    engine.tick(at(30))
+    assert engine.status is Status.ARMED_HOME
+
+
+def test_sensors_ignored_during_exit_delay() -> None:
+    engine = make()
+    engine.set_lock(LockState.LOCKED, T0)
+    assert engine.set_sensor(WIN_A, OPEN, at(1)) == []
+    engine.set_sensor(WIN_A, CLOSED, at(2))
+    engine.tick(at(30))
+    assert engine.bypassed == set()
+
+
+def test_unlock_during_exit_delay_disarms() -> None:
+    engine = make()
+    engine.set_lock(LockState.LOCKED, T0)
+    assert engine.set_lock(LockState.UNLOCKED, at(5)) == []
+    assert engine.status is Status.DISARMED
+    assert engine.next_deadline() is None
+
+
+def test_unlock_disarms() -> None:
+    engine = armed(Mode.AWAY)
+    assert engine.set_lock(LockState.UNLOCKED, at(100)) == []
+    assert engine.status is Status.DISARMED
+    assert engine.mode is None
+
+
+def test_same_lock_state_twice_does_nothing() -> None:
+    engine = armed(Mode.AWAY)
+    assert engine.set_lock(LockState.LOCKED, at(100)) == []
+    assert engine.status is Status.ARMED_AWAY
+
+
+def test_unlock_while_disarmed_does_nothing() -> None:
+    engine = armed(Mode.HOME)
+    engine.disarm(at(100))
+    engine.set_lock(LockState.UNAVAILABLE, at(101))
+    assert engine.set_lock(LockState.UNLOCKED, at(102)) == []
+    assert engine.status is Status.DISARMED
+
+
+def test_open_windows_at_locking_are_reported_and_bypassed() -> None:
+    engine = make()
+    engine.set_sensor(WIN_A, OPEN, T0)
+    engine.set_sensor(MOTION, GONE, T0)
+    effects = engine.set_lock(LockState.LOCKED, at(1))
+    assert effects == [ArmingWarning(open=(WIN_A,), unavailable=(MOTION,))]
+    engine.tick(at(31))
+    assert engine.bypassed == {WIN_A}
+    # Bypassed until it closes, then watched again.
+    engine.set_sensor(WIN_A, CLOSED, at(40))
+    assert engine.bypassed == set()
+    assert raised(engine.set_sensor(WIN_A, OPEN, at(50))).sensors == (WIN_A,)
+
+
+def test_sensor_unavailable_at_locking_is_not_reported_again() -> None:
+    engine = make()
+    engine.set_sensor(WIN_A, GONE, T0)
+    engine.set_lock(LockState.LOCKED, at(1))
+    assert engine.tick(at(3600)) == []
+
+
+def test_lock_back_from_unavailable_while_armed_keeps_armed() -> None:
+    engine = armed(Mode.AWAY)
+    engine.set_lock(LockState.UNAVAILABLE, at(100))
+    assert engine.set_lock(LockState.LOCKED, at(110)) == []
+    assert engine.status is Status.ARMED_AWAY
+
+
+# Presence
+
+
+def test_armed_mode_follows_presence() -> None:
+    engine = armed(Mode.HOME)
+    assert engine.set_presence(False, at(100)) == []
+    assert engine.status is Status.ARMED_AWAY
+    engine.set_presence(True, at(200))
+    assert engine.status is Status.ARMED_HOME
+    assert engine.set_presence(True, at(300)) == []
+
+
+def test_presence_while_disarmed_changes_nothing() -> None:
+    engine = make()
+    engine.set_presence(True, T0)
+    assert engine.status is Status.DISARMED
+    assert engine.mode is None
+
+
+def test_arm_service_forces_the_mode() -> None:
+    engine = make()
+    engine.set_presence(True, T0)
+    engine.arm(Mode.AWAY, T0)
+    assert engine.status is Status.ARMING
+    engine.tick(at(30))
+    assert engine.status is Status.ARMED_AWAY
+    engine.set_presence(False, at(40))
+    engine.set_presence(True, at(50))
+    assert engine.status is Status.ARMED_AWAY
+    # Another arm call switches the forced mode.
+    engine.arm(Mode.HOME, at(60))
+    assert engine.status is Status.ARMED_HOME
+
+
+def test_arm_service_during_exit_delay_fixes_the_mode() -> None:
+    engine = make()
+    engine.set_lock(LockState.LOCKED, T0)
+    engine.arm(Mode.HOME, at(1))
+    assert engine.status is Status.ARMING
+    engine.tick(at(30))
+    assert engine.status is Status.ARMED_HOME
+
+
+def test_arm_service_while_triggered_does_nothing() -> None:
+    engine = armed(Mode.AWAY)
+    engine.set_sensor(WIN_A, OPEN, at(100))
+    assert engine.arm(Mode.HOME, at(101)) == []
+    assert engine.status is Status.TRIGGERED
+
+
+# Intrusion alarms
+
+
+def test_window_triggers_loud_alarm_when_away() -> None:
+    engine = armed(Mode.AWAY)
+    incident = raised(engine.set_sensor(WIN_A, OPEN, at(100)))
+    assert incident == Incident(
+        id="t1",
+        token="t2",
+        kind=Kind.INTRUSION,
+        started=at(100),
+        sensors=(WIN_A,),
+        mode=Mode.AWAY,
+        siren=True,
+    )
+    assert engine.status is Status.TRIGGERED
+    assert engine.last == incident
+    assert engine.active(Kind.INTRUSION) == incident
+
+
+def test_window_triggers_silent_alarm_when_home() -> None:
+    engine = armed(Mode.HOME)
+    incident = raised(engine.set_sensor(WIN_A, OPEN, at(100)))
+    assert incident.mode is Mode.HOME
+    assert incident.siren is False
+
+
+def test_siren_switch_per_mode() -> None:
+    engine = armed(Mode.HOME)
+    engine.set_siren_enabled(Mode.HOME, True)
+    assert raised(engine.set_sensor(WIN_A, OPEN, at(100))).siren is True
+    engine = armed(Mode.AWAY)
+    engine.set_siren_enabled(Mode.AWAY, False)
+    assert raised(engine.set_sensor(WIN_A, OPEN, at(100))).siren is False
+
+
+def test_door_starts_entry_delay_and_unlock_disarms() -> None:
+    engine = armed(Mode.AWAY)
+    assert engine.set_sensor(DOOR, OPEN, at(100)) == []
+    assert engine.status is Status.PENDING
+    assert engine.next_deadline() == at(130)
+    assert engine.set_lock(LockState.UNLOCKED, at(105)) == []
+    assert engine.status is Status.DISARMED
+    assert engine.next_deadline() is None
+
+
+def test_entry_delay_runs_out() -> None:
+    engine = armed(Mode.AWAY)
+    engine.set_sensor(DOOR, OPEN, at(100))
+    engine.set_sensor(DOOR, CLOSED, at(101))
+    assert engine.status is Status.PENDING
+    assert raised(engine.tick(at(130))).sensors == (DOOR,)
+    assert engine.status is Status.TRIGGERED
+
+
+def test_window_during_entry_delay_triggers_at_once() -> None:
+    engine = armed(Mode.AWAY)
+    engine.set_sensor(DOOR, OPEN, at(100))
+    # Inside and the entry route follow the entry delay.
+    assert engine.set_sensor(MOTION, OPEN, at(101)) == []
+    assert raised(engine.set_sensor(WIN_A, OPEN, at(102))).sensors == (DOOR, WIN_A)
+    assert engine.next_deadline() is None
+
+
+def test_motion_only_counts_when_away() -> None:
+    engine = armed(Mode.HOME)
+    assert engine.set_sensor(MOTION, OPEN, at(100)) == []
+    assert engine.status is Status.ARMED_HOME
+    engine = armed(Mode.AWAY)
+    assert raised(engine.set_sensor(MOTION, OPEN, at(100))).sensors == (MOTION,)
+
+
+def test_door_when_home_triggers_at_once() -> None:
+    engine = armed(Mode.HOME)
+    assert raised(engine.set_sensor(DOOR, OPEN, at(100))).sensors == (DOOR,)
+
+
+def test_more_sensors_join_the_alarm_once_per_device() -> None:
+    engine = armed(Mode.AWAY)
+    engine.set_sensor(WIN_B, OPEN, at(100))
+    effects = engine.set_sensor(WIN_A, OPEN, at(101))
+    assert len(effects) == 1
+    update = effects[0]
+    assert isinstance(update, AlarmUpdated)
+    assert update.reason is UpdateReason.SENSOR_ADDED
+    assert update.sensor == WIN_A
+    assert update.incident.sensors == (WIN_B, WIN_A)
+    # Same device as WIN_B.
+    assert engine.set_sensor(WIN_B_TILT, OPEN, at(102)) == []
+
+
+def test_unlock_does_not_end_a_triggered_alarm() -> None:
+    engine = armed(Mode.AWAY)
+    engine.set_sensor(WIN_A, OPEN, at(100))
+    effects = engine.set_lock(LockState.UNLOCKED, at(110))
+    assert len(effects) == 1
+    update = effects[0]
+    assert isinstance(update, AlarmUpdated)
+    assert update.reason is UpdateReason.UNLOCKED
+    assert update.sensor == LOCK
+    assert update.incident.unlocked is True
+    assert engine.status is Status.TRIGGERED
+    # Reported once.
+    engine.set_lock(LockState.LOCKED, at(120))
+    assert engine.set_lock(LockState.UNLOCKED, at(130)) == []
+    assert engine.status is Status.TRIGGERED
+
+
+def test_acknowledge_rearms_and_bypasses_what_is_still_open() -> None:
+    engine = armed(Mode.AWAY)
+    incident = raised(engine.set_sensor(WIN_A, OPEN, at(100)))
+    effects = engine.acknowledge(incident.id, "phone", at(110))
+    assert effects == [AlarmAcknowledged(incident, "phone", siren_off=True)]
+    assert engine.status is Status.ARMED_AWAY
+    assert engine.display_status == "acknowledged"
+    assert engine.incidents == {}
+    assert engine.bypassed == {WIN_A}
+    # Another window is a new alarm.
+    second = raised(engine.set_sensor(WIN_B, OPEN, at(120)))
+    assert second.id != incident.id
+    assert engine.display_status == "triggered"
+
+
+def test_acknowledge_follows_presence_changes_during_the_alarm() -> None:
+    engine = armed(Mode.AWAY)
+    incident = raised(engine.set_sensor(WIN_A, OPEN, at(100)))
+    engine.set_presence(True, at(105))
+    assert engine.status is Status.TRIGGERED
+    engine.acknowledge(incident.id, None, at(110))
+    assert engine.status is Status.ARMED_HOME
+
+
+def test_disarm_ends_the_alarm() -> None:
+    engine = armed(Mode.AWAY)
+    incident = raised(engine.set_sensor(WIN_A, OPEN, at(100)))
+    effects = engine.disarm(at(110))
+    assert effects == [AlarmEnded(incident, EndReason.DISARMED, siren_off=True)]
+    assert engine.status is Status.DISARMED
+    assert engine.display_status == "disarmed"
+
+
+def test_disarm_after_acknowledge_has_nothing_to_end() -> None:
+    engine = armed(Mode.AWAY)
+    incident = raised(engine.set_sensor(WIN_A, OPEN, at(100)))
+    engine.acknowledge(incident.id, None, at(105))
+    assert engine.disarm(at(110)) == []
+    assert engine.bypassed == set()
+
+
+def test_manual_trigger_while_disarmed() -> None:
+    engine = make()
+    engine.set_presence(True, T0)
+    incident = raised(engine.trigger(at(10)))
+    assert incident.manual is True
+    assert incident.mode is Mode.HOME
+    assert incident.sensors == ()
+    assert engine.trigger(at(11)) == []
+    # Locked meanwhile: arming starts after the acknowledgement.
+    engine.set_lock(LockState.LOCKED, at(12))
+    engine.acknowledge(incident.id, None, at(20))
+    assert engine.status is Status.ARMED_HOME
+
+
+def test_manual_trigger_acknowledged_with_door_unlocked_stays_disarmed() -> None:
+    engine = make()
+    incident = raised(engine.trigger(at(10)))
+    assert engine.acknowledge(incident.id, None, at(20)) == [
+        AlarmAcknowledged(incident, None, siren_off=True)
+    ]
+    assert engine.status is Status.DISARMED
+
+
+def test_manual_trigger_while_arming() -> None:
+    engine = make()
+    engine.set_lock(LockState.LOCKED, T0)
+    incident = raised(engine.trigger(at(5)))
+    assert incident.mode is Mode.AWAY
+    assert engine.next_deadline() is None
+    engine.acknowledge(incident.id, None, at(10))
+    assert engine.status is Status.ARMED_AWAY
+
+
+def test_new_sensor_seen_first_while_armed_is_bypassed() -> None:
+    engine = armed(Mode.AWAY)
+    del engine.sensors[WIN_A]
+    assert engine.set_sensor(WIN_A, OPEN, at(100)) == []
+    assert engine.bypassed == {WIN_A}
+
+
+def test_unknown_sensor_and_disarmed_sensors_do_nothing() -> None:
+    engine = make()
+    assert engine.set_sensor("binary_sensor.not_configured", OPEN, T0) == []
+    assert engine.set_sensor(WIN_A, OPEN, T0) == []
+    assert engine.set_sensor(WIN_A, OPEN, T0) == []
+    assert engine.open_sensors() == [WIN_A]
+    assert engine.open_sensors(Kind.WATER) == []
+
+
+# Test mode
+
+
+def test_test_mode_marks_alarms_and_keeps_the_siren_off() -> None:
+    engine = armed(Mode.AWAY)
+    engine.set_test_mode(True, at(100))
+    assert engine.test_mode(at(100)) is True
+    assert engine.next_deadline() == at(100 + 3600)
+    incident = raised(engine.set_sensor(WIN_A, OPEN, at(200)))
+    assert incident.test is True
+    assert incident.siren is False
+    water = raised(engine.set_sensor(WATER_B, OPEN, at(210)))
+    assert water.test is True
+    assert water.siren is False
+
+
+def test_test_mode_runs_out() -> None:
+    engine = make()
+    engine.set_test_mode(True, T0)
+    engine.tick(at(3600))
+    assert engine.test_mode(at(3600)) is False
+    assert engine.test_mode_until is None
+
+
+def test_test_mode_off() -> None:
+    engine = make()
+    engine.set_test_mode(True, T0)
+    engine.set_test_mode(False, at(1))
+    assert engine.test_mode(at(2)) is False
+    assert engine.next_deadline() is None
+
+
+def test_test_alarm_does_not_touch_the_panel() -> None:
+    engine = armed(Mode.HOME)
+    incident = raised(engine.test_alarm(Kind.INTRUSION, None, False, at(100)))
+    assert incident.detached is True
+    assert incident.test is True
+    assert incident.mode is Mode.HOME
+    assert engine.status is Status.ARMED_HOME
+    assert engine.last is None
+    assert engine.active(Kind.INTRUSION) is None
+    engine.acknowledge(incident.id, "phone", at(110))
+    assert engine.status is Status.ARMED_HOME
+    assert engine.display_status == "armed_home"
+
+
+def test_test_alarm_with_siren_and_auto_end() -> None:
+    engine = make()
+    incident = raised(engine.test_alarm(Kind.SMOKE, Mode.AWAY, True, T0))
+    assert incident.mode is None
+    assert incident.siren is True
+    effects = engine.tick(at(900))
+    assert effects == [AlarmEnded(incident, EndReason.TIMEOUT, siren_off=True)]
+
+
+# Water and smoke
+
+
+def test_water_raises_an_alarm_even_when_disarmed() -> None:
+    engine = make()
+    incident = raised(engine.set_sensor(WATER_B, OPEN, T0))
+    assert incident.kind is Kind.WATER
+    assert incident.mode is None
+    assert incident.siren is True
+    assert engine.status is Status.DISARMED
+    # Same device once, another sensor joins.
+    engine.set_sensor(WATER_A, OPEN, at(1))
+    assert engine.set_sensor(WATER_A_LEVEL, OPEN, at(2)) == []
+    active = engine.active(Kind.WATER)
+    assert active is not None
+    assert active.sensors == (WATER_B, WATER_A)
+
+
+def test_water_without_siren() -> None:
+    engine = make(kinds={Kind.WATER: KindSettings(siren=False)})
+    assert raised(engine.set_sensor(WATER_B, OPEN, T0)).siren is False
+
+
+def test_button_policy_keeps_the_alarm_after_the_water_is_gone() -> None:
+    engine = make()
+    engine.set_sensor(WATER_B, OPEN, T0)
+    engine.set_sensor(WATER_A, OPEN, at(1))
+    assert engine.set_sensor(WATER_B, CLOSED, at(2)) == []
+    effects = engine.set_sensor(WATER_A, CLOSED, at(3))
+    assert len(effects) == 1
+    update = effects[0]
+    assert isinstance(update, AlarmUpdated)
+    assert update.reason is UpdateReason.CLEARED
+    assert update.incident.cleared is True
+    # Reported once; water again lifts it.
+    engine.set_sensor(WATER_A_LEVEL, OPEN, at(4))
+    (back,) = engine.set_sensor(WATER_A_LEVEL, CLOSED, at(5))
+    assert isinstance(back, AlarmUpdated)
+    assert back.incident.cleared is True
+    assert engine.set_sensor(WATER_A, CLOSED, at(5)) == []
+    effects = engine.set_sensor(WATER_B, OPEN, at(6))
+    assert len(effects) == 1
+    again = effects[0]
+    assert isinstance(again, AlarmUpdated)
+    assert again.reason is UpdateReason.SENSOR_ADDED
+    assert again.incident.cleared is False
+    acked = engine.acknowledge(None, "phone", at(7))
+    assert acked == [AlarmAcknowledged(again.incident, "phone", siren_off=True)]
+
+
+def test_cleared_flag_without_change_reports_nothing() -> None:
+    engine = make()
+    engine.set_sensor(WATER_B, OPEN, T0)
+    engine.set_sensor(WATER_B, CLOSED, at(1))
+    engine.set_sensor(WATER_B, GONE, at(2))
+    # Back from unavailable as closed: already cleared.
+    assert engine.set_sensor(WATER_B, CLOSED, at(3)) == []
+
+
+def test_auto_policy_ends_smoke_when_it_clears() -> None:
+    engine = make()
+    incident = raised(engine.set_sensor(SMOKE_A, OPEN, T0))
+    engine.set_sensor(SMOKE_B, OPEN, at(1))
+    assert engine.set_sensor(SMOKE_A, CLOSED, at(2)) == []
+    effects = engine.set_sensor(SMOKE_B, CLOSED, at(3))
+    assert len(effects) == 1
+    ended = effects[0]
+    assert isinstance(ended, AlarmEnded)
+    assert ended.reason is EndReason.CLEARED
+    assert ended.siren_off is True
+    assert ended.incident.id == incident.id
+    assert engine.next_deadline() is None
+
+
+def test_auto_policy_ends_smoke_after_the_maximum() -> None:
+    engine = make()
+    incident = raised(engine.set_sensor(SMOKE_A, OPEN, T0))
+    assert engine.next_deadline() == at(900)
+    effects = engine.tick(at(900))
+    assert effects == [
+        AlarmEnded(incident, EndReason.TIMEOUT, siren_off=True, still_active=(SMOKE_A,))
+    ]
+    assert engine.active(Kind.SMOKE) is None
+
+
+def test_closing_without_an_alarm_does_nothing() -> None:
+    engine = make()
+    engine.set_sensor(SMOKE_A, GONE, T0)
+    assert engine.set_sensor(SMOKE_A, CLOSED, at(1)) == []
+
+
+def test_siren_stays_on_while_another_alarm_needs_it() -> None:
+    engine = make()
+    water = raised(engine.set_sensor(WATER_B, OPEN, T0))
+    smoke = raised(engine.set_sensor(SMOKE_A, OPEN, at(1)))
+    assert engine.acknowledge(water.id, None, at(2)) == [
+        AlarmAcknowledged(water, None, siren_off=False)
+    ]
+    assert engine.acknowledge(smoke.id, None, at(3)) == [
+        AlarmAcknowledged(smoke, None, siren_off=True)
+    ]
+
+
+def test_disarm_keeps_water_and_smoke() -> None:
+    engine = armed(Mode.AWAY)
+    engine.set_sensor(WATER_B, OPEN, at(100))
+    assert engine.disarm(at(110)) == []
+    assert engine.active(Kind.WATER) is not None
+
+
+# Acknowledging
+
+
+def test_acknowledge_all_and_unknown() -> None:
+    engine = armed(Mode.AWAY)
+    intrusion = raised(engine.set_sensor(WIN_A, OPEN, at(100)))
+    water = raised(engine.set_sensor(WATER_B, OPEN, at(101)))
+    assert engine.incident_for_token(water.token) == water
+    assert engine.incident_for_token("wrong") is None
+    assert engine.acknowledge("unknown", None, at(102)) == []
+    effects = engine.acknowledge(None, "service", at(103))
+    assert effects == [
+        AlarmAcknowledged(intrusion, "service", siren_off=False),
+        AlarmAcknowledged(water, "service", siren_off=True),
+    ]
+    assert engine.status is Status.ARMED_AWAY
+
+
+# Strict unlock
+
+
+def test_strict_unlock_needs_someone_at_home() -> None:
+    engine = armed(Mode.AWAY, strict_unlock=True)
+    assert engine.set_lock(LockState.UNLOCKED, at(100)) == []
+    assert engine.status is Status.PENDING
+    assert engine.next_deadline() == at(130)
+    assert engine.set_presence(True, at(110)) == []
+    assert engine.status is Status.DISARMED
+
+
+def test_strict_unlock_runs_out() -> None:
+    engine = armed(Mode.AWAY, strict_unlock=True)
+    engine.set_lock(LockState.UNLOCKED, at(100))
+    # Unlocked again after an outage: still waiting.
+    engine.set_lock(LockState.UNAVAILABLE, at(101))
+    assert engine.set_lock(LockState.UNLOCKED, at(102)) == []
+    assert engine.status is Status.PENDING
+    assert raised(engine.tick(at(130))).sensors == (LOCK,)
+
+
+def test_strict_unlock_then_locked_again() -> None:
+    engine = armed(Mode.AWAY, strict_unlock=True)
+    engine.set_lock(LockState.UNLOCKED, at(100))
+    assert engine.set_lock(LockState.LOCKED, at(105)) == []
+    assert engine.status is Status.ARMED_AWAY
+    assert engine.next_deadline() is None
+
+
+def test_strict_unlock_without_entry_delay_triggers_at_once() -> None:
+    engine = armed(
+        Mode.AWAY,
+        strict_unlock=True,
+        away=ModeSettings(exit_delay=timedelta(seconds=30)),
+    )
+    assert raised(engine.set_lock(LockState.UNLOCKED, at(100))).sensors == (LOCK,)
+
+
+def test_strict_unlock_when_home_disarms() -> None:
+    engine = armed(Mode.HOME, strict_unlock=True)
+    engine.set_lock(LockState.UNLOCKED, at(100))
+    assert engine.status is Status.DISARMED
+
+
+def test_strict_entry_delay_keeps_the_door_and_triggers_on_a_window() -> None:
+    engine = armed(Mode.AWAY, strict_unlock=True)
+    engine.set_lock(LockState.UNLOCKED, at(100))
+    assert engine.set_sensor(DOOR, OPEN, at(101)) == []
+    assert raised(engine.set_sensor(WIN_A, OPEN, at(102))).sensors == (LOCK, WIN_A)
+
+
+# Faults
+
+
+def test_jammed_lock_is_reported_at_once_and_only_once() -> None:
+    engine = armed(Mode.AWAY)
+    assert engine.set_lock(LockState.JAMMED, at(100)) == [
+        FaultReported(LOCK, FaultReason.JAMMED)
+    ]
+    assert engine.status is Status.ARMED_AWAY
+    engine.set_lock(LockState.UNAVAILABLE, at(101))
+    # Already reported: no delayed report on top.
+    assert engine.next_deadline() is None
+    assert engine.set_lock(LockState.JAMMED, at(102)) == []
+
+
+def test_jammed_lock_then_locked_arms() -> None:
+    engine = make()
+    engine.set_presence(True, T0)
+    engine.set_lock(LockState.JAMMED, T0)
+    assert engine.set_lock(LockState.LOCKED, at(10)) == []
+    assert engine.status is Status.ARMED_HOME
+
+
+def test_unavailable_lock_is_reported_after_the_fault_delay() -> None:
+    engine = make()
+    engine.set_lock(LockState.UNAVAILABLE, T0)
+    assert engine.tick(at(299)) == []
+    assert engine.tick(at(300)) == [FaultReported(LOCK, FaultReason.UNAVAILABLE)]
+
+
+def test_lock_back_before_the_fault_delay_is_not_reported() -> None:
+    engine = make()
+    engine.set_lock(LockState.UNAVAILABLE, T0)
+    engine.set_lock(LockState.UNLOCKED, at(10))
+    assert engine.next_deadline() is None
+
+
+def test_window_unavailable_while_armed_is_reported() -> None:
+    engine = armed(Mode.AWAY)
+    assert engine.set_sensor(WIN_A, GONE, at(100)) == []
+    assert engine.tick(at(400)) == [FaultReported(WIN_A, FaultReason.UNAVAILABLE)]
+    # Back and gone again: reported again.
+    engine.set_sensor(WIN_A, CLOSED, at(500))
+    engine.set_sensor(WIN_A, GONE, at(600))
+    assert engine.tick(at(900)) == [FaultReported(WIN_A, FaultReason.UNAVAILABLE)]
+
+
+def test_window_unavailable_while_disarmed_is_not_reported() -> None:
+    engine = make()
+    engine.set_sensor(WIN_A, GONE, T0)
+    assert engine.next_deadline() is None
+
+
+def test_disarm_drops_pending_window_faults() -> None:
+    engine = armed(Mode.AWAY)
+    engine.set_sensor(WIN_A, GONE, at(100))
+    engine.set_lock(LockState.UNLOCKED, at(110))
+    assert engine.next_deadline() is None
+
+
+def test_water_sensor_unavailable_is_reported_while_disarmed() -> None:
+    engine = make()
+    engine.set_sensor(WATER_B, GONE, T0)
+    assert engine.tick(at(300)) == [FaultReported(WATER_B, FaultReason.UNAVAILABLE)]
+
+
+# Storage
+
+
+def test_round_trip() -> None:
+    engine = armed(Mode.AWAY)
+    engine.set_sensor(WIN_A, OPEN, at(100))
+    engine.set_sensor(SMOKE_A, OPEN, at(101))
+    engine.set_sensor(WATER_B, GONE, at(102))
+    engine.set_test_mode(True, at(103))
+    engine.set_siren_enabled(Mode.HOME, True)
+    data = engine.as_dict()
+    restored = Engine.from_dict(engine.config, data)
+    assert restored.as_dict() == data
+    assert restored.status is Status.TRIGGERED
+    assert restored.incidents == engine.incidents
+    assert restored.last == engine.last
+    assert restored.next_deadline() == engine.next_deadline()
+
+
+def test_round_trip_of_a_strict_entry_delay() -> None:
+    engine = armed(Mode.AWAY, strict_unlock=True)
+    engine.set_lock(LockState.UNLOCKED, at(100))
+    restored = Engine.from_dict(engine.config, engine.as_dict())
+    assert restored.set_presence(True, at(101)) == []
+    assert restored.status is Status.DISARMED
+
+
+def test_restore_drops_sensors_that_left_the_options() -> None:
+    engine = armed(Mode.AWAY)
+    engine.set_sensor(WATER_B, GONE, at(100))
+    data = engine.as_dict()
+    data["bypassed"] = [WIN_A, "binary_sensor.removed"]
+    data["sensors"]["binary_sensor.removed"] = "open"
+    data["faults"] = ["binary_sensor.removed"]
+    data["deadlines"]["fault:binary_sensor.removed"] = at(400).isoformat()
+    restored = Engine.from_dict(engine.config, data)
+    assert "binary_sensor.removed" not in restored.sensors
+    assert restored.bypassed == {WIN_A}
+    assert restored.tick(at(400)) == [FaultReported(WATER_B, FaultReason.UNAVAILABLE)]
+
+
+def test_restore_of_minimal_data() -> None:
+    restored = Engine.from_dict(make().config, {"status": "disarmed"})
+    assert restored.status is Status.DISARMED
+    assert restored.lock is None
+    assert restored.last is None
+    assert restored.siren_enabled == {Mode.HOME: False, Mode.AWAY: True}
+
+
+def test_incident_from_minimal_data() -> None:
+    incident = Incident.from_dict(
+        {"id": "a", "token": "b", "kind": "smoke", "started": T0.isoformat()}
+    )
+    assert incident == Incident(id="a", token="b", kind=Kind.SMOKE, started=T0)
+
+
+@pytest.mark.parametrize(
+    ("key", "status"),
+    [
+        ("exit", Status.ARMED_AWAY),
+        ("entry", Status.ARMED_AWAY),
+        ("end:gone", Status.ARMED_AWAY),
+        (f"fault:{WIN_A}", Status.ARMED_AWAY),
+    ],
+)
+def test_stale_deadlines_do_nothing(key: str, status: Status) -> None:
+    engine = armed(Mode.AWAY)
+    data = engine.as_dict()
+    data["deadlines"] = {key: at(100).isoformat()}
+    restored = Engine.from_dict(engine.config, data)
+    assert restored.tick(at(100)) == []
+    assert restored.status is status
+
+
+def test_kind_settings_default() -> None:
+    config = EngineConfig(sensors={}, lock=LOCK)
+    assert config.kind_settings(Kind.WATER) == KindSettings()
+    assert config.mode_settings(Mode.HOME) == ModeSettings()
+
+
+def test_default_tokens_are_random() -> None:
+    engine = Engine(EngineConfig(sensors={}, lock=LOCK))
+    first = raised(engine.test_alarm(Kind.WATER, None, False, T0))
+    second = raised(engine.test_alarm(Kind.WATER, None, False, T0))
+    assert len(first.token) >= 20
+    assert first.token != second.token

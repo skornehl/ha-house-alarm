@@ -475,6 +475,7 @@ def test_test_mode_runs_out() -> None:
     engine.tick(at(3600))
     assert engine.test_mode(at(3600)) is False
     assert engine.test_mode_until is None
+    assert engine.test_mode_on is False
 
 
 def test_test_mode_off() -> None:
@@ -483,6 +484,58 @@ def test_test_mode_off() -> None:
     engine.set_test_mode(False, at(1))
     assert engine.test_mode(at(2)) is False
     assert engine.next_deadline() is None
+
+
+def test_test_mode_without_an_end() -> None:
+    engine = armed(Mode.AWAY, test_mode_duration=timedelta(0))
+    engine.set_test_mode(True, at(100))
+    assert engine.test_mode_until is None
+    assert engine.next_deadline() is None
+    engine.tick(at(100 + 365 * 24 * 3600))
+    assert engine.test_mode(at(100 + 365 * 24 * 3600)) is True
+    assert raised(engine.set_sensor(WIN_A, OPEN, at(200))).test is True
+    # Survives a restart, and switching it off still works.
+    restored = Engine.from_dict(engine.config, engine.as_dict())
+    assert restored.test_mode(at(10**8)) is True
+    restored.set_test_mode(False, at(300))
+    assert restored.test_mode(at(301)) is False
+
+
+def test_test_mode_follows_a_changed_duration() -> None:
+    timed = make()
+    timed.set_test_mode(True, T0)
+    data = timed.as_dict()
+    # Changed to 0 while on: stays on without an end.
+    permanent = Engine.from_dict(replace(timed.config, test_mode_duration=timedelta(0)), data)
+    permanent.apply_test_mode_duration(at(10))
+    assert permanent.test_mode_until is None
+    assert permanent.next_deadline() is None
+    assert permanent.test_mode(at(10**8)) is True
+    # Changed back to a time: ends that long from now.
+    timed = Engine.from_dict(timed.config, permanent.as_dict())
+    timed.apply_test_mode_duration(at(20))
+    assert timed.test_mode_until == at(20 + 3600)
+    assert timed.next_deadline() == at(20 + 3600)
+    # Another time: the running end stays.
+    longer = Engine.from_dict(replace(timed.config, test_mode_duration=timedelta(hours=2)), timed.as_dict())
+    longer.apply_test_mode_duration(at(30))
+    assert longer.test_mode_until == at(20 + 3600)
+    # Off stays off.
+    off = make(test_mode_duration=timedelta(0))
+    off.apply_test_mode_duration(at(40))
+    assert off.test_mode(at(40)) is False
+
+
+def test_test_mode_stored_before_it_could_stay_on() -> None:
+    engine = make()
+    engine.set_test_mode(True, T0)
+    data = engine.as_dict()
+    del data["test_mode"]
+    assert Engine.from_dict(engine.config, data).test_mode(at(10)) is True
+    engine.set_test_mode(False, at(1))
+    data = engine.as_dict()
+    del data["test_mode"]
+    assert Engine.from_dict(engine.config, data).test_mode(at(10)) is False
 
 
 def test_test_alarm_does_not_touch_the_panel() -> None:

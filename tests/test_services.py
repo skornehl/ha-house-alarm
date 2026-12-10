@@ -9,6 +9,7 @@ from custom_components.house_alarm.const import (
     CONF_CODE_FORMAT,
     CONF_CODE_HASH,
     CONF_INTRUSION_RECIPIENTS,
+    CONF_TEST_MODE_DURATION,
     DOMAIN,
 )
 from custom_components.house_alarm.engine import Kind, Status
@@ -218,3 +219,46 @@ async def test_test_mode_issue(
     entry.runtime_data.set_test_mode(True)
     await hass.config_entries.async_unload(entry.entry_id)
     assert issues.async_get_issue(DOMAIN, "test_mode") is None
+
+
+async def test_test_mode_without_an_end(
+    hass: HomeAssistant, house: dict[str, str], freezer: FrozenDateTimeFactory
+) -> None:
+    entry = await setup_alarm(hass, make_options(house, **{CONF_TEST_MODE_DURATION: 0}))
+    issues = ir.async_get(hass)
+    entry.runtime_data.set_test_mode(True)
+    switch = entity(hass, "switch", "test_mode")
+
+    def check() -> None:
+        issue = issues.async_get_issue(DOMAIN, "test_mode")
+        assert issue is not None
+        assert issue.translation_key == "test_mode_permanent"
+        assert not issue.translation_placeholders
+        state = hass.states.get(switch)
+        assert state is not None
+        assert state.state == "on"
+        assert state.attributes["ends"] is None
+
+    await later(hass, freezer, 8 * 60 * 60 + 1)
+    check()
+    # Not after a restart either.
+    await entry.runtime_data.async_save_now()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    await later(hass, freezer, 24 * 60 * 60)
+    check()
+
+    # With a time again, it ends that long after the change.
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, CONF_TEST_MODE_DURATION: 30}
+    )
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    issue = issues.async_get_issue(DOMAIN, "test_mode")
+    assert issue is not None
+    assert issue.translation_key == "test_mode"
+    await later(hass, freezer, 30 * 60 + 1)
+    assert issues.async_get_issue(DOMAIN, "test_mode") is None
+    state = hass.states.get(switch)
+    assert state is not None
+    assert state.state == "off"

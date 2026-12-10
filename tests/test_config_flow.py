@@ -299,7 +299,7 @@ async def test_options_alarms(hass: HomeAssistant, house: dict[str, str]) -> Non
             CONF_SMOKE_END: "button",
             CONF_SMOKE_MAX_DURATION: 15,
             CONF_FAULT_DELAY: 10,
-            CONF_TEST_MODE_DURATION: 120,
+            CONF_TEST_MODE_DURATION: 0,
         },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -307,7 +307,7 @@ async def test_options_alarms(hass: HomeAssistant, house: dict[str, str]) -> Non
     assert entry.options[CONF_WATER_END] == "auto"
     assert entry.options[CONF_WATER_MAX_DURATION] == 30
     assert entry.options[CONF_SMOKE_END] == "button"
-    assert entry.options[CONF_TEST_MODE_DURATION] == 120
+    assert entry.options[CONF_TEST_MODE_DURATION] == 0
 
 
 async def test_options_push(

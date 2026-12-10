@@ -66,6 +66,8 @@ _LOGGER = logging.getLogger(__name__)
 STORAGE_VERSION = 1
 ISSUE_MISSING = "missing_entities"
 ISSUE_TEST_MODE = "test_mode"
+# Same issue, other text: test mode without an end.
+ISSUE_TEST_MODE_PERMANENT = "test_mode_permanent"
 # Wrong codes in a row before the code is locked, and for how long.
 CODE_ATTEMPTS = 3
 CODE_LOCK_TIME = timedelta(seconds=60)
@@ -115,8 +117,8 @@ class HouseAlarm:
         self.ack_source: AckSource | None = None
         self._code_failures = 0
         self._code_locked_until: datetime | None = None
-        # End of test mode as the repair issue shows it; unset before the first check.
-        self._test_mode_issue: datetime | None = None
+        # Test mode and its end as the repair issue shows them; unset before the first check.
+        self._test_mode_issue: tuple[bool, datetime | None] = (False, None)
         self._test_mode_issue_known = False
         # Faults already in the log, so each is logged once.
         self._logged_faults: frozenset[str] = frozenset()
@@ -131,6 +133,8 @@ class HouseAlarm:
             self.engine = Engine.from_dict(self.engine.config, engine)
         self._known = dict(data.get("known", {}))
         self._logged_faults = self.engine.faults
+        # The duration may have changed in the options.
+        self.engine.apply_test_mode_duration(dt_util.utcnow())
 
     @callback
     def async_start(self) -> None:
@@ -431,26 +435,26 @@ class HouseAlarm:
         return {"engine": self.engine.as_dict(), "known": self._known}
 
     def _update_test_mode_issue(self) -> None:
-        until = self.engine.test_mode_until
-        shown = until if self.engine.test_mode(dt_util.utcnow()) else None
-        if self._test_mode_issue_known and shown == self._test_mode_issue:
+        on = self.engine.test_mode(dt_util.utcnow())
+        until = self.engine.test_mode_until if on else None
+        if self._test_mode_issue_known and (on, until) == self._test_mode_issue:
             return
         self._test_mode_issue_known = True
-        self._test_mode_issue = shown
-        if shown is not None:
-            ir.async_create_issue(
-                self.hass,
-                DOMAIN,
-                ISSUE_TEST_MODE,
-                is_fixable=False,
-                severity=ir.IssueSeverity.WARNING,
-                translation_key=ISSUE_TEST_MODE,
-                translation_placeholders={
-                    "ends": dt_util.as_local(shown).strftime("%H:%M")
-                },
-            )
-        else:
+        self._test_mode_issue = (on, until)
+        if not on:
             ir.async_delete_issue(self.hass, DOMAIN, ISSUE_TEST_MODE)
+            return
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            ISSUE_TEST_MODE,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_TEST_MODE if until else ISSUE_TEST_MODE_PERMANENT,
+            translation_placeholders=(
+                {"ends": dt_util.as_local(until).strftime("%H:%M")} if until else None
+            ),
+        )
 
     def _update_missing_issue(self, missing: list[str]) -> None:
         if missing:

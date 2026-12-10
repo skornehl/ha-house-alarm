@@ -326,6 +326,8 @@ class Engine:
         self.incidents: dict[str, Incident] = {}
         self.last: Incident | None = None
         self.siren_enabled: dict[Mode, bool] = {Mode.HOME: False, Mode.AWAY: True}
+        self.test_mode_on = False
+        # None while on: no end (test mode duration 0).
         self.test_mode_until: datetime | None = None
         self._pending_sensor: str | None = None
         self._pending_unlock = False
@@ -348,7 +350,9 @@ class Engine:
 
     def test_mode(self, now: datetime) -> bool:
         """Return whether test mode is on."""
-        return self.test_mode_until is not None and now < self.test_mode_until
+        return self.test_mode_on and (
+            self.test_mode_until is None or now < self.test_mode_until
+        )
 
     def open_sensors(self, kind: Kind | None = None) -> list[str]:
         """Return the sensors that detect, optionally of one kind."""
@@ -504,13 +508,20 @@ class Engine:
         self.siren_enabled[mode] = enabled
 
     def set_test_mode(self, enabled: bool, now: datetime) -> None:
-        """Switch test mode on (for the configured time) or off."""
-        if enabled:
-            self.test_mode_until = now + self._config.test_mode_duration
+        """Switch test mode on (for the configured time, 0 = no end) or off."""
+        self._deadlines.pop(_TEST_MODE, None)
+        self.test_mode_on = enabled
+        self.test_mode_until = None
+        duration = self._config.test_mode_duration
+        if enabled and duration > timedelta(0):
+            self.test_mode_until = now + duration
             self._deadlines[_TEST_MODE] = self.test_mode_until
-        else:
-            self.test_mode_until = None
-            self._deadlines.pop(_TEST_MODE, None)
+
+    def apply_test_mode_duration(self, now: datetime) -> None:
+        """Follow a changed duration: 0 keeps test mode on, a time ends it after that time."""
+        permanent = self._config.test_mode_duration == timedelta(0)
+        if self.test_mode(now) and (self.test_mode_until is None) is not permanent:
+            self.set_test_mode(True, now)
 
     def tick(self, now: datetime) -> list[Effect]:
         """Run every deadline that is due."""
@@ -769,6 +780,7 @@ class Engine:
                 return self._raise_intrusion(None, now)
             return []
         if key == _TEST_MODE:
+            self.test_mode_on = False
             self.test_mode_until = None
             return []
         if key.startswith(_END):
@@ -838,6 +850,7 @@ class Engine:
             "incidents": [i.as_dict() for i in self.incidents.values()],
             "last": self.last.as_dict() if self.last else None,
             "siren_enabled": {m.value: v for m, v in self.siren_enabled.items()},
+            "test_mode": self.test_mode_on,
             "test_mode_until": (
                 self.test_mode_until.isoformat() if self.test_mode_until else None
             ),
@@ -877,6 +890,8 @@ class Engine:
             engine.siren_enabled[Mode(mode)] = enabled
         if until := data.get("test_mode_until"):
             engine.test_mode_until = datetime.fromisoformat(until)
+        # Stored before test mode could stay on: on whenever it had an end.
+        engine.test_mode_on = data.get("test_mode", engine.test_mode_until is not None)
         engine._pending_sensor = data.get("pending_sensor")
         engine._pending_unlock = data.get("pending_unlock", False)
         engine._deadlines = {

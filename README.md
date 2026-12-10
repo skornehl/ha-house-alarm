@@ -115,7 +115,7 @@ be in one list only.
 | Smoke alarm ends | also on its own | Or only with the button |
 | Lasts at most | 15 min | For alarms that also end on their own |
 | Report a sensor that does not answer after | 5 min | Short outages are not reported |
-| Test mode switches itself off after | 60 min | |
+| Test mode switches itself off after | 60 min | 0 keeps it on until it is switched off (see *Test mode*) |
 
 ### Push notifications
 
@@ -151,6 +151,25 @@ it; locking, unlocking and the push button do not. Only a salted PBKDF2 hash
 is stored. After 3 wrong codes it is locked for a minute and the break-in
 phones get a push.
 
+## Test mode
+
+Alarms in test mode do not use the siren, their pushes are marked as test and
+`house_alarm_triggered` has `test: true`. Hook scripts still run. A repair
+issue shows that test mode is on.
+
+It switches itself off after the configured time. With **Test mode switches
+itself off after** set to 0 it stays on, also across restarts, until it is
+switched off. Changing the duration while it is on: 0 keeps it on, a time ends
+it that long after the change.
+
+To run House Alarm next to existing alarm automations for a while:
+
+1. Set the duration to 0 and switch **Test mode** on.
+2. Pick only your own phone for every kind and leave the scripts empty.
+3. Compare its pushes with those of the old automations; try **Test alarm**.
+4. When it is right, switch the old automations off, pick the phones, the
+   siren and the scripts, and switch test mode off.
+
 ## Entities
 
 One device, **House Alarm**:
@@ -163,7 +182,7 @@ One device, **House Alarm**:
 | Alarm, Intrusion alarm, Water alarm, Smoke alarm | On while such an alarm is active (test alarms included) |
 | Open doors and windows | On while one is open; attribute `sensors` |
 | Siren when someone / nobody is at home | Whether a break-in alarm uses the siren in that mode (default off / on) |
-| Test mode | No siren, pushes marked as test; switches itself off |
+| Test mode | No siren, pushes marked as test; switches itself off unless its duration is 0 |
 | Test alarm | A test break-in alarm without siren |
 | Alarm (event) | `intrusion`, `water`, `smoke`, `test`, `acknowledged`, `ended` |
 

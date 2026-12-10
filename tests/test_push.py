@@ -1,0 +1,461 @@
+"""Pushes, the push button, swiping away, retries and receipts."""
+from __future__ import annotations
+
+from typing import Any
+
+from freezegun.api import FrozenDateTimeFactory
+import pytest
+
+from custom_components.house_alarm.const import (
+    CONF_CONFIRMATION,
+    CONF_INTRUSION_ACKNOWLEDGERS,
+    CONF_INTRUSION_RECIPIENTS,
+    CONF_SMOKE_RECIPIENTS,
+    CONF_WATER_RECIPIENTS,
+    EVENT_ACKNOWLEDGED,
+)
+from custom_components.house_alarm.engine import Kind, Mode, Status
+from custom_components.house_alarm.push import (
+    ACK_PREFIX,
+    EVENT_ACTION,
+    EVENT_CLEARED,
+    EVENT_RECEIVED,
+    phones as find_phones,
+)
+from homeassistant.core import Context, EventOrigin, HomeAssistant, ServiceCall
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_capture_events,
+)
+
+from .conftest import (
+    DOOR,
+    LOCK,
+    SMOKE,
+    WATER,
+    WINDOW_A,
+    WINDOW_B,
+    TestPhone,
+    arm_away,
+    later,
+    make_options,
+    set_state,
+    setup_alarm,
+)
+
+
+def _options(house: dict[str, str], phones: dict[str, TestPhone], **changes: Any) -> dict[str, Any]:
+    both = [phones["a"].device_id, phones["b"].device_id]
+    return make_options(
+        house,
+        **{
+            CONF_INTRUSION_RECIPIENTS: both,
+            CONF_WATER_RECIPIENTS: [phones["a"].device_id],
+            CONF_SMOKE_RECIPIENTS: both,
+            **changes,
+        },
+    )
+
+
+def _now() -> str:
+    return dt_util.as_local(dt_util.utcnow()).strftime("%H:%M")
+
+
+def _press(hass: HomeAssistant, call: ServiceCall, **data: Any) -> None:
+    action = call.data["data"]["actions"][0]["action"]
+    hass.bus.async_fire(
+        EVENT_ACTION,
+        {"action": action, **data},
+        EventOrigin.remote,
+        context=Context(user_id=data.pop("user_id", None)),
+    )
+
+
+async def test_alarm_push_and_button(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    entry = await setup_alarm(hass, _options(house, phones))
+    events = async_capture_events(hass, EVENT_ACKNOWLEDGED)
+    await arm_away(hass, freezer)
+    await set_state(hass, WINDOW_B, "on")
+
+    a, b = phones["a"], phones["b"]
+    assert len(a.calls) == len(b.calls) == 1
+    push = a.calls[0].data
+    incident = next(iter(entry.runtime_data.engine.incidents.values()))
+    assert push["title"] == "🚔 BREAK-IN: Kitchen"
+    assert push["message"] == f"Kitchen window opened at {_now()}. Nobody at home, door locked."
+    assert push["data"] == {
+        "tag": f"house_alarm_{incident.id}",
+        "channel": "alarm_stream",
+        "priority": "high",
+        "ttl": 0,
+        "sticky": True,
+        "persistent": True,
+        "actions": [{"action": f"{ACK_PREFIX}{incident.token}", "title": "🔕 Alarm off"}],
+    }
+
+    hass.bus.async_fire(
+        EVENT_ACTION,
+        {"action": push["data"]["actions"][0]["action"], "device_id": b.device_id},
+        EventOrigin.remote,
+    )
+    await hass.async_block_till_done()
+    assert entry.runtime_data.engine.display_status == "acknowledged"
+    # Taken away on both phones, then who acknowledged it.
+    for phone in (a, b):
+        clear, info = phone.calls[1].data, phone.calls[2].data
+        assert clear == {
+            "message": "clear_notification",
+            "data": {"tag": f"house_alarm_{incident.id}"},
+        }
+        assert info["title"] == "🔕 Alarm acknowledged"
+        assert info["message"] == "Test Phone B acknowledged: 🚔 BREAK-IN: Kitchen"
+    assert events[0].data == {
+        "incident": incident.id,
+        "kind": "intrusion",
+        "by": "Test Phone B",
+        "user_id": None,
+        "device_id": b.device_id,
+    }
+
+
+async def test_german_texts_and_people(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+) -> None:
+    hass.config.language = "de"
+    await setup_alarm(hass, _options(house, phones))
+    await set_state(hass, "person.test_a", "home")
+    await set_state(hass, LOCK, "locked")
+    await set_state(hass, WINDOW_B, "on")
+    push = phones["a"].calls[0].data
+    assert push["title"] == "🕵️ Potenzieller Einbruch: Kitchen"
+    assert push["message"] == (
+        f"Kitchen window wurde um {_now()} geöffnet, die Haustür ist abgeschlossen. "
+        "Zu Hause: Person A."
+    )
+    assert push["data"]["actions"][0]["title"] == "🔕 Alarm aus"
+
+
+async def test_the_button_is_checked(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    a, b = phones["a"], phones["b"]
+    entry = await setup_alarm(
+        hass, _options(house, phones, **{CONF_INTRUSION_ACKNOWLEDGERS: [a.device_id]})
+    )
+    engine = entry.runtime_data.engine
+    await arm_away(hass, freezer)
+    await set_state(hass, WINDOW_B, "on")
+    action = a.calls[0].data["data"]["actions"][0]["action"]
+
+    def press(data: dict[str, Any], origin: EventOrigin, user_id: str | None = None) -> None:
+        hass.bus.async_fire(EVENT_ACTION, data, origin, context=Context(user_id=user_id))
+
+    # Not ours, a wrong token, not from a phone, a phone that may not.
+    press({"action": "SOMETHING_ELSE", "device_id": a.device_id}, EventOrigin.remote)
+    press({"action": f"{ACK_PREFIX}wrong", "device_id": a.device_id}, EventOrigin.remote)
+    press({"action": action, "device_id": a.device_id}, EventOrigin.local)
+    press({"action": action, "device_id": b.device_id}, EventOrigin.remote)
+    press({"action": action}, EventOrigin.remote, user_id=b.user_id)
+    press({"action": action}, EventOrigin.remote)
+    await hass.async_block_till_done()
+    assert engine.status is Status.TRIGGERED
+
+    # Without a device ID the user of the app's registration decides.
+    press({"action": action}, EventOrigin.remote, user_id=a.user_id)
+    await hass.async_block_till_done()
+    assert engine.display_status == "acknowledged"
+
+    # The same button again does nothing.
+    calls = len(a.calls)
+    press({"action": action, "device_id": a.device_id}, EventOrigin.remote)
+    await hass.async_block_till_done()
+    assert len(a.calls) == calls
+
+
+async def test_swiped_away_comes_back(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    await setup_alarm(hass, _options(house, phones))
+    a, b = phones["a"], phones["b"]
+    await set_state(hass, WATER, "on")
+    tag = a.calls[0].data["data"]["tag"]
+
+    def cleared(data: dict[str, Any]) -> None:
+        hass.bus.async_fire(EVENT_CLEARED, data, EventOrigin.remote)
+
+    cleared({"tag": tag, "device_id": a.device_id})
+    await hass.async_block_till_done()
+    assert len(a.calls) == 2
+    assert a.calls[1].data == a.calls[0].data
+    # Not again within 2 seconds.
+    cleared({"tag": tag, "device_id": a.device_id})
+    await hass.async_block_till_done()
+    assert len(a.calls) == 2
+    await later(hass, freezer, 3)
+    cleared({"tag": tag, "device_id": a.device_id})
+    await hass.async_block_till_done()
+    assert len(a.calls) == 3
+
+    # Other tags, phones that do not get water alarms, no tag at all.
+    cleared({"tag": "house_alarm_unknown", "device_id": a.device_id})
+    cleared({"tag": "something_else", "device_id": a.device_id})
+    cleared({"tag": tag, "device_id": b.device_id})
+    cleared({"device_id": a.device_id})
+    await hass.async_block_till_done()
+    assert len(a.calls) == 3
+    assert b.calls == []
+
+
+async def test_failed_pushes_are_tried_again(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    attempts: list[ServiceCall] = []
+
+    async def fail(call: ServiceCall) -> None:
+        attempts.append(call)
+        raise HomeAssistantError("no push channel")
+
+    hass.services.async_register("notify", phones["a"].service, fail)
+    entry = await setup_alarm(hass, _options(house, phones))
+    await set_state(hass, SMOKE, "on")
+    assert len(attempts) == 1
+    await later(hass, freezer, 30)
+    assert len(attempts) == 2
+    await later(hass, freezer, 120)
+    assert len(attempts) == 3
+    await later(hass, freezer, 600)
+    assert len(attempts) == 3
+    assert "failed 3 times, giving up" in caplog.text
+    assert len(phones["b"].calls) == 1
+
+    # Retries of an alarm push stop once the alarm is over.
+    await set_state(hass, SMOKE, "off")
+    await set_state(hass, SMOKE, "on")
+    attempts.clear()
+    entry.runtime_data.acknowledge(None, None)
+    await hass.async_block_till_done()
+    assert "Could not take the alarm push away on Test Phone A" in caplog.text
+    await later(hass, freezer, 30)
+    assert attempts
+    assert not any("actions" in call.data.get("data", {}) for call in attempts)
+
+
+async def test_receipts(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    entry = await setup_alarm(hass, _options(house, phones, **{CONF_CONFIRMATION: True}))
+    a, b = phones["a"], phones["b"]
+    await set_state(hass, SMOKE, "on")
+    push = a.calls[0].data
+    assert push["data"]["confirmation"] is True
+
+    # Phone B confirms, phone A does not.
+    hass.bus.async_fire(
+        EVENT_RECEIVED, {"tag": push["data"]["tag"], "device_id": b.device_id}, EventOrigin.remote
+    )
+    hass.bus.async_fire(EVENT_RECEIVED, {"tag": push["data"]["tag"]}, EventOrigin.remote)
+    await later(hass, freezer, 61)
+    assert len(a.calls) == 2
+    assert len(b.calls) == 1
+    await later(hass, freezer, 61)
+    assert len(a.calls) == 3
+    await later(hass, freezer, 61)
+    # At most twice again.
+    assert len(a.calls) == 3
+    assert "Test Phone A did not confirm the alarm push" in caplog.text
+
+    # Swiped away while waiting for a receipt: the wait starts again.
+    hass.bus.async_fire(
+        EVENT_CLEARED, {"tag": push["data"]["tag"], "device_id": b.device_id}, EventOrigin.remote
+    )
+    await hass.async_block_till_done()
+    hass.bus.async_fire(
+        EVENT_CLEARED, {"tag": push["data"]["tag"], "device_id": b.device_id}, EventOrigin.remote
+    )
+    await later(hass, freezer, 3)
+    hass.bus.async_fire(
+        EVENT_CLEARED, {"tag": push["data"]["tag"], "device_id": b.device_id}, EventOrigin.remote
+    )
+    await hass.async_block_till_done()
+    assert len(b.calls) == 3
+    # Acknowledged: nothing is waited for any more.
+    entry.runtime_data.acknowledge(None, None)
+    await later(hass, freezer, 61)
+    assert b.calls[-1].data["title"] == "🔕 Alarm acknowledged"
+
+
+async def test_receipt_wait_ends_with_the_alarm(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    entry = await setup_alarm(hass, _options(house, phones, **{CONF_CONFIRMATION: True}))
+    await set_state(hass, SMOKE, "on")
+    await set_state(hass, SMOKE, "off")
+    # Ended at once: "over" push, nothing sent again.
+    calls = len(phones["a"].calls)
+    await later(hass, freezer, 61)
+    assert len(phones["a"].calls) == calls
+
+    # Timeout after the alarm is gone (taken away without a push).
+    await set_state(hass, SMOKE, "on")
+    incident = next(iter(entry.runtime_data.engine.incidents))
+    entry.runtime_data.engine.incidents.pop(incident)
+    calls = len(phones["a"].calls)
+    await later(hass, freezer, 61)
+    assert len(phones["a"].calls) == calls
+
+
+async def test_updates_and_endings(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    await setup_alarm(hass, _options(house, phones))
+    a = phones["a"]
+    await arm_away(hass, freezer)
+    await set_state(hass, WINDOW_B, "on")
+    # Unlocking does not end the alarm; the push says so.
+    await set_state(hass, LOCK, "unlocked")
+    assert a.calls[-1].data["message"].endswith("The door was unlocked during the alarm.")
+    # Another sensor joins.
+    await set_state(hass, WINDOW_A, "on")
+    assert a.calls[-1].data["title"] == "🚔 BREAK-IN: Kitchen"
+    assert "Kitchen window, test_window_a opened" in a.calls[-1].data["message"]
+
+    # Water stays until the button, and says when nothing detects any more.
+    await set_state(hass, WATER, "on")
+    assert a.calls[-1].data["title"] == "🌊 Water detected: Utility room"
+    await set_state(hass, WATER, "off")
+    assert a.calls[-1].data["message"].endswith("No sensor detects any more.")
+
+    # Smoke ends on its own: when it clears, or after the maximum time.
+    await set_state(hass, SMOKE, "on")
+    await set_state(hass, SMOKE, "off")
+    assert a.calls[-1].data["title"] == "✅ Alarm over"
+    assert a.calls[-1].data["message"] == "No sensor detects any more: 🧯 SMOKE ALARM: unknown"
+    await set_state(hass, SMOKE, "on")
+    await later(hass, freezer, 15 * 60)
+    assert a.calls[-1].data["message"] == (
+        "Ended after 15 min: 🧯 SMOKE ALARM: unknown test_smoke still detects!"
+    )
+
+
+async def test_disarm_ends_the_alarm(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+) -> None:
+    entry = await setup_alarm(hass, _options(house, phones))
+    entry.runtime_data.trigger()
+    await hass.async_block_till_done()
+    push = phones["a"].calls[0].data
+    assert push["title"] == "🚔 BREAK-IN: unknown"
+    assert push["message"].startswith("Triggered by hand opened at")
+    entry.runtime_data.disarm()
+    await hass.async_block_till_done()
+    assert phones["a"].calls[-1].data["message"] == "Disarmed: 🚔 BREAK-IN: unknown"
+
+
+async def test_warnings_and_faults(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    await setup_alarm(hass, _options(house, phones))
+    a, b = phones["a"], phones["b"]
+    await set_state(hass, WINDOW_A, "on")
+    await set_state(hass, DOOR, "unavailable")
+    await set_state(hass, LOCK, "locked")
+    assert a.calls[-1].data == {
+        "title": "⚠️ Armed with open sensors",
+        "message": "Left out until closed: test_window_a. Not answering: Front door contact.",
+    }
+    await set_state(hass, LOCK, "jammed")
+    assert a.calls[-1].data == {
+        "title": "⚠️ Fault: Front door lock",
+        "message": "Front door lock is jammed.",
+    }
+    # Water faults go to the water recipients only.
+    calls_b = len(b.calls)
+    await set_state(hass, WATER, "unavailable")
+    await later(hass, freezer, 5 * 60 + 1)
+    # The fault timer was planned again when the exit delay ended.
+    await later(hass, freezer, 1)
+    assert a.calls[-1].data == {
+        "title": "⚠️ Fault: Washing machine sensor",
+        "message": "Washing machine sensor (Utility room) has not answered for 5 min.",
+    }
+    assert len(b.calls) == calls_b
+
+
+async def test_custom_texts_and_test_alarms(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+) -> None:
+    entry = await setup_alarm(
+        hass,
+        _options(
+            house,
+            phones,
+            water_title="Leak in {room}",
+            water_message="{sensor} {unknown} {",
+        ),
+    )
+    await set_state(hass, WATER, "on")
+    push = phones["a"].calls[-1].data
+    assert push["title"] == "Leak in Utility room"
+    # A broken template is sent as it is.
+    assert push["message"] == "{sensor} {unknown} {"
+
+    entry.runtime_data.test_alarm(Kind.INTRUSION, Mode.HOME, False)
+    await hass.async_block_till_done()
+    push = phones["a"].calls[-1].data
+    assert push["title"] == "🕵️ Possible break-in: unknown"
+    assert push["message"].startswith("TEST – not a real alarm. Triggered by hand opened at")
+
+
+async def test_only_phones_get_pushes(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    other = MockConfigEntry(domain="other")
+    other.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=other.entry_id, identifiers={("other", "x")}, name="Not a phone"
+    )
+    found = find_phones(hass, [device.id, "gone", phones["a"].device_id])
+    assert [phone.name for phone in found] == ["Test Phone A"]
+    assert found[0].service == "mobile_app_test_phone_a"
+    assert "is not a phone with the companion app" in caplog.text
+    assert "Phone gone no longer exists" in caplog.text

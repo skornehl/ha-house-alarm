@@ -5,10 +5,17 @@ Nothing here is real: entity IDs, names and rooms are invented for the tests.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_mock_service,
+)
 
 from custom_components.house_alarm.const import (
     CONF_ENTRY_SENSORS,
@@ -24,7 +31,7 @@ from custom_components.house_alarm.const import (
     DOMAIN,
     TITLE,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
@@ -146,3 +153,82 @@ def entity(hass: HomeAssistant, platform: str, key: str) -> str:
 async def alarm_entry(hass: HomeAssistant, house: dict[str, str]) -> MockConfigEntry:
     """The House Alarm entry, set up with every made-up entity."""
     return await setup_alarm(hass, make_options(house))
+
+
+SIREN = "siren.test_siren"
+HOOK = "script.test_hook"
+TONES = ["tone_a", "tone_b"]
+# TURN_ON | TURN_OFF | TONES | DURATION
+SIREN_FEATURES = 1 | 2 | 4 | 16
+
+
+@dataclass
+class TestPhone:
+    """A made-up phone with the companion app."""
+
+    __test__ = False
+
+    device_id: str
+    user_id: str
+    service: str
+    calls: list[ServiceCall]
+
+
+@pytest.fixture
+async def phones(hass: HomeAssistant) -> dict[str, TestPhone]:
+    """Two phones with their notify services (calls recorded)."""
+    devices = dr.async_get(hass)
+    result: dict[str, TestPhone] = {}
+    for key in ("a", "b"):
+        name = f"Test Phone {key.upper()}"
+        user = await hass.auth.async_create_user(f"Person {key.upper()}")
+        entry = MockConfigEntry(
+            domain="mobile_app",
+            title=name,
+            data={"device_name": name, "user_id": user.id, "webhook_id": f"hook_{key}"},
+        )
+        entry.add_to_hass(hass)
+        device = devices.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={("mobile_app", f"phone_{key}")},
+            name=name,
+        )
+        service = f"mobile_app_test_phone_{key}"
+        result[key] = TestPhone(
+            device.id, user.id, service, async_mock_service(hass, "notify", service)
+        )
+    return result
+
+
+@pytest.fixture
+def siren(hass: HomeAssistant) -> dict[str, list[ServiceCall]]:
+    """A siren with tones and durations; its turn_on/turn_off calls."""
+    hass.states.async_set(
+        SIREN, "off", {"supported_features": SIREN_FEATURES, "available_tones": TONES}
+    )
+    hass.states.async_set(HOOK, "off")
+    return {
+        "turn_on": async_mock_service(hass, "siren", "turn_on"),
+        "turn_off": async_mock_service(hass, "siren", "turn_off"),
+        "script": async_mock_service(hass, "script", "turn_on"),
+    }
+
+
+async def set_state(hass: HomeAssistant, entity_id: str, state: str) -> None:
+    """Change a state, keeping its attributes."""
+    old = hass.states.get(entity_id)
+    hass.states.async_set(entity_id, state, old.attributes if old else None)
+    await hass.async_block_till_done()
+
+
+async def later(hass: HomeAssistant, freezer: FrozenDateTimeFactory, seconds: float) -> None:
+    """Let time pass and run what is due."""
+    freezer.tick(timedelta(seconds=seconds))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
+async def arm_away(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
+    """Lock the door with nobody at home and wait for the exit delay."""
+    await set_state(hass, LOCK, "locked")
+    await later(hass, freezer, 31)

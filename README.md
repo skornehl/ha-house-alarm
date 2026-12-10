@@ -3,15 +3,30 @@
 An alarm system for Home Assistant that is armed by the door lock.
 
 - **Lock the door** and it arms; **unlock it** and it disarms.
-- **Someone at home** (any of the configured persons): a silent alarm, push only.
-  **Nobody at home**: a loud alarm, push plus siren.
-- **Water and smoke** sensors are always armed and use the same push and siren logic.
-- The alarm push is persistent and comes back when it is swiped away. Only its
-  "Alarm off" button ends the alarm, and that button only acknowledges: it never
+- **Someone at home**: a silent alarm (push only). **Nobody at home**: a loud
+  alarm (push and siren).
+- **Water and smoke** sensors are always armed and share the push, siren and
+  acknowledge logic.
+- The alarm push stays on the phone and comes back when it is swiped away. Its
+  **Alarm off** button acknowledges the alarm (siren off, push gone) but never
   disarms the house.
 
-> **Status:** work in progress, not released yet. The state machine, the
-> entities, push, siren and hooks work; diagnostics and the full docs follow.
+House Alarm is a helper: it works on entities you already have (a lock,
+persons, door and window contacts, water and smoke sensors, a siren, phones
+with the companion app) and adds no hardware of its own.
+
+> **Status:** not released yet.
+
+## Use cases
+
+- The door lock is how everyone arms the house anyway; nobody has to remember
+  a panel or a code.
+- Someone asleep upstairs should get a push when a window opens at night, not
+  a siren. With nobody at home, the siren should go off.
+- A water or smoke alarm should reach the right phones, keep coming back until
+  someone acts, and run a script (announcements, lights).
+- Testing all of this without scaring the neighbours: test mode and test
+  alarms.
 
 ## How it decides
 
@@ -20,18 +35,246 @@ An alarm system for Home Assistant that is armed by the door lock.
 | Door locked | Exit delay, then armed *home* or *away* depending on presence |
 | Presence changes while armed | Switches between *home* and *away* |
 | Entry route (front door) opens | Entry delay; unlocking within it disarms |
-| Any other sensor opens | Alarm |
-| Door unlocked during an alarm | The alarm stays on |
-| "Alarm off" on the push | Acknowledged: siren off, push cleared, still armed |
+| Door or window opens | Alarm |
+| Motion inside | Alarm, only when armed *away* |
+| Door unlocked during an alarm | The alarm stays on; the push says the door was unlocked |
+| **Alarm off** on the push | Acknowledged: siren off, push gone, still armed |
+| Water or smoke detected | Alarm, armed or not |
 
-Windows that are open when the door is locked are reported and skipped until
-they close.
+- Doors and windows that are open when the door is locked are named in a push
+  and left out until they close. So is a sensor that is added while armed.
+- Presence: someone is at home when a configured person is `home` or an extra
+  presence source says so. `unknown` and `unavailable` count as away, so an
+  unclear situation gives the loud alarm.
+- After **Alarm off** the house stays armed. Whatever is still open stays out
+  until it closes; anything else raises a new alarm.
+- One device raises an alarm once: two sensors of the same water sensor count
+  once.
+
+## Supported devices
+
+Anything Home Assistant shows as one of these:
+
+| Role | Entities |
+|---|---|
+| Door lock | `lock` (`locked`, `unlocked`, `open`, `jammed`) |
+| Presence | `person`; extra sources: `device_tracker`, `binary_sensor`, the companion app's Wi-Fi sensor |
+| Doors, windows, motion | `binary_sensor` |
+| Water | `binary_sensor` with device class `moisture` or `safety` |
+| Smoke | `binary_sensor` with device class `smoke` |
+| Siren | `siren` (tone, duration and volume are used when it supports them) |
+| Phones | Devices of the **Mobile App** integration (Home Assistant companion app, Android or iOS) |
 
 ## Installation
 
-Not released yet. Once it is: add this repository as a custom repository in
-HACS (category *Integration*), install **House Alarm** and restart Home
-Assistant. Home Assistant 2026.1 or newer.
+1. In HACS, add `https://github.com/skornehl/ha-house-alarm` as a custom
+   repository (category *Integration*).
+2. Install **House Alarm** and restart Home Assistant.
+3. **Settings → Devices & services → Add integration → House Alarm.**
+
+Home Assistant 2026.1 or newer. One House Alarm per Home Assistant.
+
+### Setup
+
+| Field | Meaning |
+|---|---|
+| Door lock | Locked means armed, unlocked means disarmed |
+| Persons | If one of them is at home, the alarm is silent |
+| Entry route | Usually the front door; opening it starts the entry delay |
+| Doors and windows | Raise the alarm at once |
+
+Everything else is in the options.
+
+## Configuration
+
+**Settings → Devices & services → House Alarm → Configure.** Saving reloads
+the integration.
+
+### Lock, presence and delays
+
+| Option | Default | Meaning |
+|---|---|---|
+| Door lock, persons | – | As in the setup |
+| More presence sources | – | Also count as someone at home: a device tracker at `home`, a binary sensor that is `on`, or a companion app Wi-Fi sensor on one of the home Wi-Fi names. A router tracker attached to a person already works without this |
+| Home Wi-Fi names | – | For Wi-Fi sensors among the presence sources |
+| Exit delay (someone / nobody at home) | 0 s / 30 s | After locking, before it is armed |
+| Entry delay (someone / nobody at home) | 0 s / 30 s | How long the entry route may be open |
+| Unlocking needs someone at home | off | When nobody is at home, unlocking only starts the entry delay; it disarms once someone is at home or with the code. Guards against unlocking from inside after breaking in, at the cost of an alarm when someone comes home whose phone is not seen |
+
+### Sensors
+
+Entry route, doors and windows, inside (motion), water and smoke. A sensor can
+be in one list only.
+
+### Water, smoke, faults and test mode
+
+| Option | Default | Meaning |
+|---|---|---|
+| Water alarm ends | only with the button | Or also on its own when no sensor detects any more |
+| Smoke alarm ends | also on its own | Or only with the button |
+| Lasts at most | 15 min | For alarms that also end on their own |
+| Report a sensor that does not answer after | 5 min | Short outages are not reported |
+| Test mode switches itself off after | 60 min | |
+
+### Push notifications
+
+| Option | Default | Meaning |
+|---|---|---|
+| Phones per kind | – | Who gets break-in, water and smoke alarms |
+| May acknowledge, per kind | every phone that gets it | Who may press **Alarm off** |
+| Delivery receipts (Android) | off | A push without a receipt is sent again, at most twice |
+| Send again without a receipt after | 60 s | |
+
+### Siren and scripts
+
+| Option | Default | Meaning |
+|---|---|---|
+| Siren, tone, volume | – | Tone and volume only if the siren supports them |
+| Duration per kind | 180 s break-in and water, 900 s smoke | A siren without a duration is turned off by House Alarm |
+| Siren for water / smoke alarms | on | For break-in alarms, the siren switches decide per mode |
+| Script per kind | – | Started when the alarm goes off (see *Hook scripts*) |
+
+### Push texts
+
+Title and text per kind (break-in with someone / nobody at home, water,
+smoke). Placeholders: `{room}`, `{sensor}`, `{time}`, `{people}`. A text left
+as it is follows the built-in English or German one.
+
+`{room}` is the area of the sensor, else the one of its device. `{sensor}` is
+the device name, else the entity name.
+
+### Code
+
+Optional. With a code, disarming on the panel and the acknowledge action need
+it; locking, unlocking and the push button do not. Only a salted PBKDF2 hash
+is stored. After 3 wrong codes it is locked for a minute and the break-in
+phones get a push.
+
+## Entities
+
+One device, **House Alarm**:
+
+| Entity | What it does |
+|---|---|
+| Alarm control panel | `disarmed`, `arming`, `armed_home`, `armed_away`, `pending`, `triggered`; arm home/away, disarm, trigger |
+| Status | Like the panel plus `acknowledged` (armed again after **Alarm off**) |
+| Last trigger, Last alarm | Room and name of the sensor, and when |
+| Alarm, Intrusion alarm, Water alarm, Smoke alarm | On while such an alarm is active (test alarms included) |
+| Open doors and windows | On while one is open; attribute `sensors` |
+| Siren when someone / nobody is at home | Whether a break-in alarm uses the siren in that mode (default off / on) |
+| Test mode | No siren, pushes marked as test; switches itself off |
+| Test alarm | A test break-in alarm without siren |
+| Alarm (event) | `intrusion`, `water`, `smoke`, `test`, `acknowledged`, `ended` |
+
+## Actions
+
+| Action | Fields | What it does |
+|---|---|---|
+| `house_alarm.acknowledge` | `code` (if one is set) | Acknowledges every active alarm |
+| `house_alarm.test_alarm` | `kind`: `intrusion_home`, `intrusion_away`, `water`, `smoke`; `siren` (default off) | A test alarm: push marked as test, hook script, and with `siren` 15 s of siren. The alarm state does not change |
+
+## Events
+
+| Event | Data |
+|---|---|
+| `house_alarm_triggered` | `incident`, `kind`, `mode`, `test`, `manual`, `entity_id`, `sensor`, `room`, `sensors`, `people`, `started` |
+| `house_alarm_acknowledged` | `incident`, `kind`, `by`, `user_id`, `device_id` |
+| `house_alarm_ended` | `incident`, `kind`, `reason` (`disarmed`, `cleared`, `timeout`), `still_active` |
+| `house_alarm_open_sensors` | `open`, `unavailable` (when arming) |
+| `house_alarm_fault` | `entity_id`, `reason` (`unavailable`, `jammed`) |
+
+### Hook scripts
+
+The script of the alarm's kind is started with the data of
+`house_alarm_triggered` as variables. It should stop when the alarm's binary
+sensor turns off.
+
+## Examples
+
+A smoke hook that announces until the alarm is over:
+
+```yaml
+script:
+  smoke_hook:
+    mode: single
+    sequence:
+      - repeat:
+          while:
+            - condition: state
+              entity_id: binary_sensor.house_alarm_smoke_alarm
+              state: "on"
+          sequence:
+            - action: tts.speak
+              target:
+                entity_id: tts.example
+              data:
+                media_player_entity_id: media_player.example
+                message: "Smoke in {{ room or 'the house' }}! Please leave the house."
+            - delay: 30
+```
+
+Turn on the lights on any real alarm:
+
+```yaml
+automation:
+  - alias: Lights on at an alarm
+    triggers:
+      - trigger: event
+        event_type: house_alarm_triggered
+        event_data:
+          test: false
+    actions:
+      - action: light.turn_on
+        target:
+          entity_id: all
+```
+
+## How data updates
+
+Nothing is polled. House Alarm follows the state changes of the configured
+entities once Home Assistant has started, and wakes itself up for its delays.
+Its state (armed, active alarms) survives restarts.
+
+Renaming an entity is fine: entities are stored by their registry ID. When an
+entity is removed, a repair issue names it.
+
+## Security notes
+
+- **Alarm off only acknowledges.** A lost or unlocked phone can stop the siren
+  but not disarm the house; the next sensor raises a new alarm.
+- The button carries a token of the active alarm. Old buttons do nothing, and
+  only phones allowed for that kind can use it (checked by device, else by the
+  app's user).
+- Swiping the push away is not acknowledging: the push comes back.
+- A **default code** in the panel's entity settings would let anyone disarm
+  without the code. House Alarm raises a repair issue when one is set.
+
+## Known limitations
+
+- Delivery receipts work on Android only; iPhones send none.
+- Home Assistant only logs failed cloud pushes (timeouts, rate limits). House
+  Alarm notices them only with delivery receipts.
+- Locks that do not report who unlocked cannot tell the inside knob from a key.
+  Someone who gets in without a sensor (a window without a contact) can unlock
+  from inside; *Unlocking needs someone at home* narrows this.
+- One siren. One House Alarm per Home Assistant.
+- Push texts follow the language of Home Assistant, English or German.
+
+## Troubleshooting
+
+| Problem | Check |
+|---|---|
+| No push | The phone is a Mobile App device and is picked for that kind. Its notify action `notify.mobile_app_<name>` must exist. Failed calls are logged |
+| **Alarm off** does nothing | The log says why: an alarm that is over, a phone that may not acknowledge that kind, or an event that did not come from a phone |
+| Repair issue "misses entities" | Pick the entity again in the options, for example after moving a device to another integration |
+| Siren silent | Test mode is off and the siren switch of the mode is on. A tone the siren rejects is left out (see the log) |
+| Anything else | Download the diagnostics (House Alarm → ⋮ → Download diagnostics). They leave out the code, texts, Wi-Fi names, people and phones |
+
+## Removal
+
+**Settings → Devices & services → House Alarm → ⋮ → Delete.** Its stored state
+is deleted with it. Then remove it in HACS. Scripts and automations that use
+its entities or events need to be changed by hand.
 
 ## Development
 
@@ -40,6 +283,9 @@ pip install "pytest-homeassistant-custom-component==0.13.308" mypy==2.4.1
 pytest tests --cov=custom_components.house_alarm
 mypy
 ```
+
+The state machine (`engine.py`) has no Home Assistant imports and is tested on
+its own. Tests use made-up entities only.
 
 ## License
 

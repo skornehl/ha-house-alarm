@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 from datetime import timedelta
+import logging
 from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
+import pytest
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from custom_components.house_alarm.const import (
@@ -160,6 +162,42 @@ async def test_jammed_lock_is_a_fault(hass: HomeAssistant, house: dict[str, str]
     remove()
     await _set(hass, LOCK, "unlocked")
     assert len(effects) == 1
+
+
+async def test_faults_are_logged_once(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO, logger="custom_components.house_alarm")
+    entry = await setup_alarm(hass, make_options(house))
+
+    def logged() -> list[str]:
+        return [
+            record.getMessage()
+            for record in caplog.records
+            if record.name == "custom_components.house_alarm.runtime"
+            and record.levelno >= logging.INFO
+        ]
+
+    await _set(hass, LOCK, "jammed")
+    await _set(hass, LOCK, "jammed")
+    await _set(hass, LOCK, "locked")
+    await _later(hass, freezer, 31)
+    await _set(hass, MOTION, "unavailable")
+    await _later(hass, freezer, 5 * 60 + 1)
+    await _later(hass, freezer, 60)
+    assert logged() == [f"{LOCK} is jammed", f"{LOCK} is back", f"{MOTION} is unavailable"]
+
+    # Not again after a restart.
+    caplog.clear()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    await _later(hass, freezer, 60)
+    assert logged() == []
+    await _set(hass, MOTION, "off")
+    assert logged() == [f"{MOTION} is back"]
 
 
 async def test_missing_entities_raise_an_issue(

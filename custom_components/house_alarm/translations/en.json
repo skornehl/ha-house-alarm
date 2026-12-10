@@ -16,13 +16,30 @@
           "entry_sensors": "Usually the front door. Opening it starts the entry delay instead of an alarm.",
           "perimeter_sensors": "Raise an alarm at once."
         }
+      },
+      "reconfigure": {
+        "title": "Change the setup",
+        "description": "Lock, persons, entry route and doors and windows. Everything else stays as it is.",
+        "data": {
+          "lock": "Door lock",
+          "persons": "Persons",
+          "entry_sensors": "Entry route",
+          "perimeter_sensors": "Doors and windows"
+        },
+        "data_description": {
+          "lock": "Locked means armed, unlocked means disarmed.",
+          "persons": "If one of them is at home, the alarm is silent. Unknown counts as away.",
+          "entry_sensors": "Usually the front door. Opening it starts the entry delay instead of an alarm.",
+          "perimeter_sensors": "Raise an alarm at once."
+        }
       }
     },
     "error": {
       "duplicate_sensor": "A sensor can only be in one list."
     },
     "abort": {
-      "single_instance_allowed": "House Alarm is already set up."
+      "single_instance_allowed": "House Alarm is already set up.",
+      "reconfigure_successful": "The setup has been changed."
     }
   },
   "options": {

@@ -1,0 +1,72 @@
+"""Diagnostics: settings and the alarm state.
+
+Left out: the code hash, push tokens, texts and Wi-Fi names. People and
+phones are only counted.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from homeassistant.components.diagnostics import async_redact_data
+from homeassistant.core import HomeAssistant
+
+from . import HouseAlarmConfigEntry
+from .const import (
+    ACKNOWLEDGERS,
+    CONF_CODE_HASH,
+    CONF_HOME_SSIDS,
+    CONF_PERSONS,
+    CONF_PRESENCE_SOURCES,
+    RECIPIENTS,
+    TEXT_KEYS,
+)
+
+COUNTED = {CONF_PERSONS, CONF_PRESENCE_SOURCES, *RECIPIENTS.values(), *ACKNOWLEDGERS.values()}
+TO_REDACT = {
+    CONF_CODE_HASH,
+    CONF_HOME_SSIDS,
+    *(f"{key}_{part}" for key in TEXT_KEYS for part in ("title", "message")),
+}
+
+
+async def async_get_config_entry_diagnostics(
+    hass: HomeAssistant, entry: HouseAlarmConfigEntry
+) -> dict[str, Any]:
+    """Return the settings and the state of the alarm."""
+    alarm = entry.runtime_data
+    options = {
+        key: len(value) if key in COUNTED else value for key, value in entry.options.items()
+    }
+    state = alarm.engine.as_dict()
+
+    def incident(data: dict[str, Any] | None) -> dict[str, Any] | None:
+        if data is None:
+            return None
+        data = {key: value for key, value in data.items() if key != "token"}
+        data["sensors"] = [alarm.entity_id(stored) for stored in data["sensors"]]
+        return data
+
+    state["incidents"] = [incident(data) for data in state["incidents"]]
+    state["last"] = incident(state["last"])
+    state["sensors"] = {
+        alarm.entity_id(stored): value for stored, value in state["sensors"].items()
+    }
+    for key in ("bypassed", "faults"):
+        state[key] = [alarm.entity_id(stored) for stored in state[key]]
+    if state["pending_sensor"] is not None:
+        state["pending_sensor"] = alarm.entity_id(state["pending_sensor"])
+
+    def deadline(key: str) -> str:
+        name, _, stored = key.partition(":")
+        return f"fault:{alarm.entity_id(stored)}" if name == "fault" else key
+
+    state["deadlines"] = {deadline(key): value for key, value in state["deadlines"].items()}
+    return {
+        "entry": {
+            "version": entry.version,
+            "minor_version": entry.minor_version,
+            "options": async_redact_data(options, TO_REDACT),
+        },
+        "state": state,
+        "people_home": len(alarm.people_home()),
+    }

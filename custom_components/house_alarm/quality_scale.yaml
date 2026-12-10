@@ -1,0 +1,140 @@
+rules:
+  # Bronze
+  action-setup:
+    status: done
+    comment: >-
+      acknowledge and test_alarm are registered in async_setup; without a
+      loaded entry they raise ServiceValidationError.
+  appropriate-polling:
+    status: exempt
+    comment: Nothing is polled; the integration follows state changes and its own timers.
+  brands:
+    status: done
+    comment: Local brand image in brand/icon.png.
+  common-modules:
+    status: done
+    comment: >-
+      Base entity in entity.py, actions in services.py, the state machine in
+      engine.py and its connection to Home Assistant in runtime.py.
+  config-flow: done
+  config-flow-test-coverage:
+    status: done
+    comment: 100 % for config_flow.py, enforced in CI; every error with recovery.
+  dependency-transparency:
+    status: exempt
+    comment: No requirements.
+  docs-actions: done
+  docs-conditions:
+    status: exempt
+    comment: The integration provides no conditions.
+  docs-high-level-description: done
+  docs-installation-instructions: done
+  docs-removal-instructions: done
+  docs-triggers:
+    status: exempt
+    comment: >-
+      The integration provides no triggers; automations use the alarm event
+      entity and the bus events.
+  entity-event-setup:
+    status: done
+    comment: >-
+      Entities subscribe to the runtime in async_added_to_hass and unsubscribe
+      on removal.
+  entity-unique-id: done
+  has-entity-name: done
+  runtime-data: done
+  test-before-configure:
+    status: exempt
+    comment: Nothing to connect to; the flow only picks entities.
+  test-before-setup:
+    status: exempt
+    comment: >-
+      Nothing to connect to. Entities that are gone do not stop the setup;
+      they show up as a repair issue.
+  unique-config-entry:
+    status: done
+    comment: single_config_entry; one alarm system per Home Assistant.
+
+  # Silver
+  action-exceptions:
+    status: done
+    comment: >-
+      A wrong, missing or locked code and an entry that is not loaded raise
+      ServiceValidationError.
+  config-entry-unloading: done
+  docs-configuration-parameters: done
+  docs-installation-parameters: done
+  entity-unavailable:
+    status: done
+    comment: >-
+      Nothing is fetched: the entities show the alarm's own state, which is
+      always known. A lock or sensor that stops answering is a fault (push,
+      event, log) and does not make the alarm unavailable.
+  integration-owner: done
+  log-when-unavailable:
+    status: done
+    comment: >-
+      A lock or sensor that stops answering (or a jammed lock) is logged once
+      as a warning and once at info level when it is back, also across
+      restarts.
+  parallel-updates: done
+  reauthentication-flow:
+    status: exempt
+    comment: No credentials.
+  test-coverage: done
+
+  # Gold
+  devices:
+    status: done
+    comment: One service device for the alarm system.
+  diagnostics: done
+  discovery:
+    status: exempt
+    comment: A helper that works on existing entities; nothing to discover.
+  discovery-update-info:
+    status: exempt
+    comment: A helper that works on existing entities; nothing to discover.
+  docs-data-update: done
+  docs-examples: done
+  docs-known-limitations: done
+  docs-supported-devices: done
+  docs-supported-functions: done
+  docs-troubleshooting: done
+  docs-use-cases: done
+  dynamic-devices:
+    status: exempt
+    comment: A single, static service device.
+  entity-category: done
+  entity-device-class: done
+  entity-disabled-by-default:
+    status: exempt
+    comment: >-
+      Every entity serves the alarm card, the hook scripts or automations;
+      none is noisy.
+  entity-translations: done
+  exception-translations: done
+  icon-translations: done
+  reconfiguration-flow:
+    status: done
+    comment: >-
+      Changes what the setup asked for (lock, persons, entry route, doors and
+      windows); the other options stay.
+  repair-issues:
+    status: done
+    comment: >-
+      Missing entities, test mode, and a default code that would bypass the
+      alarm code.
+  stale-devices:
+    status: exempt
+    comment: A single, static service device.
+
+  # Platinum
+  async-dependency:
+    status: exempt
+    comment: No dependency.
+  inject-websession:
+    status: exempt
+    comment: No HTTP requests.
+  strict-typing:
+    status: done
+    comment: py.typed; mypy --strict in CI.

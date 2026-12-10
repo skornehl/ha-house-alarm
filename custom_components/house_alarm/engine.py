@@ -816,6 +816,11 @@ class Engine:
         self._deadlines.pop(_FAULT + entity, None)
         self._faults.discard(entity)
 
+    @property
+    def faults(self) -> frozenset[str]:
+        """Return the entities with a reported fault."""
+        return frozenset(self._faults)
+
     # Storage
 
     def as_dict(self) -> dict[str, Any]:

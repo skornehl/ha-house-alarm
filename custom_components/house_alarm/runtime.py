@@ -35,7 +35,16 @@ from .const import (
     DOMAIN,
     ROLE_OPTIONS,
 )
-from .engine import STORAGE_FORMAT, Effect, Engine, Incident, Kind, Mode
+from .engine import (
+    STORAGE_FORMAT,
+    Effect,
+    Engine,
+    FaultReason,
+    FaultReported,
+    Incident,
+    Kind,
+    Mode,
+)
 from .helpers import (
     describe,
     engine_config,
@@ -109,6 +118,8 @@ class HouseAlarm:
         # End of test mode as the repair issue shows it; unset before the first check.
         self._test_mode_issue: datetime | None = None
         self._test_mode_issue_known = False
+        # Faults already in the log, so each is logged once.
+        self._logged_faults: frozenset[str] = frozenset()
 
     # Lifecycle
 
@@ -119,6 +130,7 @@ class HouseAlarm:
         if engine and engine.get("format") == STORAGE_FORMAT:
             self.engine = Engine.from_dict(self.engine.config, engine)
         self._known = dict(data.get("known", {}))
+        self._logged_faults = self.engine.faults
 
     @callback
     def async_start(self) -> None:
@@ -386,6 +398,7 @@ class HouseAlarm:
             _LOGGER.debug("Effect: %s", effect)
             for effect_listener in list(self._effect_listeners):
                 effect_listener(effect)
+        self._log_faults(effects)
         self._store.async_delay_save(self._data, 1)
         if self._timer is not None:
             self._timer()
@@ -395,6 +408,24 @@ class HouseAlarm:
         self._update_test_mode_issue()
         for listener in list(self._listeners):
             listener()
+
+    def _log_faults(self, effects: list[Effect]) -> None:
+        """Log a lock or sensor once when it fails and once when it is back."""
+        jammed = {
+            e.entity
+            for e in effects
+            if isinstance(e, FaultReported) and e.reason is FaultReason.JAMMED
+        }
+        faults = self.engine.faults
+        for stored in sorted(faults - self._logged_faults):
+            _LOGGER.warning(
+                "%s is %s",
+                self.entity_id(stored),
+                "jammed" if stored in jammed else "unavailable",
+            )
+        for stored in sorted(self._logged_faults - faults):
+            _LOGGER.info("%s is back", self.entity_id(stored))
+        self._logged_faults = faults
 
     def _data(self) -> dict[str, Any]:
         return {"engine": self.engine.as_dict(), "known": self._known}

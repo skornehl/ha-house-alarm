@@ -44,7 +44,7 @@ TEXTS: Mapping[str, Mapping[str, str]] = {
         "fault_unavailable": "{sensor} ({room}) has not answered for {minutes} min.",
         "fault_jammed": "{sensor} is jammed.",
         "code_title": "🔐 Wrong code",
-        "code_message": "The alarm code was wrong 3 times; it is locked for 60 s.",
+        "code_message": "The alarm code was wrong 3 times; it is locked for {minutes} min.",
     },
     "de": {
         "intrusion_home_title": "🕵️ Potenzieller Einbruch: {room}",
@@ -82,7 +82,7 @@ TEXTS: Mapping[str, Mapping[str, str]] = {
         "fault_unavailable": "{sensor} ({room}) antwortet seit {minutes} min nicht.",
         "fault_jammed": "{sensor} ist blockiert.",
         "code_title": "🔐 Falscher Code",
-        "code_message": "Der Alarmcode war 3-mal falsch; er ist für 60 s gesperrt.",
+        "code_message": "Der Alarmcode war 3-mal falsch; er ist für {minutes} min gesperrt.",
     },
 }
 

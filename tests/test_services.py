@@ -153,6 +153,71 @@ async def test_code(
     assert alarm.engine.incidents == {}
 
 
+
+async def test_code_lock_grows_and_survives_a_reload(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    entry = await setup_alarm(
+        hass,
+        make_options(
+            house,
+            **{
+                CONF_CODE_HASH: CODE,
+                CONF_CODE_FORMAT: "number",
+                CONF_INTRUSION_RECIPIENTS: [phones["a"].device_id],
+            },
+        ),
+    )
+
+    async def wrong() -> None:
+        for _ in range(3):
+            with pytest.raises(ServiceValidationError) as err:
+                await _disarm(hass, "0000")
+            assert err.value.translation_key == "invalid_code"
+        await hass.async_block_till_done()
+
+    async def locked_for() -> str:
+        with pytest.raises(ServiceValidationError) as err:
+            await _disarm(hass, "4711")
+        assert err.value.translation_key == "code_locked"
+        assert err.value.translation_placeholders is not None
+        return err.value.translation_placeholders["minutes"]
+
+    def pushes() -> list[str]:
+        return [
+            call.data["message"]
+            for call in phones["a"].calls
+            if call.data["title"] == "🔐 Wrong code"
+        ]
+
+    # Every lock in a row doubles the time, up to an hour.
+    for minutes in (1, 2, 4, 8, 16, 32, 60):
+        await wrong()
+        assert await locked_for() == str(minutes)
+        assert pushes()[-1].endswith(f"locked for {minutes} min.")
+        if minutes == 2:
+            # Kept across a reload; trying while locked sends no push.
+            assert await hass.config_entries.async_reload(entry.entry_id)
+            await hass.async_block_till_done()
+            assert await locked_for() == "2"
+            assert len(pushes()) == 2
+        await later(hass, freezer, minutes * 60 + 1)
+    assert len(pushes()) == 7
+
+    # The right code starts again at a minute.
+    await _disarm(hass, "4711")
+    await wrong()
+    assert await locked_for() == "1"
+    # So does a day without a lock.
+    await later(hass, freezer, 61)
+    await wrong()
+    await later(hass, freezer, 121 + 24 * 3600)
+    await wrong()
+    assert await locked_for() == "1"
+
 async def test_text_code(hass: HomeAssistant, house: dict[str, str]) -> None:
     await setup_alarm(
         hass, make_options(house, **{CONF_CODE_HASH: hash_code("secret"), CONF_CODE_FORMAT: "text"})
@@ -182,6 +247,28 @@ async def test_default_code_issue(hass: HomeAssistant, house: dict[str, str]) ->
     await hass.async_block_till_done()
     assert issues.async_get_issue(DOMAIN, "default_code") is None
 
+
+
+async def test_removing_the_entry_removes_its_issues(
+    hass: HomeAssistant, house: dict[str, str]
+) -> None:
+    entry = await setup_alarm(
+        hass, make_options(house, **{CONF_CODE_HASH: CODE, CONF_CODE_FORMAT: "number"})
+    )
+    panel = entity(hass, "alarm_control_panel", "panel")
+    er.async_get(hass).async_update_entity_options(
+        panel, "alarm_control_panel", {"default_code": "4711"}
+    )
+    entry.runtime_data.set_test_mode(True)
+    await hass.async_block_till_done()
+    issues = ir.async_get(hass)
+    assert issues.async_get_issue(DOMAIN, "default_code") is not None
+    assert issues.async_get_issue(DOMAIN, "test_mode") is not None
+
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert issues.async_get_issue(DOMAIN, "default_code") is None
+    assert issues.async_get_issue(DOMAIN, "test_mode") is None
 
 async def test_default_code_without_a_code_is_fine(
     hass: HomeAssistant, house: dict[str, str]

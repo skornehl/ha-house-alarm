@@ -67,7 +67,7 @@ TAG_PREFIX = f"{DOMAIN}_"
 RETRY_DELAYS = (30, 120)
 # Without a delivery receipt.
 MAX_RECEIPT_RESENDS = 2
-# At most one push again per phone this often after swiping it away.
+# At most one push again per alarm and phone this often after swiping it away.
 RESEND_INTERVAL = timedelta(seconds=2)
 
 
@@ -128,7 +128,8 @@ class Pusher:
         # (alarm, phone) -> receipt timeout and how often it was sent again.
         self._receipts: dict[tuple[str, str], CALLBACK_TYPE] = {}
         self._resends: dict[tuple[str, str], int] = {}
-        self._last_resend: dict[str, datetime] = {}
+        # (alarm, phone) -> when it was sent again after swiping it away.
+        self._last_resend: dict[tuple[str, str], datetime] = {}
 
     @callback
     def async_start(self) -> None:
@@ -275,10 +276,12 @@ class Pusher:
         )
 
     @callback
-    def send_code_locked(self) -> None:
+    def send_code_locked(self, minutes: int) -> None:
         """Tell the intrusion recipients that the code was wrong too often."""
         self._send_info(
-            Kind.INTRUSION, text(self.hass, "code_title"), text(self.hass, "code_message")
+            Kind.INTRUSION,
+            text(self.hass, "code_title"),
+            render(text(self.hass, "code_message"), minutes=minutes),
         )
 
     # Sending
@@ -299,6 +302,8 @@ class Pusher:
             self._receipts.pop(key)()
         for key in [key for key in self._resends if key[0] == incident.id]:
             del self._resends[key]
+        for key in [key for key in self._last_resend if key[0] == incident.id]:
+            del self._last_resend[key]
         clear = {"message": "clear_notification", "data": {"tag": tag(incident)}}
         info = {"title": title, "message": message, "data": {"tag": f"{tag(incident)}_done"}}
         for phone in self.recipients(incident.kind):
@@ -436,11 +441,12 @@ class Pusher:
         if (phone := self._phone(event, self.recipients(incident.kind))) is None:
             return
         now = dt_util.utcnow()
-        last = self._last_resend.get(phone.device_id)
+        key = (incident.id, phone.device_id)
+        last = self._last_resend.get(key)
         if last is not None and now - last < RESEND_INTERVAL:
             _LOGGER.debug("Not sending the alarm push to %s again so soon", phone.name)
             return
-        self._last_resend[phone.device_id] = now
+        self._last_resend[key] = now
         self._spawn(self._async_send(phone, self.alarm_payload(incident), incident.id))
 
     @callback

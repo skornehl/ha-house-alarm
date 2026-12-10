@@ -10,6 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import logging
+import math
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
@@ -43,6 +44,7 @@ from .engine import (
     FaultReported,
     Incident,
     Kind,
+    LockState,
     Mode,
 )
 from .helpers import (
@@ -66,11 +68,16 @@ _LOGGER = logging.getLogger(__name__)
 STORAGE_VERSION = 1
 ISSUE_MISSING = "missing_entities"
 ISSUE_TEST_MODE = "test_mode"
+ISSUE_DEFAULT_CODE = "default_code"
 # Same issue, other text: test mode without an end.
 ISSUE_TEST_MODE_PERMANENT = "test_mode_permanent"
 # Wrong codes in a row before the code is locked, and for how long.
 CODE_ATTEMPTS = 3
 CODE_LOCK_TIME = timedelta(seconds=60)
+# Every further lock doubles the time, up to this.
+CODE_LOCK_MAX = timedelta(hours=1)
+# A lock that ended this long ago starts again at CODE_LOCK_TIME.
+CODE_LOCK_FORGET = timedelta(hours=24)
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,6 +97,11 @@ def _store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
 async def async_remove_store(hass: HomeAssistant, entry_id: str) -> None:
     """Delete the stored state of a removed entry."""
     await _store(hass, entry_id).async_remove()
+
+
+def _minutes(time: timedelta) -> int:
+    """Return whole minutes, rounded up."""
+    return math.ceil(time.total_seconds() / 60)
 
 
 class HouseAlarm:
@@ -116,6 +128,8 @@ class HouseAlarm:
         # Set while an acknowledgement is handled (for the push and the event).
         self.ack_source: AckSource | None = None
         self._code_failures = 0
+        # Locks in a row; reset by the right code.
+        self._code_locks = 0
         self._code_locked_until: datetime | None = None
         # Test mode and its end as the repair issue shows them; unset before the first check.
         self._test_mode_issue: tuple[bool, datetime | None] = (False, None)
@@ -132,6 +146,11 @@ class HouseAlarm:
         if engine and engine.get("format") == STORAGE_FORMAT:
             self.engine = Engine.from_dict(self.engine.config, engine)
         self._known = dict(data.get("known", {}))
+        code = data.get("code", {})
+        self._code_failures = code.get("failures", 0)
+        self._code_locks = code.get("locks", 0)
+        if locked_until := code.get("locked_until"):
+            self._code_locked_until = datetime.fromisoformat(locked_until)
         self._logged_faults = self.engine.faults
         # The duration may have changed in the options.
         self.engine.apply_test_mode_duration(dt_util.utcnow())
@@ -178,16 +197,24 @@ class HouseAlarm:
 
         now = dt_util.utcnow()
         effects: list[Effect] = []
+        locked = lock_state(self.hass.states.get(self._lock)) if self._lock else None
+        anyone_home = self._anyone_home()
+        # What changed while Home Assistant was down came in an unknown order.
+        # Unlocking and coming home go before the sensors, locking and leaving
+        # after them: a sensor change counts with the less watchful of both.
+        if locked is not None and locked is not LockState.LOCKED:
+            effects += self.engine.set_lock(locked, now)
+        if anyone_home:
+            effects += self.engine.set_presence(True, now)
         for entity_id, stored in self._sensors.items():
             if (state := self.hass.states.get(entity_id)) is not None:
                 effects += self.engine.set_sensor(stored, sensor_state(state), now)
-        effects += self.engine.set_presence(self._anyone_home(), now)
-        if self._lock is not None and (
-            locked := lock_state(self.hass.states.get(self._lock))
-        ) is not None:
+        effects += self.engine.set_presence(anyone_home, now)
+        if locked is LockState.LOCKED:
             effects += self.engine.set_lock(locked, now)
         # Deadlines that passed while Home Assistant was down.
         effects += self.engine.tick(now)
+        self.outputs.async_resume()
 
         tracked = [*self._sensors, *self._presence]
         if self._lock is not None:
@@ -278,24 +305,38 @@ class HouseAlarm:
         """Raise unless the code is right (or none is set).
 
         After three wrong codes the code is locked for a minute and the
-        intrusion recipients get a push.
+        intrusion recipients get one push. Every further lock in a row doubles
+        the time, up to an hour; the right code starts again at a minute.
         """
         stored = self.entry.options.get(CONF_CODE_HASH)
         if not stored:
             return
         now = dt_util.utcnow()
-        if self._code_locked_until is not None and now < self._code_locked_until:
-            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="code_locked")
+        if (locked_until := self._code_locked_until) is not None and now < locked_until:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="code_locked",
+                translation_placeholders={"minutes": str(_minutes(locked_until - now))},
+            )
         if not code:
             raise ServiceValidationError(translation_domain=DOMAIN, translation_key="code_required")
         if await self.hass.async_add_executor_job(check_code, code, stored):
-            self._code_failures = 0
+            if self._code_failures or self._code_locks:
+                self._code_failures = 0
+                self._code_locks = 0
+                self._code_locked_until = None
+                self._store.async_delay_save(self._data, 1)
             return
         self._code_failures += 1
         if self._code_failures >= CODE_ATTEMPTS:
+            if locked_until is None or now - locked_until > CODE_LOCK_FORGET:
+                self._code_locks = 0
             self._code_failures = 0
-            self._code_locked_until = now + CODE_LOCK_TIME
-            self.push.send_code_locked()
+            self._code_locks += 1
+            lock_time = min(CODE_LOCK_TIME * 2 ** (self._code_locks - 1), CODE_LOCK_MAX)
+            self._code_locked_until = now + lock_time
+            self.push.send_code_locked(_minutes(lock_time))
+        self._store.async_delay_save(self._data, 1)
         raise ServiceValidationError(translation_domain=DOMAIN, translation_key="invalid_code")
 
     @callback
@@ -432,7 +473,17 @@ class HouseAlarm:
         self._logged_faults = faults
 
     def _data(self) -> dict[str, Any]:
-        return {"engine": self.engine.as_dict(), "known": self._known}
+        return {
+            "engine": self.engine.as_dict(),
+            "known": self._known,
+            "code": {
+                "failures": self._code_failures,
+                "locks": self._code_locks,
+                "locked_until": (
+                    self._code_locked_until.isoformat() if self._code_locked_until else None
+                ),
+            },
+        }
 
     def _update_test_mode_issue(self) -> None:
         on = self.engine.test_mode(dt_util.utcnow())

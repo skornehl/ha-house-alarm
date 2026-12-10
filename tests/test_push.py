@@ -222,6 +222,24 @@ async def test_swiped_away_comes_back(
     assert b.calls == []
 
 
+
+async def test_two_alarms_swiped_away_both_come_back(
+    hass: HomeAssistant, house: dict[str, str], phones: dict[str, TestPhone]
+) -> None:
+    await setup_alarm(hass, _options(house, phones))
+    a = phones["a"]
+    await set_state(hass, WATER, "on")
+    await set_state(hass, SMOKE, "on")
+    tags = [call.data["data"]["tag"] for call in a.calls]
+    assert len(set(tags)) == 2
+
+    for value in tags:
+        hass.bus.async_fire(
+            EVENT_CLEARED, {"tag": value, "device_id": a.device_id}, EventOrigin.remote
+        )
+    await hass.async_block_till_done()
+    assert [call.data["data"]["tag"] for call in a.calls[2:]] == tags
+
 async def test_failed_pushes_are_tried_again(
     hass: HomeAssistant,
     house: dict[str, str],

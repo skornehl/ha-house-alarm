@@ -1,0 +1,69 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "alarm": {
+        "default": "mdi:shield-check",
+        "state": {
+          "on": "mdi:alarm-light"
+        }
+      },
+      "intrusion_alarm": {
+        "default": "mdi:shield-home",
+        "state": {
+          "on": "mdi:shield-alert"
+        }
+      },
+      "open_sensors": {
+        "default": "mdi:window-closed-variant",
+        "state": {
+          "on": "mdi:window-open-variant"
+        }
+      }
+    },
+    "event": {
+      "alarm": {
+        "default": "mdi:alarm-light-outline"
+      }
+    },
+    "sensor": {
+      "status": {
+        "default": "mdi:shield-home",
+        "state": {
+          "disarmed": "mdi:shield-off",
+          "arming": "mdi:shield-sync",
+          "armed_home": "mdi:shield-home",
+          "armed_away": "mdi:shield-lock",
+          "pending": "mdi:shield-alert-outline",
+          "triggered": "mdi:alarm-light",
+          "acknowledged": "mdi:bell-off"
+        }
+      },
+      "last_trigger": {
+        "default": "mdi:window-open-variant"
+      },
+      "last_alarm": {
+        "default": "mdi:history"
+      }
+    },
+    "switch": {
+      "siren_home": {
+        "default": "mdi:bullhorn",
+        "state": {
+          "off": "mdi:bullhorn-outline"
+        }
+      },
+      "siren_away": {
+        "default": "mdi:bullhorn",
+        "state": {
+          "off": "mdi:bullhorn-outline"
+        }
+      },
+      "test_mode": {
+        "default": "mdi:test-tube-off",
+        "state": {
+          "on": "mdi:test-tube"
+        }
+      }
+    }
+  }
+}

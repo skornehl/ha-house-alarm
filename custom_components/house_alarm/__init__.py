@@ -4,22 +4,47 @@ Locking arms it, unlocking disarms it, and presence decides between a silent
 alarm (someone is at home) and a loud one (nobody is). Water and smoke sensors
 are always armed and share the push, siren and acknowledge logic.
 
-The state machine lives in engine.py; the entities and the wiring to Home
-Assistant follow.
+engine.py holds the state machine, runtime.py connects it to Home Assistant.
 """
 from __future__ import annotations
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
-type HouseAlarmConfigEntry = ConfigEntry[None]
+from .runtime import HouseAlarm, async_remove_store
+
+type HouseAlarmConfigEntry = ConfigEntry[HouseAlarm]
+
+PLATFORMS = [
+    Platform.ALARM_CONTROL_PANEL,
+    Platform.BINARY_SENSOR,
+    Platform.EVENT,
+    Platform.SENSOR,
+    Platform.SWITCH,
+]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: HouseAlarmConfigEntry) -> bool:
     """Set up House Alarm from a config entry."""
+    alarm = HouseAlarm(hass, entry)
+    await alarm.async_load()
+    entry.runtime_data = alarm
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # After the entities, so they see the first state.
+    alarm.async_start()
+    entry.async_on_unload(alarm.async_stop)
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HouseAlarmConfigEntry) -> bool:
-    """Unload a config entry."""
-    return True
+    """Unload a config entry and keep its state."""
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unloaded:
+        await entry.runtime_data.async_save_now()
+    return unloaded
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: HouseAlarmConfigEntry) -> None:
+    """Delete the stored state."""
+    await async_remove_store(hass, entry.entry_id)

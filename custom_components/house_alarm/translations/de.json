@@ -3,11 +3,192 @@
     "step": {
       "user": {
         "title": "House Alarm",
-        "description": "Fügt die Alarmanlage hinzu. Abschließen der Tür schaltet sie scharf, Aufschließen unscharf."
+        "description": "Abschließen schaltet die Alarmanlage scharf, Aufschließen unscharf. Ist jemand zu Hause, meldet sie still, sonst laut. Alles Weitere steht in den Optionen.",
+        "data": {
+          "lock": "Türschloss",
+          "persons": "Personen",
+          "entry_sensors": "Eingangsweg",
+          "perimeter_sensors": "Türen und Fenster"
+        },
+        "data_description": {
+          "lock": "Abgeschlossen heißt scharf, aufgeschlossen unscharf.",
+          "persons": "Ist eine davon zu Hause, ist der Alarm still. Unbekannt zählt als abwesend.",
+          "entry_sensors": "Meist die Haustür. Öffnen startet die Eingangsverzögerung statt eines Alarms.",
+          "perimeter_sensors": "Lösen sofort aus."
+        }
       }
+    },
+    "error": {
+      "duplicate_sensor": "Ein Melder darf nur in einer Liste stehen."
     },
     "abort": {
       "single_instance_allowed": "House Alarm ist bereits eingerichtet."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "House Alarm Optionen",
+        "menu_options": {
+          "general": "Schloss, Anwesenheit und Verzögerungen",
+          "sensors": "Melder",
+          "alarms": "Wasser, Rauch, Störungen und Testmodus"
+        }
+      },
+      "general": {
+        "title": "Schloss, Anwesenheit und Verzögerungen",
+        "data": {
+          "lock": "Türschloss",
+          "persons": "Personen",
+          "presence_sources": "Weitere Anwesenheitsquellen",
+          "home_ssids": "Heim-WLAN-Namen",
+          "home_exit_delay": "Ausgangsverzögerung, wenn jemand zu Hause ist",
+          "home_entry_delay": "Eingangsverzögerung, wenn jemand zu Hause ist",
+          "away_exit_delay": "Ausgangsverzögerung, wenn niemand zu Hause ist",
+          "away_entry_delay": "Eingangsverzögerung, wenn niemand zu Hause ist",
+          "strict_unlock": "Aufschließen braucht jemanden zu Hause"
+        },
+        "data_description": {
+          "lock": "Abgeschlossen heißt scharf, aufgeschlossen unscharf.",
+          "persons": "Ist eine davon zu Hause, ist der Alarm still. Unbekannt zählt als abwesend.",
+          "presence_sources": "Zählen ebenfalls als jemand zu Hause: ein Device-Tracker, der zu Hause ist, ein Binärsensor, der an ist, oder ein WLAN-Sensor der Companion App, der mit einem der Heim-WLANs verbunden ist. Ein Router-Tracker an einer Person geht auch ohne das.",
+          "home_ssids": "Für WLAN-Sensoren unter den Anwesenheitsquellen.",
+          "home_exit_delay": "Sekunden nach dem Abschließen, bis die Anlage scharf ist.",
+          "home_entry_delay": "Sekunden, die der Eingangsweg offen sein darf, bevor der Alarm losgeht.",
+          "away_exit_delay": "Sekunden nach dem Abschließen, bis die Anlage scharf ist.",
+          "away_entry_delay": "Sekunden, die der Eingangsweg offen sein darf, bevor der Alarm losgeht.",
+          "strict_unlock": "Ist niemand zu Hause, startet Aufschließen nur die Eingangsverzögerung. Unscharf wird es erst, wenn jemand zu Hause ist (oder mit dem Code), sonst geht der Alarm los. Schützt vor Aufschließen von innen nach einem Einbruch, kostet aber einen Alarm, wenn jemand heimkommt, dessen Handy nicht erkannt wird."
+        }
+      },
+      "sensors": {
+        "title": "Melder",
+        "description": "Welche Melder einen Alarm auslösen. Ein Melder darf nur in einer Liste stehen. Wasser und Rauch sind immer scharf.",
+        "data": {
+          "entry_sensors": "Eingangsweg",
+          "perimeter_sensors": "Türen und Fenster",
+          "interior_sensors": "Innen (Bewegung)",
+          "water_sensors": "Wasser",
+          "smoke_sensors": "Rauch"
+        },
+        "data_description": {
+          "entry_sensors": "Meist die Haustür. Öffnen startet die Eingangsverzögerung statt eines Alarms.",
+          "perimeter_sensors": "Lösen sofort aus.",
+          "interior_sensors": "Nur, wenn niemand zu Hause ist.",
+          "water_sensors": "Am besten ein Sensor pro Gerät; mehrere Sensoren eines Geräts zählen pro Alarm einmal.",
+          "smoke_sensors": "Rauchmelder."
+        }
+      },
+      "alarms": {
+        "title": "Wasser, Rauch, Störungen und Testmodus",
+        "data": {
+          "water_end": "Wasseralarm endet",
+          "water_max_duration": "Wasseralarm dauert höchstens",
+          "smoke_end": "Rauchalarm endet",
+          "smoke_max_duration": "Rauchalarm dauert höchstens",
+          "fault_delay": "Melder ohne Antwort melden nach",
+          "test_mode_duration": "Testmodus schaltet sich ab nach"
+        },
+        "data_description": {
+          "water_max_duration": "Nur, wenn er auch von selbst endet.",
+          "smoke_max_duration": "Nur, wenn er auch von selbst endet.",
+          "fault_delay": "Kurze Aussetzer, etwa bei einem Neustart, werden nicht gemeldet.",
+          "test_mode_duration": "Damit er nicht vergessen wird."
+        }
+      }
+    },
+    "error": {
+      "duplicate_sensor": "Ein Melder darf nur in einer Liste stehen."
+    }
+  },
+  "selector": {
+    "end_policy": {
+      "options": {
+        "button": "Nur per Knopf",
+        "auto": "Auch von selbst, wenn kein Melder mehr auslöst"
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "alarm": {
+        "name": "Alarm"
+      },
+      "intrusion_alarm": {
+        "name": "Einbruchalarm"
+      },
+      "water_alarm": {
+        "name": "Wasseralarm"
+      },
+      "smoke_alarm": {
+        "name": "Rauchalarm"
+      },
+      "open_sensors": {
+        "name": "Offene Türen und Fenster",
+        "state_attributes": {
+          "sensors": {
+            "name": "Melder"
+          }
+        }
+      }
+    },
+    "event": {
+      "alarm": {
+        "name": "Alarm",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "intrusion": "Einbruch",
+              "water": "Wasser",
+              "smoke": "Rauch",
+              "test": "Test",
+              "acknowledged": "Quittiert",
+              "ended": "Beendet"
+            }
+          }
+        }
+      }
+    },
+    "sensor": {
+      "status": {
+        "name": "Status",
+        "state": {
+          "disarmed": "Unscharf",
+          "arming": "Ausgangsverzögerung",
+          "armed_home": "Scharf (anwesend)",
+          "armed_away": "Scharf (abwesend)",
+          "pending": "Eingangsverzögerung",
+          "triggered": "Ausgelöst",
+          "acknowledged": "Quittiert"
+        }
+      },
+      "last_trigger": {
+        "name": "Letzter Auslöser"
+      },
+      "last_alarm": {
+        "name": "Letzter Alarm"
+      }
+    },
+    "switch": {
+      "siren_home": {
+        "name": "Sirene, wenn jemand zu Hause ist"
+      },
+      "siren_away": {
+        "name": "Sirene, wenn niemand zu Hause ist"
+      },
+      "test_mode": {
+        "name": "Testmodus",
+        "state_attributes": {
+          "ends": {
+            "name": "Endet"
+          }
+        }
+      }
+    }
+  },
+  "issues": {
+    "missing_entities": {
+      "title": "House Alarm fehlen Entitäten",
+      "description": "Diese konfigurierten Entitäten gibt es nicht mehr: {entities}. Bis sie ersetzt sind, überwacht House Alarm sie nicht. In den Optionen von House Alarm neu auswählen (etwa nach dem Umzug von Geräten in eine andere Integration)."
     }
   }
 }

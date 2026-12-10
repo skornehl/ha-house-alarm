@@ -3,11 +3,192 @@
     "step": {
       "user": {
         "title": "House Alarm",
-        "description": "Adds the alarm system. Locking the door arms it, unlocking disarms it."
+        "description": "Locking the door arms the alarm, unlocking disarms it. With someone at home it alerts silently, with nobody at home loudly. Everything else is in the options.",
+        "data": {
+          "lock": "Door lock",
+          "persons": "Persons",
+          "entry_sensors": "Entry route",
+          "perimeter_sensors": "Doors and windows"
+        },
+        "data_description": {
+          "lock": "Locked means armed, unlocked means disarmed.",
+          "persons": "If one of them is at home, the alarm is silent. Unknown counts as away.",
+          "entry_sensors": "Usually the front door. Opening it starts the entry delay instead of an alarm.",
+          "perimeter_sensors": "Raise an alarm at once."
+        }
       }
+    },
+    "error": {
+      "duplicate_sensor": "A sensor can only be in one list."
     },
     "abort": {
       "single_instance_allowed": "House Alarm is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "House Alarm options",
+        "menu_options": {
+          "general": "Lock, presence and delays",
+          "sensors": "Sensors",
+          "alarms": "Water, smoke, faults and test mode"
+        }
+      },
+      "general": {
+        "title": "Lock, presence and delays",
+        "data": {
+          "lock": "Door lock",
+          "persons": "Persons",
+          "presence_sources": "More presence sources",
+          "home_ssids": "Home Wi-Fi names",
+          "home_exit_delay": "Exit delay when someone is at home",
+          "home_entry_delay": "Entry delay when someone is at home",
+          "away_exit_delay": "Exit delay when nobody is at home",
+          "away_entry_delay": "Entry delay when nobody is at home",
+          "strict_unlock": "Unlocking needs someone at home"
+        },
+        "data_description": {
+          "lock": "Locked means armed, unlocked means disarmed.",
+          "persons": "If one of them is at home, the alarm is silent. Unknown counts as away.",
+          "presence_sources": "Also count as someone at home: a device tracker at home, a binary sensor that is on, or a Wi-Fi sensor of the companion app connected to one of the home Wi-Fi names. A router tracker attached to a person works without this.",
+          "home_ssids": "For Wi-Fi sensors among the presence sources.",
+          "home_exit_delay": "Seconds after locking before the alarm is armed.",
+          "home_entry_delay": "Seconds the entry route may be open before the alarm goes off.",
+          "away_exit_delay": "Seconds after locking before the alarm is armed.",
+          "away_entry_delay": "Seconds the entry route may be open before the alarm goes off.",
+          "strict_unlock": "When nobody is at home, unlocking only starts the entry delay. It disarms once someone is at home (or with the code); otherwise the alarm goes off. Guards against unlocking from inside after breaking in, at the cost of an alarm when someone comes home whose phone is not seen."
+        }
+      },
+      "sensors": {
+        "title": "Sensors",
+        "description": "Pick which sensors raise an alarm. A sensor can only be in one list. Water and smoke are always armed.",
+        "data": {
+          "entry_sensors": "Entry route",
+          "perimeter_sensors": "Doors and windows",
+          "interior_sensors": "Inside (motion)",
+          "water_sensors": "Water",
+          "smoke_sensors": "Smoke"
+        },
+        "data_description": {
+          "entry_sensors": "Usually the front door. Opening it starts the entry delay instead of an alarm.",
+          "perimeter_sensors": "Raise an alarm at once.",
+          "interior_sensors": "Only when nobody is at home.",
+          "water_sensors": "Pick one sensor per device; several sensors of one device count once per alarm.",
+          "smoke_sensors": "Smoke detectors."
+        }
+      },
+      "alarms": {
+        "title": "Water, smoke, faults and test mode",
+        "data": {
+          "water_end": "Water alarm ends",
+          "water_max_duration": "Water alarm lasts at most",
+          "smoke_end": "Smoke alarm ends",
+          "smoke_max_duration": "Smoke alarm lasts at most",
+          "fault_delay": "Report a sensor that does not answer after",
+          "test_mode_duration": "Test mode switches itself off after"
+        },
+        "data_description": {
+          "water_max_duration": "Only when it also ends on its own.",
+          "smoke_max_duration": "Only when it also ends on its own.",
+          "fault_delay": "Short outages, for example during a restart, are not reported.",
+          "test_mode_duration": "So it is not forgotten."
+        }
+      }
+    },
+    "error": {
+      "duplicate_sensor": "A sensor can only be in one list."
+    }
+  },
+  "selector": {
+    "end_policy": {
+      "options": {
+        "button": "Only with the button",
+        "auto": "Also on its own when no sensor detects any more"
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "alarm": {
+        "name": "Alarm"
+      },
+      "intrusion_alarm": {
+        "name": "Intrusion alarm"
+      },
+      "water_alarm": {
+        "name": "Water alarm"
+      },
+      "smoke_alarm": {
+        "name": "Smoke alarm"
+      },
+      "open_sensors": {
+        "name": "Open doors and windows",
+        "state_attributes": {
+          "sensors": {
+            "name": "Sensors"
+          }
+        }
+      }
+    },
+    "event": {
+      "alarm": {
+        "name": "Alarm",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "intrusion": "Intrusion",
+              "water": "Water",
+              "smoke": "Smoke",
+              "test": "Test",
+              "acknowledged": "Acknowledged",
+              "ended": "Ended"
+            }
+          }
+        }
+      }
+    },
+    "sensor": {
+      "status": {
+        "name": "Status",
+        "state": {
+          "disarmed": "Disarmed",
+          "arming": "Exit delay",
+          "armed_home": "Armed home",
+          "armed_away": "Armed away",
+          "pending": "Entry delay",
+          "triggered": "Triggered",
+          "acknowledged": "Acknowledged"
+        }
+      },
+      "last_trigger": {
+        "name": "Last trigger"
+      },
+      "last_alarm": {
+        "name": "Last alarm"
+      }
+    },
+    "switch": {
+      "siren_home": {
+        "name": "Siren when someone is at home"
+      },
+      "siren_away": {
+        "name": "Siren when nobody is at home"
+      },
+      "test_mode": {
+        "name": "Test mode",
+        "state_attributes": {
+          "ends": {
+            "name": "Ends"
+          }
+        }
+      }
+    }
+  },
+  "issues": {
+    "missing_entities": {
+      "title": "House Alarm misses entities",
+      "description": "These configured entities do not exist any more: {entities}. Until they are replaced, House Alarm does not watch them. Open the House Alarm options and pick them again (for example after moving devices to another integration)."
     }
   }
 }

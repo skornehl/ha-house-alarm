@@ -65,14 +65,18 @@ rules:
   docs-configuration-parameters: done
   docs-installation-parameters: done
   entity-unavailable:
-    status: exempt
+    status: done
     comment: >-
-      The entities are computed in Home Assistant and always available. A lock
-      or sensor that stops answering is reported as a fault.
+      Nothing is fetched: the entities show the alarm's own state, which is
+      always known. A lock or sensor that stops answering is a fault (push,
+      event, log) and does not make the alarm unavailable.
   integration-owner: done
   log-when-unavailable:
-    status: exempt
-    comment: There is no device or service that could become unavailable.
+    status: done
+    comment: >-
+      A lock or sensor that stops answering (or a jammed lock) is logged once
+      as a warning and once at info level when it is back, also across
+      restarts.
   parallel-updates: done
   reauthentication-flow:
     status: exempt
@@ -111,10 +115,10 @@ rules:
   exception-translations: done
   icon-translations: done
   reconfiguration-flow:
-    status: exempt
+    status: done
     comment: >-
-      Every setting, the lock included, can be changed in the options flow, as
-      with the core helpers.
+      Changes what the setup asked for (lock, persons, entry route, doors and
+      windows); the other options stay.
   repair-issues:
     status: done
     comment: >-

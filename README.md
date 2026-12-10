@@ -83,7 +83,8 @@ Home Assistant 2026.1 or newer. One House Alarm per Home Assistant.
 | Entry route | Usually the front door; opening it starts the entry delay |
 | Doors and windows | Raise the alarm at once |
 
-Everything else is in the options.
+Everything else is in the options. To change these four later, use
+**⋮ → Reconfigure** or the options.
 
 ## Configuration
 
@@ -266,6 +267,7 @@ entity is removed, a repair issue names it.
 |---|---|
 | No push | The phone is a Mobile App device and is picked for that kind. Its notify action `notify.mobile_app_<name>` must exist. Failed calls are logged |
 | **Alarm off** does nothing | The log says why: an alarm that is over, a phone that may not acknowledge that kind, or an event that did not come from a phone |
+| A sensor or the lock does not answer | After the fault delay (a jammed lock at once): a warning in the log, a push and `house_alarm_fault`; an info line when it is back. The alarm keeps working |
 | Repair issue "misses entities" | Pick the entity again in the options, for example after moving a device to another integration |
 | Siren silent | Test mode is off and the siren switch of the mode is on. A tone the siren rejects is left out (see the log) |
 | Anything else | Download the diagnostics (House Alarm → ⋮ → Download diagnostics). They leave out the code, texts, Wi-Fi names, people and phones |

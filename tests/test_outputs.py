@@ -26,6 +26,7 @@ from .conftest import (
     HOOK,
     LOCK,
     SIREN,
+    SMOKE,
     WATER,
     WINDOW_A,
     WINDOW_B,
@@ -119,6 +120,116 @@ async def test_siren_without_duration_or_tones(
     assert siren["turn_off"] == []
     await later(hass, freezer, 2)
     assert siren["turn_off"][0].data == {"entity_id": SIREN}
+
+
+# TURN_ON | TURN_OFF: the integration turns it off after the duration.
+NO_DURATION = {"supported_features": 1 | 2}
+
+
+async def test_siren_timer_survives_a_reload(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    siren: dict[str, list[ServiceCall]],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    hass.states.async_set(SIREN, "off", NO_DURATION)
+    entry = await setup_alarm(hass, _options(house))
+    entry.runtime_data.trigger()
+    await hass.async_block_till_done()
+    await later(hass, freezer, 60)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    await later(hass, freezer, 119)
+    assert siren["turn_off"] == []
+    await later(hass, freezer, 2)
+    assert siren["turn_off"][0].data == {"entity_id": SIREN}
+    assert len(siren["turn_on"]) == 1
+
+
+@pytest.mark.parametrize(("state", "turned_off"), [("on", 1), ("off", 0)])
+async def test_siren_time_over_during_a_restart(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    siren: dict[str, list[ServiceCall]],
+    freezer: FrozenDateTimeFactory,
+    state: str,
+    turned_off: int,
+) -> None:
+    hass.states.async_set(SIREN, "off", NO_DURATION)
+    entry = await setup_alarm(hass, _options(house))
+    entry.runtime_data.trigger()
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    freezer.tick(200)
+    hass.states.async_set(SIREN, state, NO_DURATION)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert len(siren["turn_off"]) == turned_off
+
+
+async def test_test_alarm_keeps_the_siren_of_a_real_one(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    siren: dict[str, list[ServiceCall]],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    hass.states.async_set(SIREN, "off", NO_DURATION)
+    entry = await setup_alarm(hass, _options(house))
+    alarm = entry.runtime_data
+    alarm.trigger()
+    await hass.async_block_till_done()
+    await later(hass, freezer, 10)
+    alarm.test_alarm(Kind.SMOKE, None, True)
+    await hass.async_block_till_done()
+    assert len(siren["turn_on"]) == 1
+    # Not cut to the 15 s of the test alarm.
+    await later(hass, freezer, 160)
+    assert siren["turn_off"] == []
+    test = next(incident for incident in alarm.engine.incidents.values() if incident.test)
+    alarm.acknowledge(test.id, "Person A")
+    await hass.async_block_till_done()
+    assert siren["turn_off"] == []
+    await later(hass, freezer, 11)
+    assert len(siren["turn_off"]) == 1
+
+
+async def test_acknowledging_the_real_alarm_silences_a_test_alarm(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    siren: dict[str, list[ServiceCall]],
+) -> None:
+    entry = await setup_alarm(hass, _options(house))
+    alarm = entry.runtime_data
+    alarm.trigger()
+    alarm.test_alarm(Kind.SMOKE, None, True)
+    await hass.async_block_till_done()
+    real = next(incident for incident in alarm.engine.incidents.values() if not incident.test)
+    alarm.acknowledge(real.id, "Person A")
+    await hass.async_block_till_done()
+    assert len(siren["turn_off"]) == 1
+
+
+async def test_siren_runs_until_the_last_alarm_is_over(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    siren: dict[str, list[ServiceCall]],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    entry = await setup_alarm(hass, _options(house))
+    alarm = entry.runtime_data
+    await set_state(hass, SMOKE, "on")
+    await later(hass, freezer, 60)
+    alarm.trigger()
+    await hass.async_block_till_done()
+    # Smoke has 900 s, break-in 180 s: the second call keeps the smoke time.
+    assert [call.data["duration"] for call in siren["turn_on"]] == [900, 840]
+    # Acknowledging smoke leaves the break-in time: the integration ends it then.
+    smoke = next(i for i in alarm.engine.incidents.values() if i.kind is Kind.SMOKE)
+    alarm.acknowledge(smoke.id, "Person A")
+    await hass.async_block_till_done()
+    assert siren["turn_off"] == []
+    await later(hass, freezer, 180)
+    assert len(siren["turn_off"]) == 1
 
 
 async def test_no_siren(

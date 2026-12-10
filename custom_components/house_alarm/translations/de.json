@@ -315,7 +315,7 @@
       "message": "Der Code wird gebraucht."
     },
     "code_locked": {
-      "message": "Der Code war zu oft falsch. Bitte in einer Minute erneut versuchen."
+      "message": "Der Code war zu oft falsch. Bitte in {minutes} min erneut versuchen."
     },
     "not_loaded": {
       "message": "House Alarm ist nicht eingerichtet oder nicht geladen."

@@ -320,6 +320,9 @@ class Engine:
         # Armed again after an acknowledged intrusion alarm.
         self.acknowledged = False
         self.lock: LockState | None = None
+        # Last locked or unlocked state: an outage or a jam in between is no
+        # locking or unlocking.
+        self.lock_position: LockState | None = None
         self.anyone_home = False
         self.sensors: dict[str, SensorState] = {}
         self.bypassed: set[str] = set()
@@ -329,6 +332,8 @@ class Engine:
         self.test_mode_on = False
         # None while on: no end (test mode duration 0).
         self.test_mode_until: datetime | None = None
+        # The duration test mode was switched on with, to follow a change.
+        self._test_mode_duration: timedelta | None = None
         self._pending_sensor: str | None = None
         self._pending_unlock = False
         self._deadlines: dict[str, datetime] = {}
@@ -397,6 +402,9 @@ class Engine:
             self._start_fault(lock, now)
             return []
         self._clear_fault(lock)
+        if state is self.lock_position:
+            return []
+        self.lock_position = state
         if state is LockState.LOCKED:
             return self._on_locked(now)
         return self._on_unlocked(now)
@@ -513,14 +521,22 @@ class Engine:
         self.test_mode_on = enabled
         self.test_mode_until = None
         duration = self._config.test_mode_duration
+        self._test_mode_duration = duration if enabled else None
         if enabled and duration > timedelta(0):
             self.test_mode_until = now + duration
             self._deadlines[_TEST_MODE] = self.test_mode_until
 
     def apply_test_mode_duration(self, now: datetime) -> None:
         """Follow a changed duration: 0 keeps test mode on, a time ends it after that time."""
-        permanent = self._config.test_mode_duration == timedelta(0)
-        if self.test_mode(now) and (self.test_mode_until is None) is not permanent:
+        if not self.test_mode(now):
+            return
+        duration = self._config.test_mode_duration
+        if self._test_mode_duration is None:
+            # Stored before the duration was kept: only on or without an end is known.
+            changed = (self.test_mode_until is None) is not (duration == timedelta(0))
+        else:
+            changed = duration != self._test_mode_duration
+        if changed:
             self.set_test_mode(True, now)
 
     def tick(self, now: datetime) -> list[Effect]:
@@ -670,7 +686,7 @@ class Engine:
         if self.mode is None:
             self.status = Status.DISARMED
             self.acknowledged = False
-            if self.lock is LockState.LOCKED:
+            if self.lock_position is LockState.LOCKED:
                 return self._start_arming(None, now)
             return []
         self.status = ARMED[self.mode]
@@ -782,6 +798,7 @@ class Engine:
         if key == _TEST_MODE:
             self.test_mode_on = False
             self.test_mode_until = None
+            self._test_mode_duration = None
             return []
         if key.startswith(_END):
             incident = self.incidents.get(key.removeprefix(_END))
@@ -844,6 +861,7 @@ class Engine:
             "forced": self.forced,
             "acknowledged": self.acknowledged,
             "lock": self.lock.value if self.lock else None,
+            "lock_position": self.lock_position.value if self.lock_position else None,
             "anyone_home": self.anyone_home,
             "sensors": {s: v.value for s, v in self.sensors.items()},
             "bypassed": sorted(self.bypassed),
@@ -853,6 +871,11 @@ class Engine:
             "test_mode": self.test_mode_on,
             "test_mode_until": (
                 self.test_mode_until.isoformat() if self.test_mode_until else None
+            ),
+            "test_mode_duration": (
+                self._test_mode_duration.total_seconds()
+                if self._test_mode_duration is not None
+                else None
             ),
             "pending_sensor": self._pending_sensor,
             "pending_unlock": self._pending_unlock,
@@ -876,6 +899,11 @@ class Engine:
         engine.forced = data.get("forced", False)
         engine.acknowledged = data.get("acknowledged", False)
         engine.lock = LockState(data["lock"]) if data.get("lock") else None
+        if position := data.get("lock_position"):
+            engine.lock_position = LockState(position)
+        elif engine.lock in (LockState.LOCKED, LockState.UNLOCKED):
+            # Stored before the position was kept separately.
+            engine.lock_position = engine.lock
         engine.anyone_home = data.get("anyone_home", False)
         engine.sensors = {
             s: SensorState(v) for s, v in data.get("sensors", {}).items() if s in known
@@ -892,6 +920,8 @@ class Engine:
             engine.test_mode_until = datetime.fromisoformat(until)
         # Stored before test mode could stay on: on whenever it had an end.
         engine.test_mode_on = data.get("test_mode", engine.test_mode_until is not None)
+        if (seconds := data.get("test_mode_duration")) is not None:
+            engine._test_mode_duration = timedelta(seconds=seconds)
         engine._pending_sensor = data.get("pending_sensor")
         engine._pending_unlock = data.get("pending_unlock", False)
         engine._deadlines = {

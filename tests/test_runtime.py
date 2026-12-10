@@ -73,6 +73,71 @@ async def test_locked_at_start_arms(
     assert alarm.engine.status is Status.ARMED_AWAY
 
 
+
+async def _restart(hass: HomeAssistant, *states: tuple[str, str]) -> HouseAlarm:
+    """Unload, change states while it is down, set up again."""
+    assert await hass.config_entries.async_unload("alarm")
+    for entity_id, state in states:
+        old = hass.states.get(entity_id)
+        hass.states.async_set(entity_id, state, old.attributes if old else None)
+    assert await hass.config_entries.async_setup("alarm")
+    await hass.async_block_till_done()
+    return _alarm(hass)
+
+
+async def test_unlocked_and_opened_while_down_is_no_alarm(
+    hass: HomeAssistant, house: dict[str, str], freezer: FrozenDateTimeFactory
+) -> None:
+    await setup_alarm(hass, make_options(house))
+    await _set(hass, LOCK, "locked")
+    await _later(hass, freezer, 31)
+    assert _alarm(hass).engine.status is Status.ARMED_AWAY
+
+    alarm = await _restart(hass, (LOCK, "unlocked"), (WINDOW_A, "on"))
+    assert alarm.engine.status is Status.DISARMED
+    assert alarm.engine.incidents == {}
+
+
+async def test_opened_and_locked_while_down_arms_without_the_window(
+    hass: HomeAssistant, house: dict[str, str]
+) -> None:
+    await _set(hass, PERSON_A, "home")
+    await setup_alarm(hass, make_options(house))
+    assert _alarm(hass).engine.status is Status.DISARMED
+
+    alarm = await _restart(hass, (WINDOW_A, "on"), (LOCK, "locked"))
+    assert alarm.engine.status is Status.ARMED_HOME
+    assert alarm.engine.bypassed == {house.get(WINDOW_A, WINDOW_A)}
+    assert alarm.engine.incidents == {}
+
+
+async def test_motion_while_leaving_during_a_restart_is_no_alarm(
+    hass: HomeAssistant, house: dict[str, str]
+) -> None:
+    await _set(hass, PERSON_A, "home")
+    await setup_alarm(hass, make_options(house))
+    await _set(hass, LOCK, "locked")
+    assert _alarm(hass).engine.status is Status.ARMED_HOME
+
+    alarm = await _restart(hass, (MOTION, "on"), (PERSON_A, "not_home"))
+    assert alarm.engine.status is Status.ARMED_AWAY
+    assert alarm.engine.incidents == {}
+
+
+async def test_lock_unavailable_at_start_does_not_arm_again(
+    hass: HomeAssistant, house: dict[str, str]
+) -> None:
+    await _set(hass, PERSON_A, "home")
+    await setup_alarm(hass, make_options(house))
+    await _set(hass, LOCK, "locked")
+    _alarm(hass).disarm()
+    await hass.async_block_till_done()
+
+    # The lock integration reports unavailable first after a restart.
+    alarm = await _restart(hass, (LOCK, "unavailable"))
+    await _set(hass, LOCK, "locked")
+    assert alarm.engine.status is Status.DISARMED
+
 async def test_lock_and_presence(
     hass: HomeAssistant, house: dict[str, str], freezer: FrozenDateTimeFactory
 ) -> None:

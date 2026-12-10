@@ -15,7 +15,13 @@ from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN
-from .runtime import ISSUE_MISSING, HouseAlarm, async_remove_store
+from .runtime import (
+    ISSUE_DEFAULT_CODE,
+    ISSUE_MISSING,
+    ISSUE_TEST_MODE,
+    HouseAlarm,
+    async_remove_store,
+)
 from .services import async_setup_services
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -59,6 +65,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: HouseAlarmConfigEntry) 
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: HouseAlarmConfigEntry) -> None:
-    """Delete the stored state and the repair issue."""
+    """Delete the stored state and the repair issues."""
     await async_remove_store(hass, entry.entry_id)
-    ir.async_delete_issue(hass, DOMAIN, ISSUE_MISSING)
+    for issue_id in (ISSUE_MISSING, ISSUE_DEFAULT_CODE, ISSUE_TEST_MODE):
+        ir.async_delete_issue(hass, DOMAIN, issue_id)

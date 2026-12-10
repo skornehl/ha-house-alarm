@@ -205,6 +205,47 @@ def test_lock_back_from_unavailable_while_armed_keeps_armed() -> None:
     assert engine.status is Status.ARMED_AWAY
 
 
+
+@pytest.mark.parametrize("outage", [LockState.UNAVAILABLE, LockState.JAMMED])
+def test_lock_outage_after_disarming_with_the_code_does_not_arm(outage: LockState) -> None:
+    engine = armed(Mode.AWAY)
+    engine.disarm(at(100))
+    engine.set_lock(outage, at(110))
+    assert engine.set_lock(LockState.LOCKED, at(120)) == []
+    assert engine.status is Status.DISARMED
+    assert engine.faults == frozenset()
+
+
+def test_lock_outage_after_arming_by_service_does_not_disarm() -> None:
+    engine = make()
+    engine.arm(Mode.AWAY, T0)
+    engine.tick(at(60))
+    engine.set_lock(LockState.UNAVAILABLE, at(100))
+    assert engine.set_lock(LockState.UNLOCKED, at(110)) == []
+    assert engine.status is Status.ARMED_AWAY
+
+
+def test_lock_changed_during_an_outage_counts() -> None:
+    engine = armed(Mode.AWAY)
+    engine.set_lock(LockState.UNAVAILABLE, at(100))
+    engine.set_lock(LockState.UNLOCKED, at(110))
+    assert engine.status is Status.DISARMED
+
+
+def test_lock_position_stored_before_it_was_kept() -> None:
+    engine = armed(Mode.AWAY)
+    engine.disarm(at(100))
+    data = engine.as_dict()
+    del data["lock_position"]
+    restored = Engine.from_dict(engine.config, data)
+    assert restored.lock_position is LockState.LOCKED
+    restored.set_lock(LockState.UNAVAILABLE, at(110))
+    assert restored.set_lock(LockState.LOCKED, at(120)) == []
+    assert restored.status is Status.DISARMED
+    # Stored during an outage: the position is not known.
+    data["lock"] = LockState.UNAVAILABLE.value
+    assert Engine.from_dict(engine.config, data).lock_position is None
+
 # Presence
 
 
@@ -516,10 +557,27 @@ def test_test_mode_follows_a_changed_duration() -> None:
     timed.apply_test_mode_duration(at(20))
     assert timed.test_mode_until == at(20 + 3600)
     assert timed.next_deadline() == at(20 + 3600)
-    # Another time: the running end stays.
-    longer = Engine.from_dict(replace(timed.config, test_mode_duration=timedelta(hours=2)), timed.as_dict())
+    # The same time again (a reload): the running end stays.
+    same = Engine.from_dict(timed.config, timed.as_dict())
+    same.apply_test_mode_duration(at(25))
+    assert same.test_mode_until == at(20 + 3600)
+    # Another time, longer or shorter: ends that long from the change.
+    longer = Engine.from_dict(replace(timed.config, test_mode_duration=timedelta(hours=8)), same.as_dict())
     longer.apply_test_mode_duration(at(30))
-    assert longer.test_mode_until == at(20 + 3600)
+    assert longer.test_mode_until == at(30 + 8 * 3600)
+    shorter = Engine.from_dict(timed.config, longer.as_dict())
+    shorter.apply_test_mode_duration(at(40))
+    assert shorter.test_mode_until == at(40 + 3600)
+    assert shorter.next_deadline() == at(40 + 3600)
+    # Stored before the duration was kept: only on or without an end is known.
+    data = shorter.as_dict()
+    del data["test_mode_duration"]
+    old = Engine.from_dict(replace(timed.config, test_mode_duration=timedelta(hours=8)), data)
+    old.apply_test_mode_duration(at(50))
+    assert old.test_mode_until == at(40 + 3600)
+    old = Engine.from_dict(replace(timed.config, test_mode_duration=timedelta(0)), data)
+    old.apply_test_mode_duration(at(50))
+    assert old.test_mode_until is None
     # Off stays off.
     off = make(test_mode_duration=timedelta(0))
     off.apply_test_mode_duration(at(40))

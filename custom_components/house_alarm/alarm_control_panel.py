@@ -18,12 +18,10 @@ from . import HouseAlarmConfigEntry
 from .const import CONF_CODE_FORMAT, CONF_CODE_HASH, DOMAIN
 from .engine import Mode
 from .entity import HouseAlarmEntity
-from .runtime import HouseAlarm
+from .runtime import ISSUE_DEFAULT_CODE, HouseAlarm
 
 # Everything runs in memory; no device to protect from parallel calls.
 PARALLEL_UPDATES = 0
-
-ISSUE_DEFAULT_CODE = "default_code"
 
 
 async def async_setup_entry(

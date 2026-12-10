@@ -315,7 +315,7 @@
       "message": "The code is needed."
     },
     "code_locked": {
-      "message": "The code was wrong too often. Try again in a minute."
+      "message": "The code was wrong too often. Try again in {minutes} min."
     },
     "not_loaded": {
       "message": "House Alarm is not set up or not loaded."

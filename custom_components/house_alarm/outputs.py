@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 from collections.abc import Coroutine
-from datetime import datetime
+from datetime import datetime, timedelta
 import logging
+import math
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.siren.const import (
@@ -12,11 +13,12 @@ from homeassistant.components.siren.const import (
     ATTR_VOLUME_LEVEL,
     SirenEntityFeature,
 )
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_SUPPORTED_FEATURES
+from homeassistant.const import ATTR_ENTITY_ID, ATTR_SUPPORTED_FEATURES, STATE_OFF
 from homeassistant.core import CALLBACK_TYPE, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.event import async_track_point_in_utc_time
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_SIREN,
@@ -65,8 +67,26 @@ class Outputs:
         self._unsub = self._alarm.async_add_effect_listener(self._on_effect)
 
     @callback
+    def async_resume(self) -> None:
+        """Pick a running siren up again after a restart or reload.
+
+        A siren without a duration of its own is only turned off by the timer,
+        which is gone after a restart: set it again for the rest of the time,
+        or turn the siren off if that time is over.
+        """
+        engine = self._alarm.engine
+        if not any(incident.siren for incident in engine.incidents.values()):
+            return
+        if sounding := self._sounding(dt_util.utcnow()):
+            self._set_siren_timer(max(self._siren_end(incident) for incident in sounding))
+        elif (siren := self._siren()) is not None and not self.hass.states.is_state(
+            siren, STATE_OFF
+        ):
+            self._siren_off()
+
+    @callback
     def async_stop(self) -> None:
-        """Stop following; a running siren keeps its duration."""
+        """Stop following; ``async_resume`` sets the siren timer again."""
         if self._unsub is not None:
             self._unsub()
             self._unsub = None
@@ -94,8 +114,7 @@ class Outputs:
                     "device_id": source.device_id if source else None,
                 },
             )
-            if effect.siren_off:
-                self._siren_off()
+            self._siren_after(effect.incident, effect.siren_off)
         elif isinstance(effect, AlarmEnded):
             bus.async_fire(
                 EVENT_ENDED,
@@ -106,8 +125,7 @@ class Outputs:
                     "still_active": [alarm.entity_id(s) for s in effect.still_active],
                 },
             )
-            if effect.siren_off:
-                self._siren_off()
+            self._siren_after(effect.incident, effect.siren_off)
         elif isinstance(effect, ArmingWarning):
             bus.async_fire(
                 EVENT_OPEN_SENSORS,
@@ -128,16 +146,37 @@ class Outputs:
         stored = self._alarm.entry.options.get(CONF_SIREN)
         return resolve(er.async_get(self.hass), stored) if stored else None
 
+    def _siren_end(self, incident: Incident) -> datetime:
+        seconds: int = (
+            TEST_SIREN_DURATION
+            if incident.test
+            else option(self._alarm.entry.options, SIREN_DURATIONS[incident.kind])
+        )
+        return incident.started + timedelta(seconds=seconds)
+
+    def _sounding(self, now: datetime) -> list[Incident]:
+        """Return the active alarms whose siren time is not over."""
+        return [
+            incident
+            for incident in self._alarm.engine.incidents.values()
+            if incident.siren and self._siren_end(incident) > now
+        ]
+
     def _siren_on(self, incident: Incident) -> None:
         if (siren := self._siren()) is None:
             return
+        now = dt_util.utcnow()
+        sounding = self._sounding(now)
+        if incident.test and any(not other.test for other in sounding):
+            _LOGGER.debug("Test alarm: the siren keeps sounding for the real alarm")
+            return
+        # Several alarms: the siren runs until the last one's time is over.
+        until = max(self._siren_end(other) for other in [incident, *sounding])
+        duration = math.ceil((until - now).total_seconds())
         options = self._alarm.entry.options
         state = self.hass.states.get(siren)
         features = SirenEntityFeature(
             state.attributes.get(ATTR_SUPPORTED_FEATURES, 0) if state else 0
-        )
-        duration: int = (
-            TEST_SIREN_DURATION if incident.test else option(options, SIREN_DURATIONS[incident.kind])
         )
         data: dict[str, Any] = {ATTR_ENTITY_ID: siren}
         if (tone := options.get(CONF_SIREN_TONE)) and SirenEntityFeature.TONES in features:
@@ -149,8 +188,30 @@ class Outputs:
         if SirenEntityFeature.DURATION in features:
             data[ATTR_DURATION] = duration
         else:
-            self._siren_timer = async_call_later(self.hass, duration, self._on_siren_timer)
+            self._set_siren_timer(until)
         self._spawn(self._async_call("siren", "turn_on", data))
+
+    def _siren_after(self, incident: Incident, siren_off: bool) -> None:
+        """An alarm is over: turn the siren off unless another one still needs it."""
+        if siren_off:
+            self._siren_off()
+            return
+        if not incident.siren:
+            return
+        sounding = self._sounding(dt_util.utcnow())
+        if not incident.test:
+            # Acknowledging a real alarm also silences a test alarm.
+            sounding = [other for other in sounding if not other.test]
+        if not sounding:
+            self._siren_off()
+            return
+        self._set_siren_timer(max(self._siren_end(other) for other in sounding))
+
+    def _set_siren_timer(self, until: datetime) -> None:
+        self._cancel_siren_timer()
+        self._siren_timer = async_track_point_in_utc_time(
+            self.hass, self._on_siren_timer, until
+        )
 
     @callback
     def _on_siren_timer(self, _now: datetime) -> None:

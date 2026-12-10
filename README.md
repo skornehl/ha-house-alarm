@@ -57,6 +57,8 @@ app) and adds no hardware of its own.
   until it closes; anything else raises a new alarm.
 - One device raises an alarm once: two sensors of the same water sensor count
   once.
+- A lock that is briefly unavailable or jammed neither arms nor disarms: only
+  a change between locked and unlocked counts.
 
 ## Supported devices
 
@@ -138,9 +140,12 @@ be in one list only.
 | Option | Default | Meaning |
 |---|---|---|
 | Siren, tone, volume | – | Tone and volume only if the siren supports them |
-| Duration per kind | 180 s break-in and water, 900 s smoke | A siren without a duration is turned off by House Alarm |
+| Duration per kind | 180 s break-in and water, 900 s smoke | A siren without a duration is turned off by House Alarm, also after a restart |
 | Siren for water / smoke alarms | on | For break-in alarms, the siren switches decide per mode |
 | Script per kind | – | Started when the alarm goes off (see *Hook scripts*) |
+
+With several alarms the siren runs until the time of the last one is over. A
+test alarm leaves a siren alone that sounds for a real alarm.
 
 ### Push texts
 
@@ -156,7 +161,9 @@ the device name, else the entity name.
 Optional. With a code, disarming on the panel and the acknowledge action need
 it; locking, unlocking and the push button do not. Only a salted PBKDF2 hash
 is stored. After 3 wrong codes it is locked for a minute and the break-in
-phones get a push.
+phones get a push. Every further lock in a row doubles the time, up to an
+hour; the right code, or a day without a lock, starts again at a minute. The
+lock survives restarts.
 
 ## Test mode
 
@@ -260,7 +267,11 @@ automation:
 
 Nothing is polled. House Alarm follows the state changes of the configured
 entities once Home Assistant has started, and wakes itself up for its delays.
-Its state (armed, active alarms) survives restarts.
+Its state (armed, active alarms) survives restarts. What changed while Home
+Assistant was down is taken in the milder order: unlocking and coming home
+before the sensors, locking and leaving after them. So coming home through
+the door does not raise an alarm, and windows left open when locking are left
+out as usual.
 
 Renaming an entity is fine: entities are stored by their registry ID. When an
 entity is removed, a repair issue names it.

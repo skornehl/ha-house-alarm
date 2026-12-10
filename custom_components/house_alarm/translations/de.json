@@ -32,7 +32,11 @@
         "menu_options": {
           "general": "Schloss, Anwesenheit und Verzögerungen",
           "sensors": "Melder",
-          "alarms": "Wasser, Rauch, Störungen und Testmodus"
+          "alarms": "Wasser, Rauch, Störungen und Testmodus",
+          "push": "Push-Benachrichtigungen",
+          "siren": "Sirene und Skripte",
+          "texts": "Push-Texte",
+          "code": "Code"
         }
       },
       "general": {
@@ -94,10 +98,80 @@
           "fault_delay": "Kurze Aussetzer, etwa bei einem Neustart, werden nicht gemeldet.",
           "test_mode_duration": "Damit er nicht vergessen wird."
         }
+      },
+      "push": {
+        "title": "Push-Benachrichtigungen",
+        "description": "Handys mit der Companion App bekommen den Alarm-Push mit dem Knopf „Alarm aus“. Er stoppt die Sirene und nimmt den Push weg, die Anlage bleibt scharf. Wegwischen schickt den Push erneut.",
+        "data": {
+          "intrusion_recipients": "Handys für Einbruchalarme",
+          "intrusion_acknowledgers": "Dürfen Einbruchalarme quittieren",
+          "water_recipients": "Handys für Wasseralarme",
+          "water_acknowledgers": "Dürfen Wasseralarme quittieren",
+          "smoke_recipients": "Handys für Rauchalarme",
+          "smoke_acknowledgers": "Dürfen Rauchalarme quittieren",
+          "confirmation": "Android-Handys um eine Empfangsbestätigung bitten",
+          "confirmation_timeout": "Ohne Bestätigung erneut senden nach"
+        },
+        "data_description": {
+          "intrusion_acknowledgers": "Leer: jedes Handy, das den Alarm bekommt.",
+          "water_acknowledgers": "Leer: jedes Handy, das den Alarm bekommt.",
+          "smoke_acknowledgers": "Leer: jedes Handy, das den Alarm bekommt.",
+          "confirmation": "Ein Alarm-Push ohne Bestätigung wird erneut gesendet, höchstens zweimal. iPhones bestätigen nicht und bleiben außen vor."
+        }
+      },
+      "siren": {
+        "title": "Sirene und Skripte",
+        "data": {
+          "siren": "Sirene",
+          "siren_tone": "Ton",
+          "siren_volume": "Lautstärke",
+          "intrusion_siren_duration": "Sirenendauer bei Einbruch",
+          "water_siren_duration": "Sirenendauer bei Wasser",
+          "smoke_siren_duration": "Sirenendauer bei Rauch",
+          "water_siren": "Sirene bei Wasseralarm",
+          "smoke_siren": "Sirene bei Rauchalarm",
+          "intrusion_script": "Skript bei Einbruchalarm",
+          "water_script": "Skript bei Wasseralarm",
+          "smoke_script": "Skript bei Rauchalarm"
+        },
+        "data_description": {
+          "siren_tone": "Nur wenn die Sirene Töne kennt.",
+          "siren_volume": "Nur wenn die Sirene ihre Lautstärke einstellen kann.",
+          "intrusion_siren_duration": "Ob ein Einbruchalarm die Sirene nutzt, schalten die Sirenen-Schalter je Modus. Ein Probealarm mit Sirene läuft 15 Sekunden.",
+          "intrusion_script": "Startet beim Auslösen, mit den Daten des Alarms als Variablen (incident, kind, mode, test, entity_id, sensor, room, sensors, people, started). Es kann aufhören, sobald der Alarm-Binärsensor aus ist."
+        }
+      },
+      "texts": {
+        "title": "Push-Texte",
+        "description": "Platzhalter: {room}, {sensor}, {time}, {people}. Ein unveränderter Text folgt dem eingebauten (auch bei einer anderen Sprache); ein leerer kehrt zu ihm zurück.",
+        "data": {
+          "intrusion_home_title": "Einbruch, jemand zu Hause: Titel",
+          "intrusion_home_message": "Einbruch, jemand zu Hause: Text",
+          "intrusion_away_title": "Einbruch, niemand zu Hause: Titel",
+          "intrusion_away_message": "Einbruch, niemand zu Hause: Text",
+          "water_title": "Wasser: Titel",
+          "water_message": "Wasser: Text",
+          "smoke_title": "Rauch: Titel",
+          "smoke_message": "Rauch: Text"
+        }
+      },
+      "code": {
+        "title": "Code",
+        "description": "Mit Code brauchen Entschärfen am Panel und die Quittieren-Aktion ihn. Ab- und Aufschließen der Tür und der Push-Knopf nicht. Gespeichert wird nur ein gesalzener Hash. Nach 3 falschen Codes ist er eine Minute gesperrt.",
+        "data": {
+          "code": "Neuer Code",
+          "remove_code": "Code entfernen"
+        },
+        "data_description": {
+          "code": "Mindestens {min_length} Zeichen; nur Ziffern zeigen ein Tastenfeld. Leer behält den bisherigen Code."
+        }
       }
     },
     "error": {
-      "duplicate_sensor": "Ein Melder darf nur in einer Liste stehen."
+      "duplicate_sensor": "Ein Melder darf nur in einer Liste stehen.",
+      "acknowledger_not_recipient": "Quittieren können nur Handys, die den Alarm bekommen.",
+      "unknown_tone": "Diesen Ton kennt die Sirene nicht.",
+      "code_too_short": "Der Code ist zu kurz."
     }
   },
   "selector": {
@@ -105,6 +179,14 @@
       "options": {
         "button": "Nur per Knopf",
         "auto": "Auch von selbst, wenn kein Melder mehr auslöst"
+      }
+    },
+    "test_kind": {
+      "options": {
+        "intrusion_home": "Einbruch, jemand zu Hause",
+        "intrusion_away": "Einbruch, niemand zu Hause",
+        "water": "Wasser",
+        "smoke": "Rauch"
       }
     }
   },
@@ -183,12 +265,65 @@
           }
         }
       }
+    },
+    "button": {
+      "test_alarm": {
+        "name": "Probealarm"
+      }
     }
   },
   "issues": {
     "missing_entities": {
       "title": "House Alarm fehlen Entitäten",
       "description": "Diese konfigurierten Entitäten gibt es nicht mehr: {entities}. Bis sie ersetzt sind, überwacht House Alarm sie nicht. In den Optionen von House Alarm neu auswählen (etwa nach dem Umzug von Geräten in eine andere Integration)."
+    },
+    "test_mode": {
+      "title": "House Alarm ist im Testmodus",
+      "description": "Bis {ends} nutzen Alarme keine Sirene und ihre Pushes sind als Test markiert. Den Testmodus ausschalten, um ihn früher zu beenden."
+    },
+    "default_code": {
+      "title": "Ein Standardcode umgeht den House-Alarm-Code",
+      "description": "{entity_id} hat in seinen Entitätseinstellungen einen Standardcode. Home Assistant setzt ihn ein, sobald Entschärfen ohne Code kommt, also kann jeder ohne den Code entschärfen. Bitte den Standardcode in den Entitätseinstellungen des Panels entfernen."
+    }
+  },
+  "exceptions": {
+    "invalid_code": {
+      "message": "Der Code ist falsch."
+    },
+    "code_required": {
+      "message": "Der Code wird gebraucht."
+    },
+    "code_locked": {
+      "message": "Der Code war zu oft falsch. Bitte in einer Minute erneut versuchen."
+    },
+    "not_loaded": {
+      "message": "House Alarm ist nicht eingerichtet oder nicht geladen."
+    }
+  },
+  "services": {
+    "acknowledge": {
+      "name": "Quittieren",
+      "description": "Quittiert alle aktiven Alarme: Die Sirene stoppt und die Pushes verschwinden. Die Anlage bleibt scharf.",
+      "fields": {
+        "code": {
+          "name": "Code",
+          "description": "Nötig, wenn ein Code gesetzt ist."
+        }
+      }
+    },
+    "test_alarm": {
+      "name": "Probealarm",
+      "description": "Löst einen Probealarm aus: Push (als Test markiert), Hook-Skript und auf Wunsch 15 Sekunden Sirene. Der Zustand der Anlage ändert sich nicht.",
+      "fields": {
+        "kind": {
+          "name": "Art",
+          "description": "Welcher Alarm getestet wird."
+        },
+        "siren": {
+          "name": "Sirene",
+          "description": "Sirene 15 Sekunden ertönen lassen."
+        }
+      }
     }
   }
 }

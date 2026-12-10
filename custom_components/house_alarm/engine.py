@@ -368,8 +368,10 @@ class Engine:
 
     def incident_for_token(self, token: str) -> Incident | None:
         """Return the active alarm a push button belongs to."""
+        # Bytes: the token comes from outside and may hold any character.
+        given = token.encode()
         for incident in self.incidents.values():
-            if secrets.compare_digest(incident.token, token):
+            if secrets.compare_digest(incident.token.encode(), given):
                 return incident
         return None
 

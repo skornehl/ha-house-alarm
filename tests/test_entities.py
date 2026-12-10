@@ -91,7 +91,9 @@ async def test_panel(hass: HomeAssistant, alarm_entry: MockConfigEntry) -> None:
     event = _state(hass, "event", "alarm")
     assert event.attributes["event_type"] == "intrusion"
     assert event.attributes["mode"] == "away"
-    assert "room" not in event.attributes
+    assert event.attributes["manual"] is True
+    assert event.attributes["room"] is None
+    assert event.attributes["sensors"] == []
     # Raised by hand: no sensor to name.
     assert _state(hass, "sensor", "last_trigger").state == STATE_UNKNOWN
     assert _state(hass, "sensor", "last_alarm").state != STATE_UNKNOWN

@@ -1,0 +1,454 @@
+"""Pushes to the companion apps.
+
+An alarm push is sticky and persistent, carries a tag per alarm and one button
+that acknowledges exactly this alarm. Swiping it away sends it again to the
+same phone. When the notify call fails, it is tried again after 30 s and
+2 min; with delivery receipts (Android) a push without a receipt is sent
+again, at most twice.
+
+The button is checked: its token has to belong to an active alarm, the event
+has to come from a phone, and that phone has to be one that may acknowledge
+the kind of alarm.
+"""
+from __future__ import annotations
+
+from collections.abc import Coroutine, Iterable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from functools import partial
+import logging
+from typing import TYPE_CHECKING, Any
+
+from homeassistant.const import ATTR_DEVICE_ID
+from homeassistant.core import CALLBACK_TYPE, Event, EventOrigin, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.event import async_call_later
+from homeassistant.util import dt as dt_util, slugify
+
+from .const import (
+    ACKNOWLEDGERS,
+    CONF_CONFIRMATION,
+    CONF_CONFIRMATION_TIMEOUT,
+    CONF_FAULT_DELAY,
+    DOMAIN,
+    RECIPIENTS,
+)
+from .engine import (
+    ROLE_KIND,
+    AlarmAcknowledged,
+    AlarmEnded,
+    AlarmRaised,
+    AlarmUpdated,
+    ArmingWarning,
+    Effect,
+    EndReason,
+    FaultReason,
+    FaultReported,
+    Incident,
+    Kind,
+    Mode,
+)
+from .helpers import describe, option
+from .texts import render, text
+
+if TYPE_CHECKING:
+    from .runtime import HouseAlarm
+
+_LOGGER = logging.getLogger(__name__)
+
+MOBILE_APP = "mobile_app"
+EVENT_ACTION = "mobile_app_notification_action"
+EVENT_CLEARED = "mobile_app_notification_cleared"
+EVENT_RECEIVED = "mobile_app_notification_received"
+ACK_PREFIX = "HOUSE_ALARM_ACK_"
+TAG_PREFIX = f"{DOMAIN}_"
+# After a failed notify call.
+RETRY_DELAYS = (30, 120)
+# Without a delivery receipt.
+MAX_RECEIPT_RESENDS = 2
+# At most one push again per phone this often after swiping it away.
+RESEND_INTERVAL = timedelta(seconds=2)
+
+
+@dataclass(frozen=True, slots=True)
+class Phone:
+    """A phone with the companion app."""
+
+    device_id: str
+    name: str
+    # notify.<service>
+    service: str
+    user_id: str | None
+
+
+def phones(hass: HomeAssistant, device_ids: Iterable[str]) -> list[Phone]:
+    """Return the phones of mobile_app devices; others are left out."""
+    devices = dr.async_get(hass)
+    result: list[Phone] = []
+    for device_id in device_ids:
+        if (device := devices.async_get(device_id)) is None:
+            _LOGGER.warning("Phone %s no longer exists", device_id)
+            continue
+        for entry_id in device.config_entries:
+            entry = hass.config_entries.async_get_entry(entry_id)
+            if entry is None or entry.domain != MOBILE_APP:
+                continue
+            # The legacy notify service is named after the registration.
+            device_name = entry.data.get("device_name") or entry.title
+            result.append(
+                Phone(
+                    device_id=device_id,
+                    name=device.name_by_user or device.name or device_name,
+                    service=slugify(f"{MOBILE_APP}_{device_name}"),
+                    user_id=entry.data.get("user_id"),
+                )
+            )
+            break
+        else:
+            _LOGGER.warning("Device %s is not a phone with the companion app", device_id)
+    return result
+
+
+def tag(incident: Incident) -> str:
+    """Return the notification tag of an alarm."""
+    return f"{TAG_PREFIX}{incident.id}"
+
+
+class Pusher:
+    """Sends the pushes of one House Alarm and handles the phones' events."""
+
+    def __init__(self, alarm: HouseAlarm) -> None:
+        """Prepare; ``async_start`` subscribes."""
+        self.hass = alarm.hass
+        self._alarm = alarm
+        self._unsubs: list[CALLBACK_TYPE] = []
+        # Retries and receipt timeouts, to cancel on stop.
+        self._timers: set[CALLBACK_TYPE] = set()
+        # (alarm, phone) -> receipt timeout and how often it was sent again.
+        self._receipts: dict[tuple[str, str], CALLBACK_TYPE] = {}
+        self._resends: dict[tuple[str, str], int] = {}
+        self._last_resend: dict[str, datetime] = {}
+
+    @callback
+    def async_start(self) -> None:
+        """Follow the alarm and the phones."""
+        bus = self.hass.bus
+        self._unsubs += [
+            self._alarm.async_add_effect_listener(self._on_effect),
+            bus.async_listen(EVENT_ACTION, self._on_action),
+            bus.async_listen(EVENT_CLEARED, self._on_cleared),
+            bus.async_listen(EVENT_RECEIVED, self._on_received),
+        ]
+
+    @callback
+    def async_stop(self) -> None:
+        """Stop and cancel what is scheduled."""
+        while self._unsubs:
+            self._unsubs.pop()()
+        for cancel in [*self._timers, *self._receipts.values()]:
+            cancel()
+        self._timers.clear()
+        self._receipts.clear()
+
+    # Recipients
+
+    def recipients(self, kind: Kind) -> list[Phone]:
+        """Return the phones that get alarms of a kind."""
+        return phones(self.hass, option(self._alarm.entry.options, RECIPIENTS[kind]))
+
+    def acknowledgers(self, kind: Kind) -> list[Phone]:
+        """Return the phones that may acknowledge alarms of a kind."""
+        options = self._alarm.entry.options
+        allowed = option(options, ACKNOWLEDGERS[kind]) or option(options, RECIPIENTS[kind])
+        return phones(self.hass, allowed)
+
+    # Texts
+
+    def alarm_texts(self, incident: Incident) -> tuple[str, str]:
+        """Return title and message of an alarm push."""
+        values = self._alarm.incident_values(incident)
+        key = incident.kind.value
+        if incident.kind is Kind.INTRUSION:
+            key = f"{key}_{(incident.mode or Mode.AWAY).value}"
+        options = self._alarm.entry.options
+        title = render(options.get(f"{key}_title") or text(self.hass, f"{key}_title"), **values)
+        message = render(
+            options.get(f"{key}_message") or text(self.hass, f"{key}_message"), **values
+        )
+        if incident.unlocked:
+            message = f"{message} {text(self.hass, 'unlocked')}"
+        if incident.cleared:
+            message = f"{message} {text(self.hass, 'cleared')}"
+        if incident.test:
+            message = text(self.hass, "test_prefix") + message
+        return title, message
+
+    def alarm_payload(self, incident: Incident) -> dict[str, Any]:
+        """Return the notify data of an alarm push."""
+        title, message = self.alarm_texts(incident)
+        data: dict[str, Any] = {
+            "tag": tag(incident),
+            "channel": "alarm_stream",
+            "priority": "high",
+            "ttl": 0,
+            "sticky": True,
+            "persistent": True,
+            "actions": [
+                {
+                    "action": f"{ACK_PREFIX}{incident.token}",
+                    "title": text(self.hass, "action_acknowledge"),
+                }
+            ],
+        }
+        if option(self._alarm.entry.options, CONF_CONFIRMATION):
+            data["confirmation"] = True
+        return {"title": title, "message": message, "data": data}
+
+    def _names(self, stored: Iterable[str]) -> str:
+        return ", ".join(
+            describe(self.hass, self._alarm.entity_id(item)).name for item in stored
+        )
+
+    # Effects
+
+    @callback
+    def _on_effect(self, effect: Effect) -> None:
+        if isinstance(effect, AlarmRaised | AlarmUpdated):
+            self._send_alarm(effect.incident)
+        elif isinstance(effect, AlarmAcknowledged):
+            source = self._alarm.ack_source
+            by = (source.by if source else effect.by) or text(self.hass, "someone")
+            self._finish(
+                effect.incident,
+                text(self.hass, "acknowledged_title"),
+                render(
+                    text(self.hass, "acknowledged_message"),
+                    by=by,
+                    alarm=self.alarm_texts(effect.incident)[0],
+                ),
+            )
+        elif isinstance(effect, AlarmEnded):
+            self._finish(effect.incident, text(self.hass, "ended_title"), self._ended(effect))
+        elif isinstance(effect, ArmingWarning):
+            parts = []
+            if effect.open:
+                parts.append(render(text(self.hass, "arming_open"), sensors=self._names(effect.open)))
+            if effect.unavailable:
+                parts.append(
+                    render(
+                        text(self.hass, "arming_unavailable"),
+                        sensors=self._names(effect.unavailable),
+                    )
+                )
+            self._send_info(Kind.INTRUSION, text(self.hass, "arming_title"), " ".join(parts))
+        elif isinstance(effect, FaultReported):
+            self._send_fault(effect)
+
+    def _ended(self, effect: AlarmEnded) -> str:
+        alarm = self.alarm_texts(effect.incident)[0]
+        if effect.reason is EndReason.DISARMED:
+            return render(text(self.hass, "ended_disarmed"), alarm=alarm)
+        if effect.reason is EndReason.CLEARED:
+            return render(text(self.hass, "ended_cleared"), alarm=alarm)
+        minutes = round((dt_util.utcnow() - effect.incident.started).total_seconds() / 60)
+        message = render(text(self.hass, "ended_timeout"), alarm=alarm, minutes=minutes)
+        if effect.still_active:
+            still = render(text(self.hass, "still_active"), sensors=self._names(effect.still_active))
+            message = f"{message} {still}"
+        return message
+
+    def _send_fault(self, effect: FaultReported) -> None:
+        role = self._alarm.engine.config.sensors.get(effect.entity)
+        kind = ROLE_KIND[role] if role else Kind.INTRUSION
+        place = describe(self.hass, self._alarm.entity_id(effect.entity))
+        values = {
+            "sensor": place.name,
+            "room": place.room or text(self.hass, "unknown_room"),
+            "minutes": option(self._alarm.entry.options, CONF_FAULT_DELAY),
+        }
+        key = "fault_jammed" if effect.reason is FaultReason.JAMMED else "fault_unavailable"
+        self._send_info(
+            kind,
+            render(text(self.hass, "fault_title"), **values),
+            render(text(self.hass, key), **values),
+        )
+
+    @callback
+    def send_code_locked(self) -> None:
+        """Tell the intrusion recipients that the code was wrong too often."""
+        self._send_info(
+            Kind.INTRUSION, text(self.hass, "code_title"), text(self.hass, "code_message")
+        )
+
+    # Sending
+
+    def _send_alarm(self, incident: Incident) -> None:
+        payload = self.alarm_payload(incident)
+        for phone in self.recipients(incident.kind):
+            self._spawn(self._async_send(phone, payload, incident.id))
+
+    def _send_info(self, kind: Kind, title: str, message: str) -> None:
+        payload = {"title": title, "message": message}
+        for phone in self.recipients(kind):
+            self._spawn(self._async_send(phone, payload))
+
+    def _finish(self, incident: Incident, title: str, message: str) -> None:
+        """Take the alarm push away on every phone and say why."""
+        for key in [key for key in self._receipts if key[0] == incident.id]:
+            self._receipts.pop(key)()
+        for key in [key for key in self._resends if key[0] == incident.id]:
+            del self._resends[key]
+        clear = {"message": "clear_notification", "data": {"tag": tag(incident)}}
+        info = {"title": title, "message": message, "data": {"tag": f"{tag(incident)}_done"}}
+        for phone in self.recipients(incident.kind):
+            self._spawn(self._async_clear_and_send(phone, clear, info))
+
+    async def _async_clear_and_send(
+        self, phone: Phone, clear: dict[str, Any], info: dict[str, Any]
+    ) -> None:
+        try:
+            await self._async_call(phone, clear)
+        except HomeAssistantError as err:
+            _LOGGER.warning("Could not take the alarm push away on %s: %s", phone.name, err)
+        await self._async_send(phone, info)
+
+    async def _async_call(self, phone: Phone, payload: dict[str, Any]) -> None:
+        await self.hass.services.async_call("notify", phone.service, payload, blocking=True)
+
+    async def _async_send(
+        self,
+        phone: Phone,
+        payload: dict[str, Any],
+        incident_id: str | None = None,
+        attempt: int = 0,
+    ) -> None:
+        """Send a push; try again on errors; wait for a receipt for alarms."""
+        if incident_id is not None and incident_id not in self._alarm.engine.incidents:
+            # Acknowledged or ended in the meantime.
+            return
+        try:
+            await self._async_call(phone, payload)
+        except HomeAssistantError as err:
+            if attempt < len(RETRY_DELAYS):
+                delay = RETRY_DELAYS[attempt]
+                _LOGGER.warning(
+                    "Push to %s failed (%s), trying again in %s s", phone.name, err, delay
+                )
+                self._later(
+                    delay,
+                    lambda: self._async_send(phone, payload, incident_id, attempt + 1),
+                )
+            else:
+                _LOGGER.error(
+                    "Push to %s failed %s times, giving up: %s", phone.name, attempt + 1, err
+                )
+            return
+        if incident_id is not None and option(self._alarm.entry.options, CONF_CONFIRMATION):
+            self._expect_receipt(phone, payload, incident_id)
+
+    def _expect_receipt(self, phone: Phone, payload: dict[str, Any], incident_id: str) -> None:
+        key = (incident_id, phone.device_id)
+        if (cancel := self._receipts.pop(key, None)) is not None:
+            cancel()
+        timeout = option(self._alarm.entry.options, CONF_CONFIRMATION_TIMEOUT)
+        self._receipts[key] = async_call_later(
+            self.hass, timeout, partial(self._on_no_receipt, phone, payload, incident_id)
+        )
+
+    @callback
+    def _on_no_receipt(
+        self, phone: Phone, payload: dict[str, Any], incident_id: str, _now: datetime
+    ) -> None:
+        key = (incident_id, phone.device_id)
+        self._receipts.pop(key, None)
+        if incident_id not in self._alarm.engine.incidents:
+            return
+        resends = self._resends.get(key, 0)
+        if resends >= MAX_RECEIPT_RESENDS:
+            _LOGGER.warning("%s did not confirm the alarm push", phone.name)
+            return
+        self._resends[key] = resends + 1
+        _LOGGER.info("No receipt from %s, sending the alarm push again", phone.name)
+        self._spawn(self._async_send(phone, payload, incident_id))
+
+    def _spawn(self, coro: Coroutine[Any, Any, None]) -> None:
+        self._alarm.entry.async_create_task(self.hass, coro, "house_alarm push")
+
+    def _later(self, delay: float, factory: Any) -> None:
+        @callback
+        def run(_now: datetime) -> None:
+            self._timers.discard(cancel)
+            self._spawn(factory())
+
+        cancel = async_call_later(self.hass, delay, run)
+        self._timers.add(cancel)
+
+    # Events of the phones
+
+    def _incident(self, event: Event) -> Incident | None:
+        value = event.data.get("tag")
+        if not isinstance(value, str) or not value.startswith(TAG_PREFIX):
+            return None
+        return self._alarm.engine.incidents.get(value.removeprefix(TAG_PREFIX))
+
+    @staticmethod
+    def _phone(event: Event, allowed: list[Phone]) -> Phone | None:
+        """Return the phone an event came from, if it is one of ``allowed``.
+
+        The Android app adds the device ID to its events; otherwise the user
+        the app registered with decides.
+        """
+        if (device_id := event.data.get(ATTR_DEVICE_ID)) is not None:
+            return next((phone for phone in allowed if phone.device_id == device_id), None)
+        user_id = event.context.user_id
+        if user_id is None:
+            return None
+        return next((phone for phone in allowed if phone.user_id == user_id), None)
+
+    @callback
+    def _on_action(self, event: Event) -> None:
+        action = event.data.get("action")
+        if not isinstance(action, str) or not action.startswith(ACK_PREFIX):
+            return
+        incident = self._alarm.engine.incident_for_token(action.removeprefix(ACK_PREFIX))
+        if incident is None:
+            _LOGGER.info("Ignoring the button of an alarm that is over")
+            return
+        if event.origin is not EventOrigin.remote:
+            _LOGGER.warning("Ignoring an alarm button that did not come from a phone")
+            return
+        phone = self._phone(event, self.acknowledgers(incident.kind))
+        if phone is None:
+            _LOGGER.warning(
+                "Ignoring the alarm button of a phone that may not acknowledge %s alarms",
+                incident.kind.value,
+            )
+            return
+        self._alarm.acknowledge(
+            incident.id, phone.name, user_id=event.context.user_id, device_id=phone.device_id
+        )
+
+    @callback
+    def _on_cleared(self, event: Event) -> None:
+        if (incident := self._incident(event)) is None:
+            return
+        if (phone := self._phone(event, self.recipients(incident.kind))) is None:
+            return
+        now = dt_util.utcnow()
+        last = self._last_resend.get(phone.device_id)
+        if last is not None and now - last < RESEND_INTERVAL:
+            _LOGGER.debug("Not sending the alarm push to %s again so soon", phone.name)
+            return
+        self._last_resend[phone.device_id] = now
+        self._spawn(self._async_send(phone, self.alarm_payload(incident), incident.id))
+
+    @callback
+    def _on_received(self, event: Event) -> None:
+        value = event.data.get("tag")
+        device_id = event.data.get(ATTR_DEVICE_ID)
+        if not isinstance(value, str) or not isinstance(device_id, str):
+            return
+        key = (value.removeprefix(TAG_PREFIX), device_id)
+        if (cancel := self._receipts.pop(key, None)) is not None:
+            cancel()

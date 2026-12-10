@@ -6,27 +6,45 @@ from typing import Any
 import voluptuous as vol
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.house_alarm.code import check_code
 from custom_components.house_alarm.const import (
     CONF_AWAY_ENTRY_DELAY,
     CONF_AWAY_EXIT_DELAY,
+    CONF_CODE_FORMAT,
+    CONF_CODE_HASH,
+    CONF_CONFIRMATION,
+    CONF_CONFIRMATION_TIMEOUT,
     CONF_ENTRY_SENSORS,
     CONF_FAULT_DELAY,
     CONF_HOME_ENTRY_DELAY,
     CONF_HOME_EXIT_DELAY,
     CONF_HOME_SSIDS,
     CONF_INTERIOR_SENSORS,
+    CONF_INTRUSION_ACKNOWLEDGERS,
+    CONF_INTRUSION_RECIPIENTS,
+    CONF_INTRUSION_SCRIPT,
+    CONF_INTRUSION_SIREN_DURATION,
     CONF_LOCK,
     CONF_PERIMETER_SENSORS,
     CONF_PERSONS,
     CONF_PRESENCE_SOURCES,
+    CONF_SIREN,
+    CONF_SIREN_TONE,
+    CONF_SIREN_VOLUME,
     CONF_SMOKE_END,
     CONF_SMOKE_MAX_DURATION,
+    CONF_SMOKE_RECIPIENTS,
     CONF_SMOKE_SENSORS,
+    CONF_SMOKE_SIREN,
+    CONF_SMOKE_SIREN_DURATION,
     CONF_STRICT_UNLOCK,
     CONF_TEST_MODE_DURATION,
     CONF_WATER_END,
     CONF_WATER_MAX_DURATION,
+    CONF_WATER_RECIPIENTS,
     CONF_WATER_SENSORS,
+    CONF_WATER_SIREN,
+    CONF_WATER_SIREN_DURATION,
     DEFAULT_OPTIONS,
     DOMAIN,
     TITLE,
@@ -38,16 +56,20 @@ from homeassistant.data_entry_flow import FlowResultType
 
 from .conftest import (
     DOOR,
+    HOOK,
     LOCK,
     MOTION,
     PERSON_A,
     PERSON_B,
+    SIREN,
     SMOKE,
     SSID,
+    TONES,
     WATER,
     WIFI,
     WINDOW_A,
     WINDOW_B,
+    TestPhone,
     make_options,
     setup_alarm,
 )
@@ -129,7 +151,15 @@ async def test_only_one_entry(hass: HomeAssistant) -> None:
 async def _open(hass: HomeAssistant, entry: MockConfigEntry, step: str) -> Any:
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.MENU
-    assert result["menu_options"] == ["general", "sensors", "alarms"]
+    assert result["menu_options"] == [
+        "general",
+        "sensors",
+        "alarms",
+        "push",
+        "siren",
+        "texts",
+        "code",
+    ]
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"next_step_id": step}
     )
@@ -236,3 +266,174 @@ async def test_options_alarms(hass: HomeAssistant, house: dict[str, str]) -> Non
     assert entry.options[CONF_WATER_MAX_DURATION] == 30
     assert entry.options[CONF_SMOKE_END] == "button"
     assert entry.options[CONF_TEST_MODE_DURATION] == 120
+
+
+async def test_options_push(
+    hass: HomeAssistant, house: dict[str, str], phones: dict[str, TestPhone]
+) -> None:
+    entry = await setup_alarm(hass, make_options(house))
+    a, b = phones["a"].device_id, phones["b"].device_id
+    result = await _open(hass, entry, "push")
+    assert suggested(result)[CONF_CONFIRMATION] is False
+
+    # Only phones that get an alarm can acknowledge it.
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_INTRUSION_RECIPIENTS: [a],
+            CONF_INTRUSION_ACKNOWLEDGERS: [b],
+            CONF_CONFIRMATION: False,
+            CONF_CONFIRMATION_TIMEOUT: 60,
+        },
+    )
+    assert result["errors"] == {"base": "acknowledger_not_recipient"}
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_INTRUSION_RECIPIENTS: [a, b],
+            CONF_INTRUSION_ACKNOWLEDGERS: [b],
+            CONF_SMOKE_RECIPIENTS: [a, b],
+            CONF_CONFIRMATION: True,
+            CONF_CONFIRMATION_TIMEOUT: 90.0,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert entry.options[CONF_INTRUSION_RECIPIENTS] == [a, b]
+    assert entry.options[CONF_INTRUSION_ACKNOWLEDGERS] == [b]
+    assert entry.options[CONF_WATER_RECIPIENTS] == []
+    assert entry.options[CONF_CONFIRMATION_TIMEOUT] == 90
+
+
+async def test_options_siren(hass: HomeAssistant, house: dict[str, str]) -> None:
+    hass.states.async_set(SIREN, "off", {"available_tones": TONES})
+    hass.states.async_set("siren.test_named", "off", {"available_tones": {1: "Loud", 2: "Soft"}})
+    hass.states.async_set(HOOK, "off")
+    entry = await setup_alarm(hass, make_options(house, **{CONF_SIREN: SIREN}))
+    result = await _open(hass, entry, "siren")
+    shown = suggested(result)
+    assert shown[CONF_SIREN] == SIREN
+    assert shown[CONF_SMOKE_SIREN_DURATION] == 900
+    tones = result["data_schema"].schema[CONF_SIREN_TONE].config["options"]
+    assert [tone["value"] for tone in tones] == TONES
+
+    fields = {
+        CONF_INTRUSION_SIREN_DURATION: 120,
+        CONF_WATER_SIREN_DURATION: 60,
+        CONF_SMOKE_SIREN_DURATION: 600,
+        CONF_WATER_SIREN: True,
+        CONF_SMOKE_SIREN: False,
+    }
+    # A tone the newly picked siren does not know: shown again with its tones.
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_SIREN: "siren.test_named", CONF_SIREN_TONE: "tone_a", **fields}
+    )
+    assert result["errors"] == {CONF_SIREN_TONE: "unknown_tone"}
+    tones = result["data_schema"].schema[CONF_SIREN_TONE].config["options"]
+    assert tones == [{"value": "Loud", "label": "Loud"}, {"value": "Soft", "label": "Soft"}]
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_SIREN: "siren.test_named",
+            CONF_SIREN_TONE: "Soft",
+            CONF_SIREN_VOLUME: 80,
+            CONF_INTRUSION_SCRIPT: HOOK,
+            **fields,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert entry.options[CONF_SIREN] == "siren.test_named"
+    assert entry.options[CONF_SIREN_TONE] == "Soft"
+    assert entry.options[CONF_SMOKE_SIREN] is False
+    assert entry.options[CONF_INTRUSION_SCRIPT] == HOOK
+
+    # Leaving fields empty removes them.
+    result = await _open(hass, entry, "siren")
+    result = await hass.config_entries.options.async_configure(result["flow_id"], fields)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    for key in (CONF_SIREN, CONF_SIREN_TONE, CONF_SIREN_VOLUME, CONF_INTRUSION_SCRIPT):
+        assert key not in entry.options
+
+
+async def test_options_siren_without_tones(hass: HomeAssistant, house: dict[str, str]) -> None:
+    hass.states.async_set(SIREN, "off")
+    entry = await setup_alarm(hass, make_options(house))
+    result = await _open(hass, entry, "siren")
+    assert result["data_schema"].schema[CONF_SIREN_TONE].config["options"] == []
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_SIREN: SIREN,
+            CONF_SIREN_TONE: "anything",
+            CONF_INTRUSION_SIREN_DURATION: 120,
+            CONF_WATER_SIREN_DURATION: 60,
+            CONF_SMOKE_SIREN_DURATION: 600,
+            CONF_WATER_SIREN: True,
+            CONF_SMOKE_SIREN: True,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_options_texts(hass: HomeAssistant, house: dict[str, str]) -> None:
+    entry = await setup_alarm(hass, make_options(house, water_title="Leak: {room}"))
+    result = await _open(hass, entry, "texts")
+    assert result["description_placeholders"]["room"] == "{room}"
+    shown = suggested(result)
+    assert shown["water_title"] == "Leak: {room}"
+    # Built-in texts are shown.
+    assert shown["smoke_title"] == "🧯 SMOKE ALARM: {room}"
+
+    texts = {**shown, "water_title": "  ", "smoke_message": "Smoke in {room}!"}
+    result = await hass.config_entries.options.async_configure(result["flow_id"], texts)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    # Empty and unchanged texts follow the built-in ones.
+    assert "water_title" not in entry.options
+    assert "smoke_title" not in entry.options
+    assert entry.options["smoke_message"] == "Smoke in {room}!"
+
+
+async def test_options_code(hass: HomeAssistant, house: dict[str, str]) -> None:
+    entry = await setup_alarm(hass, make_options(house))
+    result = await _open(hass, entry, "code")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"code": "12", "remove_code": False}
+    )
+    assert result["errors"] == {"code": "code_too_short"}
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"code": "4711", "remove_code": False}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    stored = entry.options[CONF_CODE_HASH]
+    assert "4711" not in stored
+    assert check_code("4711", stored)
+    assert entry.options[CONF_CODE_FORMAT] == "number"
+
+    # Nothing entered keeps it.
+    result = await _open(hass, entry, "code")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"remove_code": False}
+    )
+    await hass.async_block_till_done()
+    assert entry.options[CONF_CODE_HASH] == stored
+
+    result = await _open(hass, entry, "code")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"code": "open sesame", "remove_code": False}
+    )
+    await hass.async_block_till_done()
+    assert entry.options[CONF_CODE_FORMAT] == "text"
+
+    result = await _open(hass, entry, "code")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"remove_code": True}
+    )
+    await hass.async_block_till_done()
+    assert CONF_CODE_HASH not in entry.options
+    assert CONF_CODE_FORMAT not in entry.options

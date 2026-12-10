@@ -11,7 +11,7 @@ An alarm system for Home Assistant that is armed by the door lock.
   disarms the house.
 
 > **Status:** work in progress, not released yet. The state machine, the
-> entities and the setup and options work; push, siren and hooks follow.
+> entities, push, siren and hooks work; diagnostics and the full docs follow.
 
 ## How it decides
 

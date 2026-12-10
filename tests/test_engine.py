@@ -627,6 +627,8 @@ def test_acknowledge_all_and_unknown() -> None:
     water = raised(engine.set_sensor(WATER_B, OPEN, at(101)))
     assert engine.incident_for_token(water.token) == water
     assert engine.incident_for_token("wrong") is None
+    # Anything may come in from a phone.
+    assert engine.incident_for_token("wrong token with ümlauts") is None
     assert engine.acknowledge("unknown", None, at(102)) == []
     effects = engine.acknowledge(None, "service", at(103))
     assert effects == [

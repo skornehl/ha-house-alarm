@@ -5,8 +5,9 @@ All sensors are made up. Time is a fixed clock moved by hand.
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 import itertools
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -953,3 +954,240 @@ def test_default_tokens_are_random() -> None:
     second = raised(engine.test_alarm(Kind.WATER, None, False, T0))
     assert len(first.token) >= 20
     assert first.token != second.token
+
+
+# Home window: with someone at home, armed only 22:00–06:00 (Berlin time).
+
+BERLIN = ZoneInfo("Europe/Berlin")
+WINDOW = (time(22), time(6))
+
+
+def berlin(day: int, hour: int, minute: int = 0, second: int = 0) -> datetime:
+    """Return a time in January 2026 in Berlin (UTC+1) as UTC."""
+    return datetime(2026, 1, day, hour, minute, second, tzinfo=BERLIN).astimezone(UTC)
+
+
+def windowed(**changes: object) -> Engine:
+    """Return an engine with the home window, someone at home, door unlocked."""
+    engine = make(home_window=WINDOW, time_zone=BERLIN, **changes)
+    engine.apply_home_window(T0)
+    assert engine.tick(T0) == []
+    engine.set_presence(True, T0)
+    assert engine.next_deadline() == berlin(1, 22)
+    return engine
+
+
+def test_home_window_evening_locking_waits_for_the_start() -> None:
+    engine = windowed(home=ModeSettings(exit_delay=timedelta(seconds=10)))
+    assert engine.set_lock(LockState.LOCKED, berlin(1, 20)) == []
+    assert engine.status is Status.DISARMED
+    assert engine.held is True
+    assert engine.display_status == "standby"
+    # The window starts with the door locked: home exit delay, then armed home.
+    assert engine.tick(berlin(1, 22)) == []
+    assert engine.status is Status.ARMING
+    assert engine.held is False
+    engine.tick(berlin(1, 22, 0, 10))
+    assert engine.status is Status.ARMED_HOME
+    assert engine.next_deadline() == berlin(2, 6)
+
+
+def test_home_window_evening_locking_inside_arms_as_before() -> None:
+    engine = windowed()
+    engine.tick(berlin(1, 22))
+    engine.set_lock(LockState.LOCKED, berlin(1, 23))
+    assert engine.status is Status.ARMED_HOME
+
+
+def test_home_window_start_with_the_door_unlocked_does_nothing() -> None:
+    engine = windowed()
+    engine.set_lock(LockState.LOCKED, berlin(1, 20))
+    # Unlocking ends the standby.
+    engine.set_lock(LockState.UNLOCKED, berlin(1, 21))
+    assert engine.held is False
+    assert engine.display_status == "disarmed"
+    engine.tick(berlin(1, 22))
+    assert engine.status is Status.DISARMED
+
+
+def test_home_window_morning_end_disarms_without_a_word() -> None:
+    engine = windowed()
+    engine.tick(berlin(1, 22))
+    engine.set_lock(LockState.LOCKED, berlin(1, 23))
+    assert engine.tick(berlin(2, 6)) == []
+    assert engine.status is Status.DISARMED
+    assert engine.held is True
+    # The bedroom window for airing is no alarm.
+    assert engine.set_sensor(WIN_A, OPEN, berlin(2, 6, 1)) == []
+
+
+def test_home_window_end_leaves_forced_arming_alone() -> None:
+    engine = windowed()
+    engine.tick(berlin(1, 22))
+    engine.arm(Mode.HOME, berlin(1, 23))
+    engine.tick(berlin(2, 6))
+    assert engine.status is Status.ARMED_HOME
+
+
+def test_home_window_end_keeps_a_running_alarm() -> None:
+    engine = windowed()
+    engine.tick(berlin(1, 22))
+    engine.set_lock(LockState.LOCKED, berlin(1, 23))
+    raised(engine.set_sensor(WIN_A, OPEN, berlin(2, 5, 59)))
+    assert engine.tick(berlin(2, 6)) == []
+    assert engine.status is Status.TRIGGERED
+    # Acknowledged after the window: standby instead of armed home again.
+    engine.acknowledge(None, None, berlin(2, 6, 5))
+    assert engine.status is Status.DISARMED
+    assert engine.held is True
+
+
+def test_home_window_end_also_ends_an_entry_delay() -> None:
+    # PENDING in home mode means someone at home opened the entry door just
+    # before the end; the household is up, so it ends like armed home.
+    engine = windowed(home=ModeSettings(entry_delay=timedelta(seconds=30)))
+    engine.tick(berlin(1, 22))
+    engine.set_lock(LockState.LOCKED, berlin(1, 23))
+    engine.set_sensor(DOOR, OPEN, berlin(2, 5, 59, 50))
+    assert engine.status is Status.PENDING
+    assert engine.tick(berlin(2, 6)) == []
+    assert engine.status is Status.DISARMED
+    assert engine.tick(berlin(2, 6, 1)) == []
+
+
+def test_home_window_leaving_after_locking_arms_away() -> None:
+    engine = windowed()
+    # Locked from outside while the phone is still on the home Wi-Fi.
+    engine.set_lock(LockState.LOCKED, berlin(1, 14))
+    assert engine.held is True
+    assert engine.set_presence(False, berlin(1, 14, 2)) == []
+    assert engine.status is Status.ARMING
+    assert engine.mode is Mode.AWAY
+    engine.tick(berlin(1, 14, 2, 30))
+    assert engine.status is Status.ARMED_AWAY
+
+
+def test_home_window_coming_home_outside_is_standby() -> None:
+    engine = windowed()
+    engine.set_presence(False, berlin(1, 13))
+    engine.set_lock(LockState.LOCKED, berlin(1, 14))
+    engine.tick(berlin(1, 14, 0, 30))
+    assert engine.status is Status.ARMED_AWAY
+    assert engine.set_presence(True, berlin(1, 15)) == []
+    assert engine.status is Status.DISARMED
+    assert engine.held is True
+    # Someone comes home during the away exit delay: standby too.
+    engine.set_presence(False, berlin(1, 16))
+    assert engine.status is Status.ARMING
+    engine.set_presence(True, berlin(1, 16, 0, 10))
+    engine.tick(berlin(1, 16, 0, 30))
+    assert engine.status is Status.DISARMED
+    assert engine.held is True
+
+
+def test_home_window_coming_home_inside_switches_to_home() -> None:
+    engine = windowed()
+    engine.set_presence(False, berlin(1, 13))
+    engine.tick(berlin(1, 22))
+    engine.set_lock(LockState.LOCKED, berlin(1, 23))
+    engine.tick(berlin(1, 23, 0, 30))
+    engine.set_presence(True, berlin(1, 23, 30))
+    assert engine.status is Status.ARMED_HOME
+
+
+def test_home_window_coming_home_with_strict_unlock_stays_armed() -> None:
+    # Presence alone must not disarm when unlocking needs someone at home.
+    engine = windowed(strict_unlock=True)
+    engine.set_presence(False, berlin(1, 13))
+    engine.set_lock(LockState.LOCKED, berlin(1, 14))
+    engine.tick(berlin(1, 14, 0, 30))
+    engine.set_presence(True, berlin(1, 15))
+    assert engine.status is Status.ARMED_HOME
+    assert engine.set_lock(LockState.UNLOCKED, berlin(1, 15, 1)) == []
+    assert engine.status is Status.DISARMED
+
+
+def test_home_window_leaves_away_to_the_lock() -> None:
+    engine = windowed()
+    engine.set_presence(False, berlin(1, 13))
+    engine.set_lock(LockState.LOCKED, berlin(1, 14))
+    engine.tick(berlin(1, 14, 0, 30))
+    for moment in (berlin(1, 22), berlin(2, 6)):
+        assert engine.tick(moment) == []
+        assert engine.status is Status.ARMED_AWAY
+
+
+def test_home_window_change_while_stored_is_caught_up() -> None:
+    engine = windowed()
+    engine.set_lock(LockState.LOCKED, berlin(1, 20))
+    # Down from 20:00 to 23:00: the start is caught up.
+    restored = Engine.from_dict(engine.config, engine.as_dict())
+    assert restored.held is True
+    restored.apply_home_window(berlin(1, 23))
+    assert restored.next_deadline() == berlin(1, 22)
+    restored.tick(berlin(1, 23))
+    assert restored.status is Status.ARMED_HOME
+    # Down from 05:00 to 07:00: the end is caught up.
+    again = Engine.from_dict(engine.config, restored.as_dict())
+    again.tick(berlin(2, 7))
+    assert again.status is Status.DISARMED
+    assert again.held is True
+    assert again.next_deadline() == berlin(2, 22)
+
+
+def test_home_window_set_and_removed_in_the_options() -> None:
+    engine = make()
+    engine.set_presence(True, T0)
+    engine.set_lock(LockState.LOCKED, T0)
+    assert engine.status is Status.ARMED_HOME
+    # Set at 14:00: armed home outside the window goes to standby at once.
+    config = replace(engine.config, home_window=WINDOW, time_zone=BERLIN)
+    windowed_ = Engine.from_dict(config, engine.as_dict())
+    windowed_.apply_home_window(berlin(1, 14))
+    windowed_.tick(berlin(1, 14))
+    assert windowed_.held is True
+    assert windowed_.next_deadline() == berlin(1, 22)
+    # Removed again: the locked door arms as without a window.
+    plain = Engine.from_dict(engine.config, windowed_.as_dict())
+    plain.apply_home_window(berlin(1, 15))
+    plain.tick(berlin(1, 15))
+    assert plain.status is Status.ARMED_HOME
+    assert plain.next_deadline() is None
+    # Without standby, removing it changes nothing.
+    plain.disarm(berlin(1, 16))
+    data = plain.as_dict()
+    data["home_window"] = [edge.isoformat() for edge in WINDOW]
+    unchanged = Engine.from_dict(engine.config, data)
+    unchanged.apply_home_window(berlin(1, 17))
+    assert unchanged.tick(berlin(1, 17)) == []
+    assert unchanged.status is Status.DISARMED
+
+
+def test_home_window_in_local_time_with_daylight_saving() -> None:
+    engine = make(home_window=WINDOW, time_zone=BERLIN)
+    # Summer time starts on 29 March 2026: 06:00 is 04:00 UTC, not 05:00.
+    engine.apply_home_window(datetime(2026, 3, 28, 21, 0, tzinfo=UTC))
+    engine.tick(datetime(2026, 3, 28, 21, 0, tzinfo=UTC))
+    assert engine.next_deadline() == datetime(2026, 3, 29, 4, 0, tzinfo=UTC)
+    assert engine.in_home_window(datetime(2026, 3, 29, 3, 59, tzinfo=UTC)) is True
+    assert engine.in_home_window(datetime(2026, 3, 29, 4, 0, tzinfo=UTC)) is False
+    # It ends on 25 October 2026: 22:00 the evening before is 20:00 UTC,
+    # 06:00 that morning 05:00 UTC.
+    engine.tick(datetime(2026, 10, 24, 12, 0, tzinfo=UTC))
+    assert engine.next_deadline() == datetime(2026, 10, 24, 20, 0, tzinfo=UTC)
+    engine.tick(datetime(2026, 10, 24, 20, 0, tzinfo=UTC))
+    assert engine.next_deadline() == datetime(2026, 10, 25, 5, 0, tzinfo=UTC)
+    # A window within one day.
+    day = make(home_window=(time(9), time(17)), time_zone=BERLIN)
+    assert day.in_home_window(berlin(1, 9)) is True
+    assert day.in_home_window(berlin(1, 17)) is False
+
+
+def test_home_window_ignores_test_mode() -> None:
+    engine = windowed(test_mode_duration=timedelta(0))
+    engine.set_test_mode(True, berlin(1, 19))
+    engine.set_lock(LockState.LOCKED, berlin(1, 20))
+    assert engine.held is True
+    engine.tick(berlin(1, 22))
+    assert engine.status is Status.ARMED_HOME
+    assert raised(engine.set_sensor(WIN_A, OPEN, berlin(1, 23))).test is True

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import time, timedelta
 from typing import Any
 
 from homeassistant.const import STATE_HOME, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
@@ -13,6 +13,7 @@ from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
 )
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_AWAY_ENTRY_DELAY,
@@ -20,6 +21,8 @@ from .const import (
     CONF_FAULT_DELAY,
     CONF_HOME_ENTRY_DELAY,
     CONF_HOME_EXIT_DELAY,
+    CONF_HOME_WINDOW_END,
+    CONF_HOME_WINDOW_START,
     CONF_LOCK,
     CONF_SMOKE_END,
     CONF_SMOKE_MAX_DURATION,
@@ -176,4 +179,15 @@ def engine_config(hass: HomeAssistant, options: Mapping[str, Any]) -> EngineConf
         strict_unlock=option(options, CONF_STRICT_UNLOCK),
         fault_delay=timedelta(minutes=option(options, CONF_FAULT_DELAY)),
         test_mode_duration=timedelta(minutes=option(options, CONF_TEST_MODE_DURATION)),
+        home_window=home_window(options),
+        time_zone=dt_util.get_default_time_zone(),
     )
+
+
+def home_window(options: Mapping[str, Any]) -> tuple[time, time] | None:
+    """Return the home window, or None when it is not set."""
+    start = options.get(CONF_HOME_WINDOW_START)
+    end = options.get(CONF_HOME_WINDOW_END)
+    if not start or not end:
+        return None
+    return time.fromisoformat(start), time.fromisoformat(end)

@@ -67,7 +67,9 @@
           "home_entry_delay": "Entry delay when someone is at home",
           "away_exit_delay": "Exit delay when nobody is at home",
           "away_entry_delay": "Entry delay when nobody is at home",
-          "strict_unlock": "Unlocking needs someone at home"
+          "strict_unlock": "Unlocking needs someone at home",
+          "home_window_start": "Armed at home from",
+          "home_window_end": "Armed at home until"
         },
         "data_description": {
           "lock": "Locked means armed, unlocked means disarmed.",
@@ -78,7 +80,9 @@
           "home_entry_delay": "Seconds the entry route may be open before the alarm goes off.",
           "away_exit_delay": "Seconds after locking before the alarm is armed.",
           "away_entry_delay": "Seconds the entry route may be open before the alarm goes off.",
-          "strict_unlock": "When nobody is at home, unlocking only starts the entry delay. It disarms once someone is at home (or with the code); otherwise the alarm goes off. Guards against unlocking from inside after breaking in, at the cost of an alarm when someone comes home whose phone is not seen."
+          "strict_unlock": "When nobody is at home, unlocking only starts the entry delay. It disarms once someone is at home (or with the code); otherwise the alarm goes off. Guards against unlocking from inside after breaking in, at the cost of an alarm when someone comes home whose phone is not seen.",
+          "home_window_start": "With someone at home, the alarm is only armed between these two times, every day and in local time (over midnight works, for example 22:00 to 06:00). Outside them a locked door waits: it arms at the start time, or arms away once nobody is at home. Leave both empty to arm whenever the door is locked.",
+          "home_window_end": "At this time an alarm armed at home is disarmed without a push. Nobody at home: the lock alone decides, at any time."
         }
       },
       "sensors": {
@@ -188,7 +192,9 @@
       "duplicate_sensor": "A sensor can only be in one list.",
       "acknowledger_not_recipient": "Only phones that get an alarm can acknowledge it.",
       "unknown_tone": "The siren does not know this tone.",
-      "code_too_short": "The code is too short."
+      "code_too_short": "The code is too short.",
+      "home_window_incomplete": "Set both times or neither.",
+      "home_window_empty": "The two times have to differ."
     }
   },
   "selector": {
@@ -257,7 +263,8 @@
           "armed_away": "Armed away",
           "pending": "Entry delay",
           "triggered": "Triggered",
-          "acknowledged": "Acknowledged"
+          "acknowledged": "Acknowledged",
+          "standby": "Standby"
         }
       },
       "last_trigger": {

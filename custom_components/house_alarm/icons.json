@@ -35,7 +35,8 @@
           "armed_away": "mdi:shield-lock",
           "pending": "mdi:shield-alert-outline",
           "triggered": "mdi:alarm-light",
-          "acknowledged": "mdi:bell-off"
+          "acknowledged": "mdi:bell-off",
+        "standby": "mdi:shield-moon"
         }
       },
       "last_trigger": {

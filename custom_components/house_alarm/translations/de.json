@@ -67,7 +67,9 @@
           "home_entry_delay": "Eingangsverzögerung, wenn jemand zu Hause ist",
           "away_exit_delay": "Ausgangsverzögerung, wenn niemand zu Hause ist",
           "away_entry_delay": "Eingangsverzögerung, wenn niemand zu Hause ist",
-          "strict_unlock": "Aufschließen braucht jemanden zu Hause"
+          "strict_unlock": "Aufschließen braucht jemanden zu Hause",
+          "home_window_start": "Zu Hause scharf ab",
+          "home_window_end": "Zu Hause scharf bis"
         },
         "data_description": {
           "lock": "Abgeschlossen heißt scharf, aufgeschlossen unscharf.",
@@ -78,7 +80,9 @@
           "home_entry_delay": "Sekunden, die der Eingangsweg offen sein darf, bevor der Alarm losgeht.",
           "away_exit_delay": "Sekunden nach dem Abschließen, bis die Anlage scharf ist.",
           "away_entry_delay": "Sekunden, die der Eingangsweg offen sein darf, bevor der Alarm losgeht.",
-          "strict_unlock": "Ist niemand zu Hause, startet Aufschließen nur die Eingangsverzögerung. Unscharf wird es erst, wenn jemand zu Hause ist (oder mit dem Code), sonst geht der Alarm los. Schützt vor Aufschließen von innen nach einem Einbruch, kostet aber einen Alarm, wenn jemand heimkommt, dessen Handy nicht erkannt wird."
+          "strict_unlock": "Ist niemand zu Hause, startet Aufschließen nur die Eingangsverzögerung. Unscharf wird es erst, wenn jemand zu Hause ist (oder mit dem Code), sonst geht der Alarm los. Schützt vor Aufschließen von innen nach einem Einbruch, kostet aber einen Alarm, wenn jemand heimkommt, dessen Handy nicht erkannt wird.",
+          "home_window_start": "Ist jemand zu Hause, ist die Anlage nur zwischen diesen beiden Uhrzeiten scharf, jeden Tag und in Ortszeit (über Mitternacht geht, etwa 22:00 bis 06:00). Außerhalb wartet die abgeschlossene Tür: Sie schärft zur Startzeit, oder abwesend, sobald niemand mehr zu Hause ist. Beide leer lassen, um wie bisher bei jedem Abschließen zu schärfen.",
+          "home_window_end": "Zu dieser Uhrzeit wird eine zu Hause geschärfte Anlage ohne Push unscharf. Ist niemand zu Hause, entscheidet allein das Schloss, zu jeder Zeit."
         }
       },
       "sensors": {
@@ -188,7 +192,9 @@
       "duplicate_sensor": "Ein Melder darf nur in einer Liste stehen.",
       "acknowledger_not_recipient": "Quittieren können nur Handys, die den Alarm bekommen.",
       "unknown_tone": "Diesen Ton kennt die Sirene nicht.",
-      "code_too_short": "Der Code ist zu kurz."
+      "code_too_short": "Der Code ist zu kurz.",
+      "home_window_incomplete": "Beide Uhrzeiten setzen oder keine.",
+      "home_window_empty": "Die beiden Uhrzeiten müssen sich unterscheiden."
     }
   },
   "selector": {
@@ -257,7 +263,8 @@
           "armed_away": "Scharf (abwesend)",
           "pending": "Eingangsverzögerung",
           "triggered": "Ausgelöst",
-          "acknowledged": "Quittiert"
+          "acknowledged": "Quittiert",
+          "standby": "Bereitschaft"
         }
       },
       "last_trigger": {

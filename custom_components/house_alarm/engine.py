@@ -7,6 +7,8 @@ delays are kept as deadlines the integration wakes it up for with ``tick``.
 
 Intrusion follows the lock: locking arms (after the exit delay), unlocking
 disarms. Whether it arms "home" (silent) or "away" (loud) follows presence.
+With a home window, "home" is only armed within it: outside it the locked
+door waits (standby) for the window to start or for everybody to leave.
 Water and smoke are always armed and share the push, siren and acknowledge
 logic.
 """
@@ -14,7 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, time, timedelta, tzinfo
 from enum import StrEnum
 import secrets
 from typing import Any
@@ -162,6 +164,10 @@ class EngineConfig:
     strict_unlock: bool = False
     fault_delay: timedelta = timedelta(minutes=5)
     test_mode_duration: timedelta = timedelta(minutes=60)
+    # Someone at home: armed only from start until end, in local time, every
+    # day (over midnight when start is later). None: whenever the door is locked.
+    home_window: tuple[time, time] | None = None
+    time_zone: tzinfo = UTC
 
     def mode_settings(self, mode: Mode) -> ModeSettings:
         """Return the settings of an armed mode."""
@@ -295,6 +301,7 @@ type Effect = (
 _EXIT = "exit"
 _ENTRY = "entry"
 _TEST_MODE = "test_mode"
+_WINDOW = "home_window"
 _END = "end:"
 _FAULT = "fault:"
 
@@ -338,6 +345,11 @@ class Engine:
         self._pending_unlock = False
         self._deadlines: dict[str, datetime] = {}
         self._faults: set[str] = set()
+        # Locked while someone is at home outside the home window: disarmed,
+        # armed when the window starts or away when everybody has left.
+        self.held = False
+        # The home window the next change was planned for.
+        self._window: tuple[time, time] | None = None
 
     # Views
 
@@ -351,6 +363,8 @@ class Engine:
         """Return the status including "acknowledged" (armed again after an alarm)."""
         if self.acknowledged and self.status in (Status.ARMED_HOME, Status.ARMED_AWAY):
             return "acknowledged"
+        if self.held:
+            return "standby"
         return self.status.value
 
     def test_mode(self, now: datetime) -> bool:
@@ -358,6 +372,16 @@ class Engine:
         return self.test_mode_on and (
             self.test_mode_until is None or now < self.test_mode_until
         )
+
+    def in_home_window(self, now: datetime) -> bool:
+        """Return whether "home" may be armed now (always without a window)."""
+        if (window := self._config.home_window) is None:
+            return True
+        start, end = window
+        local = now.astimezone(self._config.time_zone).time()
+        if start < end:
+            return start <= local < end
+        return local >= start or local < end
 
     def open_sensors(self, kind: Kind | None = None) -> list[str]:
         """Return the sensors that detect, optionally of one kind."""
@@ -416,6 +440,19 @@ class Engine:
         self.anyone_home = anyone_home
         if self.status is Status.PENDING and self._pending_unlock and anyone_home:
             return self._disarm()
+        if self.held and not anyone_home:
+            # Locked while someone was still at home: armed away now.
+            return self._start_arming(None, now)
+        if (
+            anyone_home
+            and not self.forced
+            and not self._config.strict_unlock
+            and self.status in (Status.ARMED_AWAY, Status.PENDING)
+            and not self.in_home_window(now)
+        ):
+            # Coming home outside the window: standby, as if locked now.
+            # With strict unlocking presence alone never disarms.
+            return self._hold()
         if self.mode is not None and not self.forced:
             self.mode = self._presence_mode()
             if self.status in (Status.ARMED_HOME, Status.ARMED_AWAY):
@@ -526,6 +563,13 @@ class Engine:
             self.test_mode_until = now + duration
             self._deadlines[_TEST_MODE] = self.test_mode_until
 
+    def apply_home_window(self, now: datetime) -> None:
+        """Follow a changed home window from the next ``tick`` on."""
+        if self._config.home_window == self._window:
+            return
+        self._window = self._config.home_window
+        self._deadlines[_WINDOW] = now
+
     def apply_test_mode_duration(self, now: datetime) -> None:
         """Follow a changed duration: 0 keeps test mode on, a time ends it after that time."""
         if not self.test_mode(now):
@@ -560,6 +604,49 @@ class Engine:
             if ROLE_KIND[role] is Kind.INTRUSION
         ]
 
+    def _next_window_change(self, window: tuple[time, time], now: datetime) -> datetime:
+        zone = self._config.time_zone
+        today = now.astimezone(zone).date()
+        return min(
+            moment
+            for offset in range(2)
+            for edge in window
+            if (
+                moment := datetime.combine(today + timedelta(days=offset), edge, zone).astimezone(
+                    UTC
+                )
+            )
+            > now
+        )
+
+    def _on_window(self, now: datetime) -> list[Effect]:
+        """The home window started or ended (or changed in the options)."""
+        window = self._config.home_window
+        if window is not None:
+            self._deadlines[_WINDOW] = self._next_window_change(window, now)
+        if self.in_home_window(now):
+            if (
+                self.status is Status.DISARMED
+                and self.lock_position is LockState.LOCKED
+                and self.anyone_home
+                and (self.held or window is not None)
+            ):
+                return self._start_arming(None, now)
+            return []
+        if (
+            not self.forced
+            and self.mode is Mode.HOME
+            and self.status in (Status.ARMING, Status.ARMED_HOME, Status.PENDING)
+        ):
+            return self._hold()
+        return []
+
+    def _hold(self) -> list[Effect]:
+        """Disarm without a word; standby while the door stays locked."""
+        effects = self._disarm()
+        self.held = self.lock_position is LockState.LOCKED
+        return effects
+
     def _on_locked(self, now: datetime) -> list[Effect]:
         if self.status is Status.DISARMED:
             return self._start_arming(None, now)
@@ -571,6 +658,7 @@ class Engine:
         return []
 
     def _on_unlocked(self, now: datetime) -> list[Effect]:
+        self.held = False
         if self.status in (Status.ARMING, Status.ARMED_HOME, Status.ARMED_AWAY):
             if (
                 self.status is Status.ARMED_AWAY
@@ -594,6 +682,11 @@ class Engine:
         return []
 
     def _start_arming(self, mode: Mode | None, now: datetime) -> list[Effect]:
+        if mode is None and self.anyone_home and not self.in_home_window(now):
+            # Locked with someone at home outside the window: standby.
+            self.held = True
+            return []
+        self.held = False
         self.forced = mode is not None
         self.mode = mode or self._presence_mode()
         self.acknowledged = False
@@ -612,15 +705,19 @@ class Engine:
             self.status = Status.ARMING
             self._deadlines[_EXIT] = now + delay
         else:
-            self._arm_now()
+            effects += self._arm_now(now)
         return effects
 
-    def _arm_now(self) -> None:
+    def _arm_now(self, now: datetime) -> list[Effect]:
         if not self.forced:
             self.mode = self._presence_mode()
+            if self.mode is Mode.HOME and not self.in_home_window(now):
+                # Someone came home during the exit delay, outside the window.
+                return self._hold()
         assert self.mode is not None
         self.status = ARMED[self.mode]
         self.bypassed = set(self.open_sensors(Kind.INTRUSION))
+        return []
 
     def _on_intrusion_open(self, sensor: str, role: Role, now: datetime) -> list[Effect]:
         if sensor in self.bypassed or self.status in (Status.DISARMED, Status.ARMING):
@@ -662,6 +759,7 @@ class Engine:
     ) -> list[Effect]:
         sensors = [s for s in (self._pending_sensor, sensor) if s is not None]
         self._clear_pending()
+        self.held = False
         self._deadlines.pop(_EXIT, None)
         mode = self.mode or self._presence_mode()
         test = self.test_mode(now)
@@ -689,6 +787,8 @@ class Engine:
             if self.lock_position is LockState.LOCKED:
                 return self._start_arming(None, now)
             return []
+        if not self.forced and self.mode is Mode.HOME and not self.in_home_window(now):
+            return self._hold()
         self.status = ARMED[self.mode]
         self.acknowledged = True
         # Whatever is still open stays out until it closes.
@@ -708,6 +808,7 @@ class Engine:
         self.mode = None
         self.forced = False
         self.acknowledged = False
+        self.held = False
         self.bypassed.clear()
         for sensor in self._intrusion_sensors():
             self._clear_fault(sensor)
@@ -789,8 +890,10 @@ class Engine:
     def _on_deadline(self, key: str, now: datetime) -> list[Effect]:
         if key == _EXIT:
             if self.status is Status.ARMING:
-                self._arm_now()
+                return self._arm_now(now)
             return []
+        if key == _WINDOW:
+            return self._on_window(now)
         if key == _ENTRY:
             if self.status is Status.PENDING:
                 return self._raise_intrusion(None, now)
@@ -881,6 +984,8 @@ class Engine:
             "pending_unlock": self._pending_unlock,
             "deadlines": {k: v.isoformat() for k, v in self._deadlines.items()},
             "faults": sorted(self._faults),
+            "held": self.held,
+            "home_window": [edge.isoformat() for edge in self._window] if self._window else None,
         }
 
     @classmethod
@@ -930,4 +1035,8 @@ class Engine:
             if not key.startswith(_FAULT) or key.removeprefix(_FAULT) in known
         }
         engine._faults = {f for f in data.get("faults", ()) if f in known}
+        engine.held = data.get("held", False)
+        if window := data.get("home_window"):
+            start, end = (time.fromisoformat(edge) for edge in window)
+            engine._window = (start, end)
         return engine

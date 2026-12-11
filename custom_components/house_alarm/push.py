@@ -9,6 +9,9 @@ again, at most twice.
 The button is checked: its token has to belong to an active alarm, the event
 has to come from a phone, and that phone has to be one that may acknowledge
 the kind of alarm.
+
+In test mode every push is quiet: no sound, no vibration, also not with Do
+Not Disturb off. Real alarms keep the loud alarm stream.
 """
 from __future__ import annotations
 
@@ -69,6 +72,19 @@ RETRY_DELAYS = (30, 120)
 MAX_RECEIPT_RESENDS = 2
 # At most one push again per alarm and phone this often after swiping it away.
 RESEND_INTERVAL = timedelta(seconds=2)
+# Quiet pushes get a channel of their own that real alarms never use: Android
+# takes a channel's importance only when it creates the channel. "low" makes
+# no sound, and a new channel does not vibrate.
+QUIET_CHANNEL = "House Alarm Test"
+
+
+def quiet_data() -> dict[str, Any]:
+    """Return the notify data that keeps a push silent on Android and iOS."""
+    return {
+        "channel": QUIET_CHANNEL,
+        "importance": "low",
+        "push": {"sound": "none", "interruption-level": "passive"},
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,6 +201,17 @@ class Pusher:
             message = text(self.hass, "test_prefix") + message
         return title, message
 
+    def quiet(self, incident: Incident | None = None) -> bool:
+        """Return whether a push makes no sound.
+
+        Alarms raised in test mode are always quiet, real alarms never. A test
+        alarm (button or action) and the info pushes are quiet while test mode
+        is on, so a test alarm can still try the loud way.
+        """
+        if incident is not None and not incident.detached:
+            return incident.test
+        return self._alarm.engine.test_mode(dt_util.utcnow())
+
     def alarm_payload(self, incident: Incident) -> dict[str, Any]:
         """Return the notify data of an alarm push."""
         title, message = self.alarm_texts(incident)
@@ -204,6 +231,8 @@ class Pusher:
         }
         if option(self._alarm.entry.options, CONF_CONFIRMATION):
             data["confirmation"] = True
+        if self.quiet(incident):
+            data.update(quiet_data())
         return {"title": title, "message": message, "data": data}
 
     def _names(self, stored: Iterable[str]) -> str:
@@ -292,7 +321,9 @@ class Pusher:
             self._spawn(self._async_send(phone, payload, incident.id))
 
     def _send_info(self, kind: Kind, title: str, message: str) -> None:
-        payload = {"title": title, "message": message}
+        payload: dict[str, Any] = {"title": title, "message": message}
+        if self.quiet():
+            payload["data"] = quiet_data()
         for phone in self.recipients(kind):
             self._spawn(self._async_send(phone, payload))
 
@@ -305,7 +336,10 @@ class Pusher:
         for key in [key for key in self._last_resend if key[0] == incident.id]:
             del self._last_resend[key]
         clear = {"message": "clear_notification", "data": {"tag": tag(incident)}}
-        info = {"title": title, "message": message, "data": {"tag": f"{tag(incident)}_done"}}
+        data: dict[str, Any] = {"tag": f"{tag(incident)}_done"}
+        if self.quiet(incident):
+            data.update(quiet_data())
+        info = {"title": title, "message": message, "data": data}
         for phone in self.recipients(incident.kind):
             self._spawn(self._async_clear_and_send(phone, clear, info))
 

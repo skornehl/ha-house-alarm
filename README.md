@@ -169,6 +169,13 @@ Alarms in test mode do not use the siren, their pushes are marked as test and
 `house_alarm_triggered` has `test: true`. Hook scripts still run. A repair
 issue shows that test mode is on.
 
+While test mode is on, every push of House Alarm is quiet: no sound and no
+vibration, on Android through a channel of its own (**House Alarm Test**,
+importance low), on iOS as a passive push without sound. The pushes stay on
+the phone with their **Alarm off** button. Real alarms keep the loud alarm
+channel, and with test mode off a **Test alarm** is loud too, so the real way
+can be tried.
+
 It switches itself off after the configured time. With **Test mode switches
 itself off after** set to 0 it stays on, also across restarts, until it is
 switched off. Changing the duration while it is on: 0 keeps it on, a time ends

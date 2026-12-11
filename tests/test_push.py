@@ -461,6 +461,119 @@ async def test_custom_texts_and_test_alarms(
     assert push["message"].startswith("TEST – not a real alarm. Triggered by hand opened at")
 
 
+QUIET = {
+    "channel": "House Alarm Test",
+    "importance": "low",
+    "push": {"sound": "none", "interruption-level": "passive"},
+}
+
+
+def _is_quiet(call: ServiceCall) -> bool:
+    data = call.data.get("data", {})
+    return all(data.get(key) == value for key, value in QUIET.items())
+
+
+async def test_test_mode_pushes_are_quiet(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    entry = await setup_alarm(hass, _options(house, phones, **{CONF_CONFIRMATION: True}))
+    entry.runtime_data.set_test_mode(True)
+    a = phones["a"]
+
+    # Arming with an open window: the warning is quiet.
+    await set_state(hass, WINDOW_A, "on")
+    await arm_away(hass, freezer)
+    assert a.calls[-1].data["title"] == "⚠️ Armed with open sensors"
+    assert a.calls[-1].data["data"] == QUIET
+
+    # The alarm push is quiet and otherwise the same: sticky, tag, button.
+    await set_state(hass, WINDOW_B, "on")
+    push = a.calls[-1]
+    incident = next(iter(entry.runtime_data.engine.incidents.values()))
+    assert push.data["message"].startswith("TEST – not a real alarm. ")
+    assert push.data["data"] == {
+        "tag": f"house_alarm_{incident.id}",
+        "channel": "House Alarm Test",
+        "importance": "low",
+        "push": {"sound": "none", "interruption-level": "passive"},
+        "priority": "high",
+        "ttl": 0,
+        "sticky": True,
+        "persistent": True,
+        "confirmation": True,
+        "actions": [{"action": f"{ACK_PREFIX}{incident.token}", "title": "🔕 Alarm off"}],
+    }
+
+    # Sent again without a receipt and after swiping it away: still quiet.
+    await later(hass, freezer, 61)
+    hass.bus.async_fire(
+        EVENT_CLEARED, {"tag": push.data["data"]["tag"], "device_id": a.device_id}, EventOrigin.remote
+    )
+    await hass.async_block_till_done()
+    resent = [call for call in a.calls if call.data.get("data", {}).get("actions")]
+    assert len(resent) == 3
+    assert all(_is_quiet(call) for call in resent)
+
+    # Acknowledged, and a fault: quiet info pushes.
+    _press(hass, push, device_id=a.device_id)
+    await hass.async_block_till_done()
+    assert a.calls[-1].data["title"] == "🔕 Alarm acknowledged"
+    assert _is_quiet(a.calls[-1])
+    await set_state(hass, LOCK, "jammed")
+    assert a.calls[-1].data["title"] == "⚠️ Fault: Front door lock"
+    assert _is_quiet(a.calls[-1])
+
+
+async def test_real_alarms_stay_loud_in_test_mode(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+) -> None:
+    entry = await setup_alarm(hass, _options(house, phones))
+    alarm = entry.runtime_data
+    a = phones["a"]
+    alarm.trigger()
+    await hass.async_block_till_done()
+    push = a.calls[-1]
+    assert push.data["data"]["channel"] == "alarm_stream"
+    assert "importance" not in push.data["data"]
+    assert "push" not in push.data["data"]
+
+    # Test mode switched on during a real alarm: it stays loud.
+    alarm.set_test_mode(True)
+    hass.bus.async_fire(
+        EVENT_CLEARED, {"tag": push.data["data"]["tag"], "device_id": a.device_id}, EventOrigin.remote
+    )
+    await hass.async_block_till_done()
+    assert a.calls[-1].data == push.data
+    alarm.acknowledge(None, "Person A")
+    await hass.async_block_till_done()
+    assert a.calls[-1].data["title"] == "🔕 Alarm acknowledged"
+    assert not _is_quiet(a.calls[-1])
+
+
+async def test_test_alarms_are_loud_unless_in_test_mode(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+) -> None:
+    entry = await setup_alarm(hass, _options(house, phones))
+    alarm = entry.runtime_data
+    a = phones["a"]
+    # Off: a test alarm tries the loud way.
+    alarm.test_alarm(Kind.WATER, None, False)
+    await hass.async_block_till_done()
+    assert a.calls[-1].data["data"]["channel"] == "alarm_stream"
+    # On: quiet.
+    alarm.set_test_mode(True)
+    alarm.test_alarm(Kind.WATER, None, False)
+    await hass.async_block_till_done()
+    assert _is_quiet(a.calls[-1])
+
+
 async def test_only_phones_get_pushes(
     hass: HomeAssistant,
     house: dict[str, str],

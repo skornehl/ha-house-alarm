@@ -152,8 +152,10 @@ class HouseAlarm:
         if locked_until := code.get("locked_until"):
             self._code_locked_until = datetime.fromisoformat(locked_until)
         self._logged_faults = self.engine.faults
-        # The duration may have changed in the options.
-        self.engine.apply_test_mode_duration(dt_util.utcnow())
+        # The duration and the home window may have changed in the options.
+        now = dt_util.utcnow()
+        self.engine.apply_test_mode_duration(now)
+        self.engine.apply_home_window(now)
 
     @callback
     def async_start(self) -> None:

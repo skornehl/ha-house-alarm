@@ -25,6 +25,9 @@ CONF_HOME_ENTRY_DELAY: Final = "home_entry_delay"
 CONF_AWAY_EXIT_DELAY: Final = "away_exit_delay"
 CONF_AWAY_ENTRY_DELAY: Final = "away_entry_delay"
 CONF_STRICT_UNLOCK: Final = "strict_unlock"
+# Local times "HH:MM:SS"; both empty: no home window.
+CONF_HOME_WINDOW_START: Final = "home_window_start"
+CONF_HOME_WINDOW_END: Final = "home_window_end"
 # Minutes.
 CONF_FAULT_DELAY: Final = "fault_delay"
 CONF_TEST_MODE_DURATION: Final = "test_mode_duration"
@@ -134,7 +137,8 @@ EVENT_ENDED: Final = f"{DOMAIN}_ended"
 EVENT_OPEN_SENSORS: Final = f"{DOMAIN}_open_sensors"
 EVENT_FAULT: Final = f"{DOMAIN}_fault"
 
-# Panel states plus "acknowledged" (armed again after an alarm).
+# Panel states plus "acknowledged" (armed again after an alarm) and "standby"
+# (door locked, someone at home outside the home window).
 STATUS_OPTIONS: Final = [
     "disarmed",
     "arming",
@@ -143,4 +147,5 @@ STATUS_OPTIONS: Final = [
     "pending",
     "triggered",
     "acknowledged",
+    "standby",
 ]

@@ -6,6 +6,7 @@ options hold everything, like the core helpers do.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from datetime import time
 from typing import Any
 
 import voluptuous as vol
@@ -35,6 +36,7 @@ from homeassistant.helpers.selector import (
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
+    TimeSelector,
 )
 
 from .code import MIN_LENGTH, hash_code
@@ -51,6 +53,8 @@ from .const import (
     CONF_HOME_ENTRY_DELAY,
     CONF_HOME_EXIT_DELAY,
     CONF_HOME_SSIDS,
+    CONF_HOME_WINDOW_END,
+    CONF_HOME_WINDOW_START,
     CONF_INTERIOR_SENSORS,
     CONF_LOCK,
     CONF_PERIMETER_SENSORS,
@@ -158,8 +162,11 @@ GENERAL_SCHEMA = vol.Schema(
         vol.Required(CONF_AWAY_EXIT_DELAY): _number(600, "s"),
         vol.Required(CONF_AWAY_ENTRY_DELAY): _number(600, "s"),
         vol.Required(CONF_STRICT_UNLOCK): BooleanSelector(),
+        vol.Optional(CONF_HOME_WINDOW_START): TimeSelector(),
+        vol.Optional(CONF_HOME_WINDOW_END): TimeSelector(),
     }
 )
+HOME_WINDOW = (CONF_HOME_WINDOW_START, CONF_HOME_WINDOW_END)
 
 SENSORS_SCHEMA = vol.Schema(
     {
@@ -274,7 +281,22 @@ def _to_options(hass: HomeAssistant, user_input: Mapping[str, Any]) -> dict[str,
     for key in NUMBERS:
         if key in options:
             options[key] = int(options[key])
+    for key in HOME_WINDOW:
+        if options.get(key):
+            options[key] = time.fromisoformat(options[key]).isoformat()
     return options
+
+
+def _check_general(user_input: Mapping[str, Any]) -> dict[str, str]:
+    """The home window needs both times, and they have to differ."""
+    start, end = (user_input.get(key) for key in HOME_WINDOW)
+    if not start and not end:
+        return {}
+    if not start or not end:
+        return {"base": "home_window_incomplete"}
+    if time.fromisoformat(start) == time.fromisoformat(end):
+        return {"base": "home_window_empty"}
+    return {}
 
 
 def _check_push(user_input: Mapping[str, Any]) -> dict[str, str]:
@@ -365,8 +387,8 @@ class HouseAlarmOptionsFlow(OptionsFlowWithReload):
     async def async_step_general(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Lock, presence and delays."""
-        return self._step("general", GENERAL_SCHEMA, user_input)
+        """Lock, presence, delays and the home window."""
+        return self._step("general", GENERAL_SCHEMA, user_input, _check_general)
 
     async def async_step_sensors(
         self, user_input: dict[str, Any] | None = None

@@ -58,6 +58,25 @@ app) and adds no hardware of its own.
 - A lock that is briefly unavailable or jammed neither arms nor disarms: only
   a change between locked and unlocked counts.
 
+### Home window (optional)
+
+With **Armed at home from / until** set, for example 22:00 to 06:00, the house
+is only armed *home* within that time. Nobody at home: the lock alone decides,
+at any time.
+
+| Event | Result |
+|---|---|
+| Door locked, someone at home, outside the window | Not armed: *standby* (status sensor), the panel shows disarmed |
+| Window starts, door locked, someone at home | Home exit delay, then armed *home* |
+| Window ends | Armed *home* is disarmed without a push. Not when armed by the panel or an action, not during an alarm |
+| Standby and nobody at home any more (locked from outside, phone was still on the Wi-Fi) | Away exit delay, then armed *away* |
+| Armed *away*, someone comes home, outside the window | Standby. With **Unlocking needs someone at home**, presence alone does not disarm: armed *home* until unlocked, as without a window |
+| Restart over a window start or end | Caught up at the start, like the delays |
+
+The times are local times and follow summer and winter time. An alarm that is
+acknowledged after the window ended leaves the house in standby. Test mode is
+not affected by the window.
+
 ## Supported devices
 
 Anything Home Assistant shows as one of these:
@@ -108,6 +127,7 @@ the integration.
 | Exit delay (someone / nobody at home) | 0 s / 30 s | After locking, before it is armed |
 | Entry delay (someone / nobody at home) | 0 s / 30 s | How long the entry route may be open |
 | Unlocking needs someone at home | off | When nobody is at home, unlocking only starts the entry delay; it disarms once someone is at home or with the code. Guards against unlocking from inside after breaking in, at the cost of an alarm when someone comes home whose phone is not seen |
+| Armed at home from / until | – | Home window, see *How it decides*. Both or neither; empty arms at every locking as before |
 
 ### Sensors
 
@@ -189,7 +209,7 @@ One device, **House Alarm**:
 | Entity | What it does |
 |---|---|
 | Alarm control panel | `disarmed`, `arming`, `armed_home`, `armed_away`, `pending`, `triggered`; arm home/away, disarm, trigger |
-| Status | Like the panel plus `acknowledged` (armed again after **Alarm off**) |
+| Status | Like the panel plus `acknowledged` (armed again after **Alarm off**) and `standby` (door locked, someone at home outside the home window) |
 | Last trigger, Last alarm | Room and name of the sensor, and when |
 | Alarm, Intrusion alarm, Water alarm, Smoke alarm | On while such an alarm is active (test alarms included) |
 | Open doors and windows | On while one is open; attribute `sensors` |

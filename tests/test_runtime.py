@@ -10,6 +10,8 @@ import pytest
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from custom_components.house_alarm.const import (
+    CONF_HOME_WINDOW_END,
+    CONF_HOME_WINDOW_START,
     CONF_LOCK,
     CONF_PERIMETER_SENSORS,
     CONF_PERSONS,
@@ -23,6 +25,7 @@ from custom_components.house_alarm.engine import (
     Mode,
     Status,
 )
+from custom_components.house_alarm.diagnostics import async_get_config_entry_diagnostics
 from custom_components.house_alarm.runtime import HouseAlarm, ISSUE_MISSING
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
@@ -36,6 +39,7 @@ from .conftest import (
     WIFI,
     WINDOW_A,
     WINDOW_B,
+    entity,
     make_options,
     setup_alarm,
 )
@@ -137,6 +141,36 @@ async def test_lock_unavailable_at_start_does_not_arm_again(
     alarm = await _restart(hass, (LOCK, "unavailable"))
     await _set(hass, LOCK, "locked")
     assert alarm.engine.status is Status.DISARMED
+
+
+async def test_home_window_in_local_time(
+    hass: HomeAssistant, house: dict[str, str], freezer: FrozenDateTimeFactory
+) -> None:
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    # 14:00 in Berlin.
+    freezer.move_to("2026-01-01 13:00:00+00:00")
+    await _set(hass, PERSON_A, "home")
+    window = {CONF_HOME_WINDOW_START: "22:00:00", CONF_HOME_WINDOW_END: "06:00:00"}
+    entry = await setup_alarm(hass, make_options(house, **window))
+    await _set(hass, LOCK, "locked")
+
+    # Locked with someone at home in the afternoon: standby, the panel disarmed.
+    def state(platform: str, key: str) -> str:
+        current = hass.states.get(entity(hass, platform, key))
+        assert current is not None
+        return current.state
+
+    assert state("sensor", "status") == "standby"
+    assert state("alarm_control_panel", "panel") == "disarmed"
+    diagnostics = await async_get_config_entry_diagnostics(hass, entry)
+    assert diagnostics["state"]["held"] is True
+    assert diagnostics["state"]["deadlines"]["home_window"] == "2026-01-01T21:00:00+00:00"
+
+    # 22:00 in Berlin: armed home.
+    await _later(hass, freezer, 8 * 3600)
+    assert _alarm(hass).engine.status is Status.ARMED_HOME
+    assert state("alarm_control_panel", "panel") == "armed_home"
+
 
 async def test_lock_and_presence(
     hass: HomeAssistant, house: dict[str, str], freezer: FrozenDateTimeFactory

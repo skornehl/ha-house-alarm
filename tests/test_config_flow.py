@@ -1,6 +1,7 @@
 """The config flow and the options flow."""
 from __future__ import annotations
 
+from datetime import time
 from typing import Any
 
 import voluptuous as vol
@@ -19,6 +20,8 @@ from custom_components.house_alarm.const import (
     CONF_HOME_ENTRY_DELAY,
     CONF_HOME_EXIT_DELAY,
     CONF_HOME_SSIDS,
+    CONF_HOME_WINDOW_END,
+    CONF_HOME_WINDOW_START,
     CONF_INTERIOR_SENSORS,
     CONF_INTRUSION_ACKNOWLEDGERS,
     CONF_INTRUSION_RECIPIENTS,
@@ -247,6 +250,50 @@ async def test_options_general(hass: HomeAssistant, house: dict[str, str]) -> No
     # Saving reloads the entry with the new options.
     assert entry.state is ConfigEntryState.LOADED
     assert entry.runtime_data.engine.config.strict_unlock is True
+
+
+
+async def test_options_home_window(hass: HomeAssistant, house: dict[str, str]) -> None:
+    entry = await setup_alarm(hass, make_options(house))
+    general = {
+        CONF_LOCK: LOCK,
+        CONF_PERSONS: [PERSON_A],
+        CONF_HOME_EXIT_DELAY: 0,
+        CONF_HOME_ENTRY_DELAY: 0,
+        CONF_AWAY_EXIT_DELAY: 30,
+        CONF_AWAY_ENTRY_DELAY: 30,
+        CONF_STRICT_UNLOCK: False,
+    }
+    result = await _open(hass, entry, "general")
+    for window, error in (
+        ({CONF_HOME_WINDOW_START: "22:00"}, "home_window_incomplete"),
+        ({CONF_HOME_WINDOW_END: "06:00"}, "home_window_incomplete"),
+        ({CONF_HOME_WINDOW_START: "22:00", CONF_HOME_WINDOW_END: "22:00:00"}, "home_window_empty"),
+    ):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {**general, **window}
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {"base": error}
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {**general, CONF_HOME_WINDOW_START: "22:00", CONF_HOME_WINDOW_END: "06:00:00"},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert entry.options[CONF_HOME_WINDOW_START] == "22:00:00"
+    assert entry.options[CONF_HOME_WINDOW_END] == "06:00:00"
+    assert entry.runtime_data.engine.config.home_window == (time(22), time(6))
+    assert suggested(await _open(hass, entry, "general"))[CONF_HOME_WINDOW_START] == "22:00:00"
+
+    # Both left empty: no window, as before.
+    result = await _open(hass, entry, "general")
+    result = await hass.config_entries.options.async_configure(result["flow_id"], general)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert CONF_HOME_WINDOW_START not in entry.options
+    assert CONF_HOME_WINDOW_END not in entry.options
+    assert entry.runtime_data.engine.config.home_window is None
 
 
 async def test_options_sensors(hass: HomeAssistant, house: dict[str, str]) -> None:

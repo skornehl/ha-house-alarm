@@ -1,10 +1,11 @@
 """Diagnostics: settings and the alarm state.
 
 Left out: the code hash, push tokens, texts and Wi-Fi names. People and
-phones are only counted.
+phones are only counted. Further partitions come without their names.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
@@ -20,6 +21,8 @@ from .const import (
     RECIPIENTS,
     TEXT_KEYS,
 )
+from .engine import Engine
+from .runtime import HouseAlarm
 
 COUNTED = {CONF_PERSONS, CONF_PRESENCE_SOURCES, *RECIPIENTS.values(), *ACKNOWLEDGERS.values()}
 TO_REDACT = {
@@ -34,16 +37,15 @@ TO_REDACT = {
 }
 
 
-async def async_get_config_entry_diagnostics(
-    hass: HomeAssistant, entry: HouseAlarmConfigEntry
-) -> dict[str, Any]:
-    """Return the settings and the state of the alarm."""
-    alarm = entry.runtime_data
-    options = {
-        key: len(value) if key in COUNTED else value for key, value in entry.options.items()
-    }
-    state = alarm.engine.as_dict()
-    state["bypassed"] = sorted(alarm.engine.left_out())
+def _settings(options: Mapping[str, Any]) -> dict[str, Any]:
+    counted = {key: len(value) if key in COUNTED else value for key, value in options.items()}
+    return async_redact_data(counted, TO_REDACT)
+
+
+def _state(alarm: HouseAlarm, engine: Engine) -> dict[str, Any]:
+    """Return the state of a partition with entity IDs instead of registry IDs."""
+    state = engine.as_dict()
+    state["bypassed"] = sorted(engine.left_out())
 
     def incident(data: dict[str, Any] | None) -> dict[str, Any] | None:
         if data is None:
@@ -70,13 +72,28 @@ async def async_get_config_entry_diagnostics(
         return f"fault:{alarm.entity_id(stored)}" if name == "fault" else key
 
     state["deadlines"] = {deadline(key): value for key, value in state["deadlines"].items()}
+    return state
+
+
+async def async_get_config_entry_diagnostics(
+    hass: HomeAssistant, entry: HouseAlarmConfigEntry
+) -> dict[str, Any]:
+    """Return the settings and the state of the alarm."""
+    alarm = entry.runtime_data
     return {
         "entry": {
             "version": entry.version,
             "minor_version": entry.minor_version,
-            "options": async_redact_data(options, TO_REDACT),
+            "options": _settings(entry.options),
         },
-        "state": state,
+        "state": _state(alarm, alarm.engine),
+        "partitions": [
+            {
+                "options": _settings(subentry.data),
+                "state": _state(alarm, alarm.house.partitions[key]),
+            }
+            for key, subentry in alarm.subentries.items()
+        ],
         "missing": sorted(alarm.entity_id(stored) for stored in alarm.missing),
         "people_home": len(alarm.people_home()),
     }

@@ -7,10 +7,10 @@ import voluptuous as vol
 
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, entity_registry as er
 
 from .const import DOMAIN, HAZARDS
-from .engine import Kind, Mode
+from .engine import MAIN, Kind, Mode
 
 if TYPE_CHECKING:
     from .runtime import HouseAlarm
@@ -20,6 +20,7 @@ SERVICE_TEST_ALARM = "test_alarm"
 ATTR_CODE = "code"
 ATTR_KIND = "kind"
 ATTR_SIREN = "siren"
+ATTR_PANEL = "panel"
 
 TEST_KINDS: dict[str, tuple[Kind, Mode | None]] = {
     "intrusion_home": (Kind.INTRUSION, Mode.HOME),
@@ -27,11 +28,14 @@ TEST_KINDS: dict[str, tuple[Kind, Mode | None]] = {
     **{kind.value: (kind, None) for kind in HAZARDS},
 }
 
-ACKNOWLEDGE_SCHEMA = vol.Schema({vol.Optional(ATTR_CODE): cv.string})
+ACKNOWLEDGE_SCHEMA = vol.Schema(
+    {vol.Optional(ATTR_CODE): cv.string, vol.Optional(ATTR_PANEL): cv.entity_id}
+)
 TEST_ALARM_SCHEMA = vol.Schema(
     {
         vol.Required(ATTR_KIND): vol.In(list(TEST_KINDS)),
         vol.Optional(ATTR_SIREN, default=False): cv.boolean,
+        vol.Optional(ATTR_PANEL): cv.entity_id,
     }
 )
 
@@ -44,22 +48,46 @@ def _alarm(hass: HomeAssistant) -> HouseAlarm:
     return alarm
 
 
+def _partition(call: ServiceCall, alarm: HouseAlarm) -> str | None:
+    """Return the partition of the panel that was named, if one was."""
+    if (panel := call.data.get(ATTR_PANEL)) is None:
+        return None
+    entry = er.async_get(call.hass).async_get(panel)
+    for partition in alarm.house.partitions:
+        owner = alarm.entry.entry_id if partition == MAIN else partition
+        if entry and entry.platform == DOMAIN and entry.unique_id == f"{owner}_panel":
+            return partition
+    raise ServiceValidationError(
+        translation_domain=DOMAIN,
+        translation_key="unknown_panel",
+        translation_placeholders={"entity_id": panel},
+    )
+
+
 async def _async_acknowledge(call: ServiceCall) -> None:
-    """Acknowledge every active alarm (siren off, pushes away, still armed)."""
+    """Acknowledge active alarms (siren off, pushes away, still armed).
+
+    All of them, or the ones of one partition.
+    """
     alarm = _alarm(call.hass)
+    partition = _partition(call, alarm)
     await alarm.async_check_code(call.data.get(ATTR_CODE))
     by = None
     if (user_id := call.context.user_id) is not None and (
         user := await call.hass.auth.async_get_user(user_id)
     ) is not None:
         by = user.name
-    alarm.acknowledge(None, by, user_id=user_id)
+    alarm.acknowledge(None, by, user_id=user_id, partition=partition)
 
 
 async def _async_test_alarm(call: ServiceCall) -> None:
-    """Raise a test alarm of a kind."""
+    """Raise a test alarm of a kind; only break-ins belong to a partition."""
     kind, mode = TEST_KINDS[call.data[ATTR_KIND]]
-    _alarm(call.hass).test_alarm(kind, mode, call.data[ATTR_SIREN])
+    alarm = _alarm(call.hass)
+    partition = _partition(call, alarm) or MAIN
+    if kind is not Kind.INTRUSION:
+        partition = MAIN
+    alarm.test_alarm(kind, mode, call.data[ATTR_SIREN], partition)
 
 
 @callback

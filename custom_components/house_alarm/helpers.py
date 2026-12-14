@@ -7,6 +7,7 @@ from datetime import time, timedelta
 from typing import Any
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
+from homeassistant.config_entries import ConfigSubentry
 from homeassistant.const import (
     ATTR_DEVICE_CLASS,
     ATTR_RESTORED,
@@ -24,6 +25,8 @@ from homeassistant.helpers import (
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    ARMED_BY_MAIN,
+    CONF_ARMED_BY,
     CONF_AWAY_ENTRY_DELAY,
     CONF_AWAY_EXIT_DELAY,
     CONF_CONFIRM_GROUPS,
@@ -183,8 +186,8 @@ def describe(hass: HomeAssistant, entity_id: str) -> Place:
     return Place(area.name if area else None, name)
 
 
-def engine_config(hass: HomeAssistant, options: Mapping[str, Any]) -> EngineConfig:
-    """Build the engine configuration from the options.
+def _sensor_settings(hass: HomeAssistant, options: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the part of the engine configuration every partition has.
 
     Sensors are keyed by their stored reference, so renaming them does not
     lose their state.
@@ -194,7 +197,7 @@ def engine_config(hass: HomeAssistant, options: Mapping[str, Any]) -> EngineConf
     groups: dict[str, str] = {}
     self_clearing: set[str] = set()
     for role, key in ROLE_OPTIONS.items():
-        for stored in option(options, key):
+        for stored in options.get(key, ()):
             sensors[stored] = role
             entity_id = resolve(registry, stored)
             entry = registry.async_get(entity_id) if entity_id else None
@@ -205,14 +208,13 @@ def engine_config(hass: HomeAssistant, options: Mapping[str, Any]) -> EngineConf
                 device_class = state.attributes.get(ATTR_DEVICE_CLASS)
             if device_class in SELF_CLEARING:
                 self_clearing.add(stored)
-    return EngineConfig(
-        sensors=sensors,
-        lock=options[CONF_LOCK],
-        groups=groups,
-        sensor_modes=sensor_modes(options),
-        self_clearing=frozenset(self_clearing),
-        outage_alarm=frozenset(option(options, CONF_OUTAGE_ALARM)),
-        confirm_groups=tuple(
+    return {
+        "sensors": sensors,
+        "groups": groups,
+        "sensor_modes": sensor_modes(options),
+        "self_clearing": frozenset(self_clearing),
+        "outage_alarm": frozenset(option(options, CONF_OUTAGE_ALARM)),
+        "confirm_groups": tuple(
             ConfirmGroup(
                 frozenset(group[CONF_SENSORS]),
                 group[CONF_COUNT],
@@ -220,14 +222,22 @@ def engine_config(hass: HomeAssistant, options: Mapping[str, Any]) -> EngineConf
             )
             for group in options.get(CONF_CONFIRM_GROUPS, [])
         ),
-        home=ModeSettings(
+        "home": ModeSettings(
             exit_delay=timedelta(seconds=option(options, CONF_HOME_EXIT_DELAY)),
             entry_delay=timedelta(seconds=option(options, CONF_HOME_ENTRY_DELAY)),
         ),
-        away=ModeSettings(
+        "away": ModeSettings(
             exit_delay=timedelta(seconds=option(options, CONF_AWAY_EXIT_DELAY)),
             entry_delay=timedelta(seconds=option(options, CONF_AWAY_ENTRY_DELAY)),
         ),
+    }
+
+
+def engine_config(hass: HomeAssistant, options: Mapping[str, Any]) -> EngineConfig:
+    """Build the configuration of the main partition from the options."""
+    return EngineConfig(
+        **_sensor_settings(hass, options),
+        lock=options[CONF_LOCK],
         kinds={
             kind: KindSettings(
                 end_policy=EndPolicy(option(options, ENDS[kind])),
@@ -242,6 +252,29 @@ def engine_config(hass: HomeAssistant, options: Mapping[str, Any]) -> EngineConf
         home_window=home_window(options),
         time_zone=dt_util.get_default_time_zone(),
     )
+
+
+def partition_configs(
+    hass: HomeAssistant, main: EngineConfig, subentries: Mapping[str, ConfigSubentry]
+) -> dict[str, EngineConfig]:
+    """Build the configurations of the further partitions.
+
+    One that follows the main partition shares its lock, its home window and
+    strict unlocking; one armed by hand knows none of them.
+    """
+    return {
+        key: EngineConfig(
+            **_sensor_settings(hass, subentry.data),
+            lock=main.lock if follows else "",
+            follows=follows,
+            strict_unlock=main.strict_unlock and follows,
+            home_window=main.home_window if follows else None,
+            fault_delay=main.fault_delay,
+            time_zone=main.time_zone,
+        )
+        for key, subentry in subentries.items()
+        for follows in [subentry.data.get(CONF_ARMED_BY, ARMED_BY_MAIN) == ARMED_BY_MAIN]
+    }
 
 
 def sensor_modes(options: Mapping[str, Any]) -> dict[str, frozenset[Mode]]:

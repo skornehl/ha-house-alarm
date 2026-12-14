@@ -43,6 +43,14 @@ TEXTS: Mapping[str, Mapping[str, str]] = {
         "kind_carbon_monoxide": "carbon monoxide",
         "kind_gas": "gas",
         "kind_heat": "heat",
+        "partition_message": "{sensor} opened at {time}. {partition} is armed. At home: {people}.",
+        "partition_unanswered": (
+            "{sensor} stopped answering while {partition} is armed (alarm at {time}). "
+            "At home: {people}."
+        ),
+        "partitions_title": "⚠️ Not everything is armed",
+        "partitions_off": "Still off: {partitions}.",
+        "kind_partition": "break-in: {partition}",
         "test_prefix": "TEST – not a real alarm. ",
         "manual": "Triggered by hand",
         "unknown_room": "unknown",
@@ -112,6 +120,16 @@ TEXTS: Mapping[str, Mapping[str, str]] = {
         "kind_carbon_monoxide": "Kohlenmonoxid",
         "kind_gas": "Gas",
         "kind_heat": "Hitze",
+        "partition_message": (
+            "{sensor} wurde um {time} geöffnet. {partition} ist scharf. Zu Hause: {people}."
+        ),
+        "partition_unanswered": (
+            "{sensor} antwortet nicht mehr, obwohl {partition} scharf ist (Alarm um {time}). "
+            "Zu Hause: {people}."
+        ),
+        "partitions_title": "⚠️ Nicht alles ist scharf",
+        "partitions_off": "Noch unscharf: {partitions}.",
+        "kind_partition": "Einbruch: {partition}",
         "test_prefix": "TEST – kein echter Alarm. ",
         "manual": "Von Hand ausgelöst",
         "unknown_room": "unbekannt",

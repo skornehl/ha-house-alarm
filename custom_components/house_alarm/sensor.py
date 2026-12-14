@@ -9,7 +9,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import HouseAlarmConfigEntry
 from .const import STATUS_OPTIONS
-from .entity import HouseAlarmEntity
+from .entity import HouseAlarmEntity, add_entities
 from .helpers import describe
 from .runtime import HouseAlarm
 
@@ -23,8 +23,14 @@ async def async_setup_entry(
 ) -> None:
     """Add the sensors."""
     alarm = entry.runtime_data
-    async_add_entities(
-        [StatusSensor(alarm), LastTriggerSensor(alarm), LastAlarmSensor(alarm)]
+    add_entities(
+        alarm,
+        async_add_entities,
+        lambda partition: [
+            StatusSensor(alarm, partition),
+            LastTriggerSensor(alarm, partition),
+            LastAlarmSensor(alarm, partition),
+        ],
     )
 
 
@@ -34,27 +40,27 @@ class StatusSensor(HouseAlarmEntity, SensorEntity):
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = STATUS_OPTIONS
 
-    def __init__(self, alarm: HouseAlarm) -> None:
+    def __init__(self, alarm: HouseAlarm, partition: str) -> None:
         """Create the sensor."""
-        super().__init__(alarm, "status")
+        super().__init__(alarm, "status", partition)
 
     @property
     def native_value(self) -> str:
         """Return the status."""
-        return self._alarm.engine.display_status
+        return self._engine.display_status
 
 
 class LastTriggerSensor(HouseAlarmEntity, SensorEntity):
     """Room and name of what raised the last alarm."""
 
-    def __init__(self, alarm: HouseAlarm) -> None:
+    def __init__(self, alarm: HouseAlarm, partition: str) -> None:
         """Create the sensor."""
-        super().__init__(alarm, "last_trigger")
+        super().__init__(alarm, "last_trigger", partition)
 
     @property
     def native_value(self) -> str | None:
         """Return "room – name" of the first sensor of the last alarm."""
-        last = self._alarm.engine.last
+        last = self._engine.last
         if last is None or not last.sensors:
             return None
         place = describe(self.hass, self._alarm.entity_id(last.sensors[0]))
@@ -66,12 +72,12 @@ class LastAlarmSensor(HouseAlarmEntity, SensorEntity):
 
     _attr_device_class = SensorDeviceClass.TIMESTAMP
 
-    def __init__(self, alarm: HouseAlarm) -> None:
+    def __init__(self, alarm: HouseAlarm, partition: str) -> None:
         """Create the sensor."""
-        super().__init__(alarm, "last_alarm")
+        super().__init__(alarm, "last_alarm", partition)
 
     @property
     def native_value(self) -> datetime | None:
         """Return the start of the last alarm."""
-        last = self._alarm.engine.last
+        last = self._engine.last
         return last.started if last else None

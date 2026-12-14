@@ -30,6 +30,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 
 from .conftest import (
+    IN_HOUSE,
     HOOK,
     LOCK,
     PERSON_A,
@@ -100,7 +101,9 @@ async def test_lock_deleted_while_armed(
         "No longer in Home Assistant: Front door lock. Without the lock, locking the door no "
         "longer arms and unlocking no longer disarms the alarm, use the panel. " + FIX
     ]
-    assert [event.data for event in faults] == [{"entity_id": LOCK, "reason": "missing"}]
+    assert [event.data for event in faults] == [
+        {"entity_id": LOCK, "reason": "missing", **IN_HOUSE}
+    ]
     assert f"No longer in Home Assistant: {LOCK}" in caplog.text
     diagnostics = await async_get_config_entry_diagnostics(hass, entry)
     assert diagnostics["missing"] == [LOCK]

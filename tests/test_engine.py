@@ -540,11 +540,24 @@ def test_manual_trigger_while_arming() -> None:
     assert engine.status is Status.ARMED_AWAY
 
 
-def test_new_sensor_seen_first_while_armed_is_bypassed() -> None:
+def test_new_sensor_seen_first_while_armed_is_left_out_and_named() -> None:
     engine = armed(Mode.AWAY)
     del engine.sensors[WIN_A]
-    assert engine.set_sensor(WIN_A, OPEN, at(100)) == []
+    # Moved here from another partition, or added while armed.
+    assert engine.set_sensor(WIN_A, OPEN, at(100)) == [ArmingWarning((WIN_A,), ())]
     assert engine.bypassed == {WIN_A}
+    # Named once, and it counts again once it was closed.
+    assert engine.set_sensor(WIN_A, GONE, at(110)) == []
+    assert engine.set_sensor(WIN_A, OPEN, at(120)) == []
+    engine.set_sensor(WIN_A, CLOSED, at(130))
+    assert raised(engine.set_sensor(WIN_A, OPEN, at(140))).sensors == (WIN_A,)
+
+
+def test_new_motion_sensor_seen_first_while_armed_is_not_named() -> None:
+    engine = armed(Mode.AWAY, self_clearing=frozenset({MOTION}))
+    del engine.sensors[MOTION]
+    assert engine.set_sensor(MOTION, OPEN, at(100)) == []
+    assert engine.bypassed == {MOTION}
 
 
 def test_unknown_sensor_and_disarmed_sensors_do_nothing() -> None:

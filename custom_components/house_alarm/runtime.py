@@ -7,12 +7,13 @@ whoever listens (entities now; push, siren and hooks build on this).
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 import logging
 import math
 from typing import TYPE_CHECKING, Any
 
+from homeassistant.config_entries import ConfigSubentry
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback, valid_entity_id
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
@@ -38,10 +39,13 @@ from .const import (
     LATER_KINDS,
     ROLE_OPTIONS,
     SCRIPTS,
+    SUBENTRY_PARTITION,
 )
 from .engine import (
+    MAIN,
     Effect,
     Engine,
+    EngineConfig,
     FaultReason,
     FaultReported,
     Incident,
@@ -58,6 +62,7 @@ from .helpers import (
     kinds,
     lock_state,
     option,
+    partition_configs,
     resolve,
     sensor_state,
 )
@@ -65,7 +70,7 @@ from .house import House
 from .missing import MissingEntities
 from .outputs import Outputs
 from .push import Pusher
-from .texts import text
+from .texts import render, text
 
 if TYPE_CHECKING:
     from . import HouseAlarmConfigEntry
@@ -111,6 +116,20 @@ def _minutes(time: timedelta) -> int:
     return math.ceil(time.total_seconds() / 60)
 
 
+def default_code_issue(partition: str) -> str:
+    """Return the issue about the default code of a panel."""
+    return ISSUE_DEFAULT_CODE if partition == MAIN else f"{ISSUE_DEFAULT_CODE}_{partition}"
+
+
+def _partitions(entry: HouseAlarmConfigEntry) -> dict[str, ConfigSubentry]:
+    """Return copies of the sub-entries: Home Assistant changes them in place."""
+    return {
+        key: replace(subentry)
+        for key, subentry in entry.subentries.items()
+        if subentry.subentry_type == SUBENTRY_PARTITION
+    }
+
+
 class HouseAlarm:
     """The alarm system of one config entry."""
 
@@ -118,9 +137,11 @@ class HouseAlarm:
         """Prepare; ``async_load`` and ``async_start`` do the work."""
         self.hass = hass
         self.entry = entry
-        self.house = House(engine_config(hass, entry.options))
-        # What it runs with, to tell another title from other settings.
-        self._settings = (entry.options, entry.subentries)
+        # What it runs with, to tell another title from other settings. The
+        # further partitions stay known while one is deleted.
+        self._options = entry.options
+        self.subentries = _partitions(entry)
+        self.house = House(*self._configs())
         self._store = _store(hass, entry.entry_id)
         # Last entity ID and name seen per stored reference, to name missing ones.
         self._known: dict[str, str] = {}
@@ -156,7 +177,19 @@ class HouseAlarm:
     @property
     def settings_changed(self) -> bool:
         """Return whether the entry has other settings than this runs with."""
-        return self._settings != (self.entry.options, self.entry.subentries)
+        return (self._options, self.subentries) != (self.entry.options, _partitions(self.entry))
+
+    def _configs(self) -> tuple[EngineConfig, dict[str, EngineConfig]]:
+        main = engine_config(self.hass, self.entry.options)
+        return main, partition_configs(self.hass, main, self.subentries)
+
+    def partition_name(self, partition: str) -> str:
+        """Return what the user calls a partition; the main one is the house."""
+        return self.entry.title if partition == MAIN else self.subentries[partition].title
+
+    def partition_values(self, partition: str) -> dict[str, Any]:
+        """Return the fields of a partition for events: a fixed key and the name."""
+        return {"partition_id": partition, "partition": self.partition_name(partition)}
 
     # Lifecycle
 
@@ -216,8 +249,9 @@ class HouseAlarm:
         ]
         self._sensors = {
             entity_id: stored
+            for settings in (options, *(subentry.data for subentry in self.subentries.values()))
             for key in ROLE_OPTIONS.values()
-            for stored in option(options, key)
+            for stored in settings.get(key, ())
             if (entity_id := track(stored))
         }
         # Not followed, but an alarm without them is not what was set up.
@@ -232,7 +266,7 @@ class HouseAlarm:
         self._follow_missing(missing)
 
         # Entities without a registry entry have their device class only now.
-        self.house.update_config(engine_config(self.hass, options))
+        self.house.update_config(*self._configs())
         now = dt_util.utcnow()
         effects = self.house.apply_sensor_modes(now)
         locked = lock_state(self.hass.states.get(self._lock)) if self._lock else None
@@ -253,7 +287,7 @@ class HouseAlarm:
         if locked is LockState.LOCKED:
             effects += self.house.set_lock(locked, now)
         # Deadlines that passed while Home Assistant was down.
-        effects += self.house.tick(now)
+        effects += self.house.started(now)
         self.outputs.async_resume()
 
         tracked = [*self._sensors, *self._presence]
@@ -270,6 +304,16 @@ class HouseAlarm:
         self._handle(effects)
         self.missing.async_update(missing, now)
         self._update_no_phone_issue()
+
+    @callback
+    def async_end_deleted(self) -> None:
+        """End the alarms of partitions that were deleted, before the reload.
+
+        This still knows their phones and names; afterwards nobody does.
+        """
+        for partition in [key for key in self.subentries if key not in self.entry.subentries]:
+            self._handle(self.house.remove(partition, dt_util.utcnow()))
+            ir.async_delete_issue(self.hass, DOMAIN, default_code_issue(partition))
 
     @callback
     def async_stop(self) -> None:
@@ -314,19 +358,19 @@ class HouseAlarm:
     # Actions
 
     @callback
-    def arm(self, mode: Mode) -> None:
+    def arm(self, mode: Mode, partition: str = MAIN) -> None:
         """Arm in a fixed mode."""
-        self._handle(self.house.arm(mode, dt_util.utcnow()))
+        self._handle(self.house.arm(mode, dt_util.utcnow(), partition))
 
     @callback
-    def disarm(self) -> None:
+    def disarm(self, partition: str = MAIN) -> None:
         """Disarm."""
-        self._handle(self.house.disarm(dt_util.utcnow()))
+        self._handle(self.house.disarm(dt_util.utcnow(), partition))
 
     @callback
-    def trigger(self) -> None:
+    def trigger(self, partition: str = MAIN) -> None:
         """Raise an intrusion alarm by hand."""
-        self._handle(self.house.trigger(dt_util.utcnow()))
+        self._handle(self.house.trigger(dt_util.utcnow(), partition))
 
     @callback
     def acknowledge(
@@ -336,18 +380,21 @@ class HouseAlarm:
         *,
         user_id: str | None = None,
         device_id: str | None = None,
+        partition: str | None = None,
     ) -> None:
-        """Acknowledge one alarm or all: siren off, push away, still armed."""
+        """Acknowledge one alarm or all (of a partition): siren off, push away, still armed."""
         self.ack_source = AckSource(by, user_id, device_id)
         try:
-            self._handle(self.house.acknowledge(incident_id, by, dt_util.utcnow()))
+            self._handle(self.house.acknowledge(incident_id, by, dt_util.utcnow(), partition))
         finally:
             self.ack_source = None
 
     @callback
-    def test_alarm(self, kind: Kind, mode: Mode | None, siren: bool) -> None:
+    def test_alarm(
+        self, kind: Kind, mode: Mode | None, siren: bool, partition: str = MAIN
+    ) -> None:
         """Raise a test alarm: push, siren (if asked for) and hook only."""
-        self._handle(self.house.test_alarm(kind, mode, siren, dt_util.utcnow()))
+        self._handle(self.house.test_alarm(kind, mode, siren, dt_util.utcnow(), partition))
 
     async def async_check_code(self, code: str | None) -> None:
         """Raise unless the code is right (or none is set).
@@ -388,9 +435,9 @@ class HouseAlarm:
         raise ServiceValidationError(translation_domain=DOMAIN, translation_key="invalid_code")
 
     @callback
-    def set_siren_enabled(self, mode: Mode, enabled: bool) -> None:
+    def set_siren_enabled(self, mode: Mode, enabled: bool, partition: str = MAIN) -> None:
         """Switch the intrusion siren of a mode."""
-        self.engine.set_siren_enabled(mode, enabled)
+        self.house.partitions[partition].set_siren_enabled(mode, enabled)
         self._handle([])
 
     @callback
@@ -437,6 +484,7 @@ class HouseAlarm:
                 "unavailable": [self.entity_id(stored) for stored in incident.unanswered],
                 "people": people,
                 "started": incident.started.isoformat(),
+                **self.partition_values(incident.partition),
             }
         rooms = list(dict.fromkeys(place.room for place in places if place.room))
         return {
@@ -444,6 +492,7 @@ class HouseAlarm:
             "sensor": ", ".join(place.name for place in places) or text(self.hass, "manual"),
             "time": dt_util.as_local(incident.started).strftime("%H:%M"),
             "people": ", ".join(people) or text(self.hass, "nobody"),
+            "partition": self.partition_name(incident.partition),
         }
 
     def unconfirmed_values(self, effect: SensorUnconfirmed) -> dict[str, Any]:
@@ -456,6 +505,7 @@ class HouseAlarm:
             "room": place.room,
             "mode": effect.mode.value if effect.mode else None,
             "reason": "unavailable" if effect.unanswered else "open",
+            **self.partition_values(effect.partition),
         }
 
     def people_home(self) -> list[str]:
@@ -534,6 +584,7 @@ class HouseAlarm:
             _LOGGER.debug("Effect: %s", effect)
             for effect_listener in list(self._effect_listeners):
                 effect_listener(effect)
+        self.push.tell_arming()
         self._log_faults(effects)
         self._store.async_delay_save(self._data, 1)
         if self._timer is not None:
@@ -601,16 +652,27 @@ class HouseAlarm:
         )
 
     def _update_no_phone_issue(self) -> None:
-        """Tell when an alarm of one of the later kinds would reach nobody."""
+        """Tell when an alarm would reach nobody.
+
+        For the kinds that came later and for further partitions; the others
+        never told, and an update should not bring up a new issue.
+        """
         unheard = [
             kind
             for kind in kinds(self.entry.options)
             if kind in LATER_KINDS and not self.push.recipients(kind)
         ]
-        if not unheard:
+        names = ", ".join(
+            [text(self.hass, f"kind_{kind.value}") for kind in unheard]
+            + [
+                render(text(self.hass, "kind_partition"), partition=subentry.title)
+                for key, subentry in self.subentries.items()
+                if not self.push.recipients(Kind.INTRUSION, key)
+            ]
+        )
+        if not names:
             ir.async_delete_issue(self.hass, DOMAIN, ISSUE_NO_PHONE)
             return
-        names = ", ".join(text(self.hass, f"kind_{kind.value}") for kind in unheard)
         _LOGGER.warning("No phone gets these alarms: %s", names)
         ir.async_create_issue(
             self.hass,

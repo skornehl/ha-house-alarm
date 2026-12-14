@@ -7,6 +7,7 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
@@ -29,14 +30,20 @@ from custom_components.house_alarm.const import (
     CONF_WATER_SENSORS,
     DEFAULT_OPTIONS,
     DOMAIN,
+    PARTITION_DEFAULTS,
+    SUBENTRY_PARTITION,
     TITLE,
 )
+from custom_components.house_alarm.engine import MAIN
+from homeassistant.config_entries import ConfigSubentryDataWithId
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
     entity_registry as er,
 )
+
+STRINGS = Path(__file__).parent.parent / "custom_components" / "house_alarm" / "strings.json"
 
 LOCK = "lock.test_door"
 PERSON_A = "person.test_a"
@@ -48,6 +55,9 @@ WINDOW_B = "binary_sensor.test_window_b"
 MOTION = "binary_sensor.test_motion"
 WATER = "binary_sensor.test_water"
 SMOKE = "binary_sensor.test_smoke"
+# Only in further partitions.
+CELLAR_WINDOW = "binary_sensor.test_cellar_window"
+GATE = "binary_sensor.test_gate"
 SSID = "test-home-wifi"
 
 # Entities in the registry: device name, area of the device, area of the entity.
@@ -58,6 +68,7 @@ REGISTERED: dict[str, tuple[str | None, str | None, str | None]] = {
     WINDOW_B: ("Kitchen window", "Kitchen", None),
     WATER: ("Washing machine sensor", None, "Utility room"),
     SMOKE: (None, None, None),
+    GATE: ("Garage gate", "Garage", None),
 }
 
 
@@ -118,7 +129,7 @@ def house(hass: HomeAssistant) -> dict[str, str]:
     hass.states.async_set(PERSON_A, "not_home", {"friendly_name": "Person A"})
     hass.states.async_set(PERSON_B, "not_home", {"friendly_name": "Person B"})
     hass.states.async_set(WIFI, "other-wifi", {"friendly_name": "Phone Wi-Fi"})
-    for sensor in (DOOR, WINDOW_A, WINDOW_B, MOTION, WATER, SMOKE):
+    for sensor in (DOOR, WINDOW_A, WINDOW_B, MOTION, WATER, SMOKE, CELLAR_WINDOW, GATE):
         hass.states.async_set(sensor, "off", {"friendly_name": sensor.split(".")[1]})
     motion = {"friendly_name": "test_motion", "device_class": "motion"}
     hass.states.async_set(MOTION, "off", motion)
@@ -146,20 +157,46 @@ def make_options(ids: Mapping[str, str], **changes: Any) -> dict[str, Any]:
     }
 
 
+# The main partition in events.
+IN_HOUSE = {"partition_id": MAIN, "partition": TITLE}
+
+
+def make_partition(
+    key: str, title: str, sensors: list[str], **changes: Any
+) -> ConfigSubentryDataWithId:
+    """Return a further partition as its form stores it."""
+    return ConfigSubentryDataWithId(
+        data={**PARTITION_DEFAULTS, CONF_PERIMETER_SENSORS: sensors, **changes},
+        subentry_id=key,
+        subentry_type=SUBENTRY_PARTITION,
+        title=title,
+        unique_id=None,
+    )
+
+
 async def setup_alarm(
-    hass: HomeAssistant, options: dict[str, Any], entry_id: str = "alarm"
+    hass: HomeAssistant,
+    options: dict[str, Any],
+    entry_id: str = "alarm",
+    partitions: tuple[ConfigSubentryDataWithId, ...] = (),
 ) -> MockConfigEntry:
     """Add and set up the House Alarm entry."""
-    entry = MockConfigEntry(domain=DOMAIN, title=TITLE, options=options, entry_id=entry_id)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=TITLE,
+        options=options,
+        entry_id=entry_id,
+        subentries_data=partitions,
+    )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     return entry
 
 
-def entity(hass: HomeAssistant, platform: str, key: str) -> str:
+def entity(hass: HomeAssistant, platform: str, key: str, owner: str = "alarm") -> str:
     """Return the entity ID of a House Alarm entity by its key."""
-    entity_id = er.async_get(hass).async_get_entity_id(platform, DOMAIN, f"alarm_{key}")
+    entity_id = er.async_get(hass).async_get_entity_id(platform, DOMAIN, f"{owner}_{key}")
     assert entity_id is not None
     return entity_id
 

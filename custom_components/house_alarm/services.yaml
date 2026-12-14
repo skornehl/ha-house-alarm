@@ -5,6 +5,13 @@ acknowledge:
       selector:
         text:
           type: password
+    panel:
+      required: false
+      selector:
+        entity:
+          filter:
+            integration: house_alarm
+            domain: alarm_control_panel
 test_alarm:
   fields:
     kind:
@@ -26,3 +33,10 @@ test_alarm:
       default: false
       selector:
         boolean:
+    panel:
+      required: false
+      selector:
+        entity:
+          filter:
+            integration: house_alarm
+            domain: alarm_control_panel

@@ -19,6 +19,7 @@ from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.util import dt as dt_util
 
 from .const import CONF_FAULT_DELAY, DOMAIN, EVENT_FAULT
+from .engine import MAIN
 from .helpers import option
 
 if TYPE_CHECKING:
@@ -134,17 +135,24 @@ class MissingEntities:
         due = self._due()
         if new := [stored for stored, when in due.items() if when <= now]:
             self._gone |= {stored: _Gone(self._gone[stored].since, told=True) for stored in new}
+            alarm = self._alarm
             entity_ids = self._entity_ids(new)
             _LOGGER.warning(
                 "No longer in Home Assistant: %s. Pick them again in the options of House Alarm",
                 ", ".join(entity_ids),
             )
-            for entity_id in entity_ids:
+            for stored in sorted(new, key=alarm.entity_id):
+                owner = alarm.house.partition_of(stored)
                 self.hass.bus.async_fire(
-                    EVENT_FAULT, {"entity_id": entity_id, "reason": REASON_MISSING}
+                    EVENT_FAULT,
+                    {
+                        "entity_id": alarm.entity_id(stored),
+                        "reason": REASON_MISSING,
+                        **alarm.partition_values(owner.partition if owner else MAIN),
+                    },
                 )
-            self._alarm.push.send_missing(new, [s for s, g in self._gone.items() if g.told])
-            self._alarm.async_save_soon()
+            alarm.push.send_missing(new, [s for s, g in self._gone.items() if g.told])
+            alarm.async_save_soon()
         if later := [when for when in due.values() if when > now]:
             self._timer = async_track_point_in_utc_time(self.hass, self._on_timer, min(later))
 

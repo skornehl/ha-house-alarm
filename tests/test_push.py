@@ -45,6 +45,7 @@ from pytest_homeassistant_custom_component.common import (
 )
 
 from .conftest import (
+    IN_HOUSE,
     DOOR,
     LOCK,
     PERSON_A,
@@ -139,6 +140,7 @@ async def test_alarm_push_and_button(
         "by": "Test Phone B",
         "user_id": None,
         "device_id": b.device_id,
+        **IN_HOUSE,
     }
 
 
@@ -628,6 +630,7 @@ async def test_unconfirmed_sensor_sends_no_push(
         "room": "Kitchen",
         "mode": "away",
         "reason": "open",
+        **IN_HOUSE,
     }
     assert [event.data for event in unconfirmed] == [data]
     # In the logbook by the event entity.

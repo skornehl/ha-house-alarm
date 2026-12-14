@@ -17,8 +17,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import HouseAlarmConfigEntry
 from .const import CONF_CODE_FORMAT, CONF_CODE_HASH, DOMAIN
 from .engine import Mode
-from .entity import HouseAlarmEntity
-from .runtime import ISSUE_DEFAULT_CODE, HouseAlarm
+from .entity import HouseAlarmEntity, add_entities
+from .runtime import ISSUE_DEFAULT_CODE, HouseAlarm, default_code_issue
 
 # Everything runs in memory; no device to protect from parallel calls.
 PARALLEL_UPDATES = 0
@@ -29,8 +29,9 @@ async def async_setup_entry(
     entry: HouseAlarmConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Add the panel."""
-    async_add_entities([HouseAlarmPanel(entry.runtime_data)])
+    """Add the panel of every partition."""
+    alarm = entry.runtime_data
+    add_entities(alarm, async_add_entities, lambda partition: [HouseAlarmPanel(alarm, partition)])
 
 
 class HouseAlarmPanel(HouseAlarmEntity, AlarmControlPanelEntity):
@@ -46,9 +47,9 @@ class HouseAlarmPanel(HouseAlarmEntity, AlarmControlPanelEntity):
         | AlarmControlPanelEntityFeature.TRIGGER
     )
 
-    def __init__(self, alarm: HouseAlarm) -> None:
+    def __init__(self, alarm: HouseAlarm, partition: str) -> None:
         """Create the panel; disarming needs the code if one is set."""
-        super().__init__(alarm, "panel")
+        super().__init__(alarm, "panel", partition)
         self._attr_translation_key = None
         options = alarm.entry.options
         if options.get(CONF_CODE_HASH):
@@ -61,7 +62,7 @@ class HouseAlarmPanel(HouseAlarmEntity, AlarmControlPanelEntity):
     @property
     def alarm_state(self) -> AlarmControlPanelState:
         """Return the intrusion status."""
-        return AlarmControlPanelState(self._alarm.engine.status.value)
+        return AlarmControlPanelState(self._engine.status.value)
 
     async def async_added_to_hass(self) -> None:
         """Check the default code once the registry entry is known."""
@@ -90,36 +91,36 @@ class HouseAlarmPanel(HouseAlarmEntity, AlarmControlPanelEntity):
             ir.async_create_issue(
                 self.hass,
                 DOMAIN,
-                ISSUE_DEFAULT_CODE,
+                default_code_issue(self._partition),
                 is_fixable=False,
                 severity=ir.IssueSeverity.WARNING,
                 translation_key=ISSUE_DEFAULT_CODE,
                 translation_placeholders={"entity_id": self.entity_id},
             )
         else:
-            ir.async_delete_issue(self.hass, DOMAIN, ISSUE_DEFAULT_CODE)
+            ir.async_delete_issue(self.hass, DOMAIN, default_code_issue(self._partition))
 
     async def async_alarm_disarm(self, code: str | None = None) -> None:
         """Disarm (with the code, if one is set); water and smoke stay armed."""
         await self._alarm.async_check_code(code)
-        self._alarm.disarm()
+        self._alarm.disarm(self._partition)
 
     async def async_alarm_arm_home(self, code: str | None = None) -> None:
         """Arm home (silent); the mode then stays until disarmed."""
-        self._alarm.arm(Mode.HOME)
+        self._alarm.arm(Mode.HOME, self._partition)
 
     async def async_alarm_arm_night(self, code: str | None = None) -> None:
         """Arm for the night: like home, with the sensors picked for the night."""
-        self._alarm.arm(Mode.NIGHT)
+        self._alarm.arm(Mode.NIGHT, self._partition)
 
     async def async_alarm_arm_away(self, code: str | None = None) -> None:
         """Arm away (loud); the mode then stays until disarmed."""
-        self._alarm.arm(Mode.AWAY)
+        self._alarm.arm(Mode.AWAY, self._partition)
 
     async def async_alarm_arm_vacation(self, code: str | None = None) -> None:
         """Arm for a vacation: like away, but someone coming home changes nothing."""
-        self._alarm.arm(Mode.VACATION)
+        self._alarm.arm(Mode.VACATION, self._partition)
 
     async def async_alarm_trigger(self, code: str | None = None) -> None:
         """Raise an intrusion alarm by hand."""
-        self._alarm.trigger()
+        self._alarm.trigger(self._partition)

@@ -68,6 +68,7 @@ class AlarmEvent(HouseAlarmEntity, EventEntity):
                 "incident": effect.incident.id,
                 "kind": effect.incident.kind.value,
                 "by": effect.by,
+                **self._alarm.partition_values(effect.partition),
             }
         elif isinstance(effect, AlarmEnded):
             event_type = "ended"
@@ -75,6 +76,7 @@ class AlarmEvent(HouseAlarmEntity, EventEntity):
                 "incident": effect.incident.id,
                 "kind": effect.incident.kind.value,
                 "reason": effect.reason.value,
+                **self._alarm.partition_values(effect.partition),
             }
         elif isinstance(effect, SensorUnconfirmed):
             event_type = "unconfirmed"

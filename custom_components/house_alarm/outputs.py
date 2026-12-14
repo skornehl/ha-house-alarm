@@ -113,6 +113,7 @@ class Outputs:
                     "by": source.by if source else effect.by,
                     "user_id": source.user_id if source else None,
                     "device_id": source.device_id if source else None,
+                    **alarm.partition_values(effect.partition),
                 },
             )
             self._siren_after(effect.incident, effect.siren_off)
@@ -124,6 +125,7 @@ class Outputs:
                     "kind": effect.incident.kind.value,
                     "reason": effect.reason.value,
                     "still_active": [alarm.entity_id(s) for s in effect.still_active],
+                    **alarm.partition_values(effect.partition),
                 },
             )
             self._siren_after(effect.incident, effect.siren_off)
@@ -133,12 +135,17 @@ class Outputs:
                 {
                     "open": [alarm.entity_id(s) for s in effect.open],
                     "unavailable": [alarm.entity_id(s) for s in effect.unavailable],
+                    **alarm.partition_values(effect.partition),
                 },
             )
         elif isinstance(effect, FaultReported):
             bus.async_fire(
                 EVENT_FAULT,
-                {"entity_id": alarm.entity_id(effect.entity), "reason": effect.reason.value},
+                {
+                    "entity_id": alarm.entity_id(effect.entity),
+                    "reason": effect.reason.value,
+                    **alarm.partition_values(effect.partition),
+                },
             )
         elif isinstance(effect, SensorUnconfirmed):
             bus.async_fire(EVENT_UNCONFIRMED, alarm.unconfirmed_values(effect))

@@ -15,7 +15,7 @@ Not Disturb off. Real alarms keep the loud alarm stream.
 """
 from __future__ import annotations
 
-from collections.abc import Coroutine, Iterable
+from collections.abc import Coroutine, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
@@ -42,6 +42,7 @@ from .const import (
     SCRIPTS,
 )
 from .engine import (
+    MAIN,
     AlarmAcknowledged,
     AlarmEnded,
     AlarmRaised,
@@ -54,6 +55,7 @@ from .engine import (
     Incident,
     Kind,
     Mode,
+    PartitionsOff,
 )
 from .helpers import describe, option
 from .texts import render, text
@@ -162,6 +164,8 @@ class Pusher:
         self._resends: dict[tuple[str, str], int] = {}
         # (alarm, phone) -> when it was sent again after swiping it away.
         self._last_resend: dict[tuple[str, str], datetime] = {}
+        # What arming told in the current step, for one push per phone.
+        self._arming: list[ArmingWarning | PartitionsOff] = []
 
     @callback
     def async_start(self) -> None:
@@ -205,15 +209,22 @@ class Pusher:
             kind,
         )
 
-    def recipients(self, kind: Kind) -> list[Phone]:
-        """Return the phones that get alarms of a kind."""
-        key = RECIPIENTS[self._phone_kind(kind)]
-        return phones(self.hass, option(self._alarm.entry.options, key))
+    def _phone_options(self, kind: Kind, partition: str) -> tuple[Mapping[str, Any], Kind]:
+        """Return where the phones are picked: in the partition or for the house."""
+        if partition != MAIN and kind is Kind.INTRUSION:
+            own = self._alarm.subentries[partition].data
+            if phones(self.hass, option(own, RECIPIENTS[kind])):
+                return own, kind
+        return self._alarm.entry.options, self._phone_kind(kind)
 
-    def acknowledgers(self, kind: Kind) -> list[Phone]:
+    def recipients(self, kind: Kind, partition: str = MAIN) -> list[Phone]:
+        """Return the phones that get alarms of a kind."""
+        options, kind = self._phone_options(kind, partition)
+        return phones(self.hass, option(options, RECIPIENTS[kind]))
+
+    def acknowledgers(self, kind: Kind, partition: str = MAIN) -> list[Phone]:
         """Return the phones that may acknowledge alarms of a kind."""
-        options = self._alarm.entry.options
-        kind = self._phone_kind(kind)
+        options, kind = self._phone_options(kind, partition)
         allowed = option(options, ACKNOWLEDGERS[kind]) or option(options, RECIPIENTS[kind])
         return phones(self.hass, allowed)
 
@@ -228,10 +239,15 @@ class Pusher:
         options = self._alarm.entry.options
         title = render(options.get(f"{key}_title") or text(self.hass, f"{key}_title"), **values)
         template = options.get(f"{key}_message") or text(self.hass, f"{key}_message")
+        unanswered = f"{key}_unanswered"
+        if incident.partition != MAIN:
+            # The texts of the house speak about its door and who is at home.
+            template = options.get(f"{key}_message") or text(self.hass, "partition_message")
+            unanswered = "partition_unanswered"
         opened = [s for s in incident.sensors if s not in incident.unanswered]
         if incident.unanswered and not opened:
             # "Opened" would be wrong, also in a text of the user.
-            template = text(self.hass, f"{key}_unanswered")
+            template = text(self.hass, unanswered)
         elif incident.unanswered:
             values["sensor"] = self._names(opened)
         message = render(template, **values)
@@ -303,20 +319,46 @@ class Pusher:
             )
         elif isinstance(effect, AlarmEnded):
             self._finish(effect.incident, text(self.hass, "ended_title"), self._ended(effect))
-        elif isinstance(effect, ArmingWarning):
-            parts = []
-            if effect.open:
-                parts.append(render(text(self.hass, "arming_open"), sensors=self._names(effect.open)))
-            if effect.unavailable:
-                parts.append(
-                    render(
-                        text(self.hass, "arming_unavailable"),
-                        sensors=self._names(effect.unavailable),
-                    )
-                )
-            self._send_info(Kind.INTRUSION, text(self.hass, "arming_title"), " ".join(parts))
+        elif isinstance(effect, ArmingWarning | PartitionsOff):
+            self._arming.append(effect)
         elif isinstance(effect, FaultReported):
             self._send_fault(effect)
+
+    @callback
+    def tell_arming(self) -> None:
+        """Tell what is left out and what is off, in one push per phone.
+
+        Locking the door arms several partitions at once.
+        """
+        effects, self._arming = self._arming, []
+        parts: dict[Phone, list[str]] = {}
+        left_out: set[Phone] = set()
+        for effect in effects:
+            for phone in self.recipients(Kind.INTRUSION, effect.partition):
+                parts.setdefault(phone, []).append(self._arming_text(effect))
+                if isinstance(effect, ArmingWarning):
+                    left_out.add(phone)
+        for phone, texts in parts.items():
+            title = "arming_title" if phone in left_out else "partitions_title"
+            self._send_info([phone], text(self.hass, title), " ".join(texts))
+
+    def _arming_text(self, effect: ArmingWarning | PartitionsOff) -> str:
+        if isinstance(effect, PartitionsOff):
+            names = ", ".join(self._alarm.partition_name(key) for key in effect.partitions)
+            return render(text(self.hass, "partitions_off"), partitions=names)
+        parts = []
+        if effect.partition != MAIN:
+            parts.append(f"{self._alarm.partition_name(effect.partition)}:")
+        if effect.open:
+            parts.append(render(text(self.hass, "arming_open"), sensors=self._names(effect.open)))
+        if effect.unavailable:
+            parts.append(
+                render(
+                    text(self.hass, "arming_unavailable"),
+                    sensors=self._names(effect.unavailable),
+                )
+            )
+        return " ".join(parts)
 
     def _ended(self, effect: AlarmEnded) -> str:
         alarm = self.alarm_texts(effect.incident)[0]
@@ -341,7 +383,7 @@ class Pusher:
         }
         key = "fault_jammed" if effect.reason is FaultReason.JAMMED else "fault_unavailable"
         self._send_info(
-            kind,
+            self.recipients(kind, effect.partition),
             render(text(self.hass, "fault_title"), **values),
             render(text(self.hass, key), **values),
         )
@@ -361,7 +403,8 @@ class Pusher:
         def told(stored: str) -> list[Phone]:
             if stored in scripts:
                 return []
-            return self.recipients(house.kind_of(stored))
+            owner = house.partition_of(stored)
+            return self.recipients(house.kind_of(stored), owner.partition if owner else MAIN)
 
         recipients = {phone for stored in new for phone in told(stored)}
         lists = {
@@ -391,7 +434,7 @@ class Pusher:
     def send_code_locked(self, minutes: int) -> None:
         """Tell the intrusion recipients that the code was wrong too often."""
         self._send_info(
-            Kind.INTRUSION,
+            self.recipients(Kind.INTRUSION),
             text(self.hass, "code_title"),
             render(text(self.hass, "code_message"), minutes=minutes),
         )
@@ -400,14 +443,14 @@ class Pusher:
 
     def _send_alarm(self, incident: Incident) -> None:
         payload = self.alarm_payload(incident)
-        for phone in self.recipients(incident.kind):
+        for phone in self.recipients(incident.kind, incident.partition):
             self._spawn(self._async_send(phone, payload, incident.id))
 
-    def _send_info(self, kind: Kind, title: str, message: str) -> None:
+    def _send_info(self, recipients: Iterable[Phone], title: str, message: str) -> None:
         payload: dict[str, Any] = {"title": title, "message": message}
         if self.quiet():
             payload["data"] = quiet_data()
-        for phone in self.recipients(kind):
+        for phone in recipients:
             self._spawn(self._async_send(phone, payload))
 
     def _finish(self, incident: Incident, title: str, message: str) -> None:
@@ -423,7 +466,7 @@ class Pusher:
         if self.quiet(incident):
             data.update(quiet_data())
         info = {"title": title, "message": message, "data": data}
-        for phone in self.recipients(incident.kind):
+        for phone in self.recipients(incident.kind, incident.partition):
             self._spawn(self._async_clear_and_send(phone, clear, info))
 
     async def _async_clear_and_send(
@@ -540,7 +583,7 @@ class Pusher:
         if event.origin is not EventOrigin.remote:
             _LOGGER.warning("Ignoring an alarm button that did not come from a phone")
             return
-        phone = self._phone(event, self.acknowledgers(incident.kind))
+        phone = self._phone(event, self.acknowledgers(incident.kind, incident.partition))
         if phone is None:
             _LOGGER.warning(
                 "Ignoring the alarm button of a phone that may not acknowledge %s alarms",
@@ -555,7 +598,8 @@ class Pusher:
     def _on_cleared(self, event: Event) -> None:
         if (incident := self._incident(event)) is None:
             return
-        if (phone := self._phone(event, self.recipients(incident.kind))) is None:
+        recipients = self.recipients(incident.kind, incident.partition)
+        if (phone := self._phone(event, recipients)) is None:
             return
         now = dt_util.utcnow()
         key = (incident.id, phone.device_id)

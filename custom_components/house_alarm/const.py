@@ -32,6 +32,14 @@ CONF_SENSORS: Final = "sensors"
 CONF_COUNT: Final = "count"
 CONF_WINDOW: Final = "window"
 MAX_CONFIRM_GROUPS: Final = 3
+
+# Further partitions are sub-entries with the option names of the house for
+# their sensors, delays and phones, plus this: "main" follows the main
+# partition, "hand" is only armed by hand.
+SUBENTRY_PARTITION: Final = "partition"
+CONF_ARMED_BY: Final = "armed_by"
+ARMED_BY_MAIN: Final = "main"
+ARMED_BY_HAND: Final = "hand"
 # Seconds.
 CONF_HOME_EXIT_DELAY: Final = "home_exit_delay"
 CONF_HOME_ENTRY_DELAY: Final = "home_entry_delay"
@@ -159,6 +167,25 @@ DEFAULT_OPTIONS: Final[dict[str, Any]] = {
             SIRENS[kind]: True,
             SIREN_DURATIONS[kind]: 900,
         }.items()
+    },
+}
+
+PARTITION_DEFAULTS: Final[dict[str, Any]] = {
+    CONF_ARMED_BY: ARMED_BY_MAIN,
+    **{
+        key: DEFAULT_OPTIONS[key]
+        for key in (
+            CONF_ENTRY_SENSORS,
+            CONF_PERIMETER_SENSORS,
+            CONF_INTERIOR_SENSORS,
+            CONF_OUTAGE_ALARM,
+            CONF_HOME_EXIT_DELAY,
+            CONF_HOME_ENTRY_DELAY,
+            CONF_AWAY_EXIT_DELAY,
+            CONF_AWAY_ENTRY_DELAY,
+            CONF_INTRUSION_RECIPIENTS,
+            CONF_INTRUSION_ACKNOWLEDGERS,
+        )
     },
 }
 

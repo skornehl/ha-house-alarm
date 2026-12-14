@@ -1,0 +1,323 @@
+{
+  "options": {
+    "persons": [
+      "person.test_a"
+    ],
+    "presence_sources": [
+      "sensor.test_phone_wifi"
+    ],
+    "home_ssids": [
+      "test-home-wifi"
+    ],
+    "entry_sensors": [
+      "binary_sensor.test_front_door"
+    ],
+    "perimeter_sensors": [
+      "binary_sensor.test_window_a",
+      "binary_sensor.test_window_b"
+    ],
+    "interior_sensors": [
+      "binary_sensor.test_motion"
+    ],
+    "water_sensors": [
+      "binary_sensor.test_water"
+    ],
+    "smoke_sensors": [
+      "binary_sensor.test_smoke"
+    ],
+    "home_exit_delay": 0,
+    "home_entry_delay": 0,
+    "away_exit_delay": 30,
+    "away_entry_delay": 30,
+    "strict_unlock": false,
+    "fault_delay": 5,
+    "test_mode_duration": 60,
+    "water_end": "button",
+    "water_max_duration": 15,
+    "smoke_end": "auto",
+    "smoke_max_duration": 15,
+    "water_siren": true,
+    "smoke_siren": true,
+    "intrusion_recipients": [],
+    "water_recipients": [],
+    "smoke_recipients": [],
+    "intrusion_acknowledgers": [],
+    "water_acknowledgers": [],
+    "smoke_acknowledgers": [],
+    "confirmation": false,
+    "confirmation_timeout": 60,
+    "intrusion_siren_duration": 180,
+    "water_siren_duration": 180,
+    "smoke_siren_duration": 900,
+    "lock": "lock.test_door",
+    "siren": "siren.test_siren",
+    "intrusion_script": "script.test_hook",
+    "home_window_start": "00:00:00",
+    "home_window_end": "05:00:00"
+  },
+  "stored": {
+    "alarm": {
+      "engine": {
+        "format": 1,
+        "status": "triggered",
+        "mode": "away",
+        "forced": false,
+        "acknowledged": false,
+        "lock": "locked",
+        "lock_position": "locked",
+        "anyone_home": false,
+        "sensors": {
+          "binary_sensor.test_front_door": "closed",
+          "binary_sensor.test_window_a": "closed",
+          "binary_sensor.test_window_b": "open",
+          "binary_sensor.test_motion": "closed",
+          "binary_sensor.test_water": "closed",
+          "binary_sensor.test_smoke": "closed"
+        },
+        "bypassed": [],
+        "incidents": [
+          {
+            "id": "pAIquPkbLAWgLF5PAqHhPg",
+            "token": "IjGzGibMi3qz7xDsyNWnTA",
+            "kind": "intrusion",
+            "started": "2026-01-10T13:00:31+00:00",
+            "sensors": [
+              "binary_sensor.test_window_b"
+            ],
+            "mode": "away",
+            "test": false,
+            "siren": true,
+            "unlocked": false,
+            "cleared": false,
+            "manual": false,
+            "detached": false
+          }
+        ],
+        "last": {
+          "id": "pAIquPkbLAWgLF5PAqHhPg",
+          "token": "IjGzGibMi3qz7xDsyNWnTA",
+          "kind": "intrusion",
+          "started": "2026-01-10T13:00:31+00:00",
+          "sensors": [
+            "binary_sensor.test_window_b"
+          ],
+          "mode": "away",
+          "test": false,
+          "siren": true,
+          "unlocked": false,
+          "cleared": false,
+          "manual": false,
+          "detached": false
+        },
+        "siren_enabled": {
+          "home": false,
+          "away": true
+        },
+        "test_mode": false,
+        "test_mode_until": null,
+        "test_mode_duration": null,
+        "pending_sensor": null,
+        "pending_unlock": false,
+        "deadlines": {
+          "home_window": "2026-01-10T23:00:00+00:00"
+        },
+        "faults": [],
+        "held": false,
+        "home_window": [
+          "00:00:00",
+          "05:00:00"
+        ]
+      },
+      "known": {
+        "lock.test_door": "lock.test_door",
+        "person.test_a": "person.test_a",
+        "sensor.test_phone_wifi": "sensor.test_phone_wifi",
+        "binary_sensor.test_front_door": "binary_sensor.test_front_door",
+        "binary_sensor.test_window_a": "binary_sensor.test_window_a",
+        "binary_sensor.test_window_b": "binary_sensor.test_window_b",
+        "binary_sensor.test_motion": "binary_sensor.test_motion",
+        "binary_sensor.test_water": "binary_sensor.test_water",
+        "binary_sensor.test_smoke": "binary_sensor.test_smoke"
+      },
+      "code": {
+        "failures": 0,
+        "locks": 0,
+        "locked_until": null
+      }
+    },
+    "entry_delay": {
+      "engine": {
+        "format": 1,
+        "status": "pending",
+        "mode": "away",
+        "forced": false,
+        "acknowledged": false,
+        "lock": "locked",
+        "lock_position": "locked",
+        "anyone_home": false,
+        "sensors": {
+          "binary_sensor.test_front_door": "open",
+          "binary_sensor.test_window_a": "closed",
+          "binary_sensor.test_window_b": "closed",
+          "binary_sensor.test_motion": "closed",
+          "binary_sensor.test_water": "closed",
+          "binary_sensor.test_smoke": "closed"
+        },
+        "bypassed": [],
+        "incidents": [],
+        "last": null,
+        "siren_enabled": {
+          "home": false,
+          "away": true
+        },
+        "test_mode": false,
+        "test_mode_until": null,
+        "test_mode_duration": null,
+        "pending_sensor": "binary_sensor.test_front_door",
+        "pending_unlock": false,
+        "deadlines": {
+          "home_window": "2026-01-10T23:00:00+00:00",
+          "entry": "2026-01-10T13:01:01+00:00"
+        },
+        "faults": [],
+        "held": false,
+        "home_window": [
+          "00:00:00",
+          "05:00:00"
+        ]
+      },
+      "known": {
+        "lock.test_door": "lock.test_door",
+        "person.test_a": "person.test_a",
+        "sensor.test_phone_wifi": "sensor.test_phone_wifi",
+        "binary_sensor.test_front_door": "binary_sensor.test_front_door",
+        "binary_sensor.test_window_a": "binary_sensor.test_window_a",
+        "binary_sensor.test_window_b": "binary_sensor.test_window_b",
+        "binary_sensor.test_motion": "binary_sensor.test_motion",
+        "binary_sensor.test_water": "binary_sensor.test_water",
+        "binary_sensor.test_smoke": "binary_sensor.test_smoke"
+      },
+      "code": {
+        "failures": 0,
+        "locks": 0,
+        "locked_until": null
+      }
+    },
+    "standby": {
+      "engine": {
+        "format": 1,
+        "status": "disarmed",
+        "mode": null,
+        "forced": false,
+        "acknowledged": false,
+        "lock": "locked",
+        "lock_position": "locked",
+        "anyone_home": true,
+        "sensors": {
+          "binary_sensor.test_front_door": "closed",
+          "binary_sensor.test_window_a": "closed",
+          "binary_sensor.test_window_b": "closed",
+          "binary_sensor.test_motion": "closed",
+          "binary_sensor.test_water": "closed",
+          "binary_sensor.test_smoke": "closed"
+        },
+        "bypassed": [],
+        "incidents": [],
+        "last": null,
+        "siren_enabled": {
+          "home": false,
+          "away": true
+        },
+        "test_mode": false,
+        "test_mode_until": null,
+        "test_mode_duration": null,
+        "pending_sensor": null,
+        "pending_unlock": false,
+        "deadlines": {
+          "home_window": "2026-01-10T23:00:00+00:00"
+        },
+        "faults": [],
+        "held": true,
+        "home_window": [
+          "00:00:00",
+          "05:00:00"
+        ]
+      },
+      "known": {
+        "lock.test_door": "lock.test_door",
+        "person.test_a": "person.test_a",
+        "sensor.test_phone_wifi": "sensor.test_phone_wifi",
+        "binary_sensor.test_front_door": "binary_sensor.test_front_door",
+        "binary_sensor.test_window_a": "binary_sensor.test_window_a",
+        "binary_sensor.test_window_b": "binary_sensor.test_window_b",
+        "binary_sensor.test_motion": "binary_sensor.test_motion",
+        "binary_sensor.test_water": "binary_sensor.test_water",
+        "binary_sensor.test_smoke": "binary_sensor.test_smoke"
+      },
+      "code": {
+        "failures": 0,
+        "locks": 0,
+        "locked_until": null
+      }
+    },
+    "armed_home": {
+      "engine": {
+        "format": 1,
+        "status": "armed_home",
+        "mode": "home",
+        "forced": false,
+        "acknowledged": false,
+        "lock": "locked",
+        "lock_position": "locked",
+        "anyone_home": true,
+        "sensors": {
+          "binary_sensor.test_front_door": "closed",
+          "binary_sensor.test_window_a": "open",
+          "binary_sensor.test_window_b": "closed",
+          "binary_sensor.test_motion": "closed",
+          "binary_sensor.test_water": "closed",
+          "binary_sensor.test_smoke": "closed"
+        },
+        "bypassed": [
+          "binary_sensor.test_window_a"
+        ],
+        "incidents": [],
+        "last": null,
+        "siren_enabled": {
+          "home": false,
+          "away": true
+        },
+        "test_mode": false,
+        "test_mode_until": null,
+        "test_mode_duration": null,
+        "pending_sensor": null,
+        "pending_unlock": false,
+        "deadlines": {
+          "home_window": "2026-01-11T04:00:00+00:00"
+        },
+        "faults": [],
+        "held": false,
+        "home_window": [
+          "00:00:00",
+          "05:00:00"
+        ]
+      },
+      "known": {
+        "lock.test_door": "lock.test_door",
+        "person.test_a": "person.test_a",
+        "sensor.test_phone_wifi": "sensor.test_phone_wifi",
+        "binary_sensor.test_front_door": "binary_sensor.test_front_door",
+        "binary_sensor.test_window_a": "binary_sensor.test_window_a",
+        "binary_sensor.test_window_b": "binary_sensor.test_window_b",
+        "binary_sensor.test_motion": "binary_sensor.test_motion",
+        "binary_sensor.test_water": "binary_sensor.test_water",
+        "binary_sensor.test_smoke": "binary_sensor.test_smoke"
+      },
+      "code": {
+        "failures": 0,
+        "locks": 0,
+        "locked_until": null
+      }
+    }
+  }
+}

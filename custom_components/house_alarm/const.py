@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Final
 
-from .engine import EndPolicy, Kind, Role
+from .engine import EndPolicy, Kind, Mode, Role
 
 DOMAIN: Final = "house_alarm"
 TITLE: Final = "House Alarm"
@@ -19,6 +19,8 @@ CONF_PERIMETER_SENSORS: Final = "perimeter_sensors"
 CONF_INTERIOR_SENSORS: Final = "interior_sensors"
 CONF_WATER_SENSORS: Final = "water_sensors"
 CONF_SMOKE_SENSORS: Final = "smoke_sensors"
+# Intrusion sensor -> modes it counts in; only those that differ from their role.
+CONF_SENSOR_MODES: Final = "sensor_modes"
 # Seconds.
 CONF_HOME_EXIT_DELAY: Final = "home_exit_delay"
 CONF_HOME_ENTRY_DELAY: Final = "home_entry_delay"
@@ -95,6 +97,9 @@ ROLE_OPTIONS: Final[dict[Role, str]] = {
     Role.SMOKE: CONF_SMOKE_SENSORS,
 }
 
+# Fields of the options step: intrusion sensors that do not count in a mode.
+NOT_ARMED: Final[dict[Mode, str]] = {mode: f"not_armed_{mode.value}" for mode in Mode}
+
 DEFAULT_OPTIONS: Final[dict[str, Any]] = {
     CONF_PERSONS: [],
     CONF_PRESENCE_SOURCES: [],
@@ -143,7 +148,9 @@ STATUS_OPTIONS: Final = [
     "disarmed",
     "arming",
     "armed_home",
+    "armed_night",
     "armed_away",
+    "armed_vacation",
     "pending",
     "triggered",
     "acknowledged",

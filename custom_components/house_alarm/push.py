@@ -187,7 +187,7 @@ class Pusher:
         values = self._alarm.incident_values(incident)
         key = incident.kind.value
         if incident.kind is Kind.INTRUSION:
-            key = f"{key}_{(incident.mode or Mode.AWAY).value}"
+            key = f"{key}_{(incident.mode or Mode.AWAY).base.value}"
         options = self._alarm.entry.options
         title = render(options.get(f"{key}_title") or text(self.hass, f"{key}_title"), **values)
         message = render(

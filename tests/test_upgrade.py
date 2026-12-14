@@ -1,0 +1,208 @@
+"""Updating a running 0.3.0: same options, same stored state, same behaviour.
+
+fixtures/state_0_3_0.json was written by House Alarm 0.3.0 itself (made-up
+house, options as 0.3.0 stored them) when it was unloaded in the middle of an
+alarm, an entry delay, standby and while armed. The tests only use what 0.3.0
+had, so they pass on it as well.
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+import json
+from pathlib import Path
+from typing import Any
+
+from freezegun.api import FrozenDateTimeFactory
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.house_alarm.const import CONF_INTRUSION_RECIPIENTS, DOMAIN, TITLE
+from custom_components.house_alarm.engine import AlarmRaised, ArmingWarning, Effect, Mode, Status
+from custom_components.house_alarm.push import ACK_PREFIX, EVENT_ACTION
+from custom_components.house_alarm.runtime import HouseAlarm
+from homeassistant.core import EventOrigin, HomeAssistant, ServiceCall
+
+from .conftest import (
+    DOOR,
+    LOCK,
+    MOTION,
+    PERSON_A,
+    SIREN,
+    WINDOW_A,
+    WINDOW_B,
+    TestPhone,
+    later,
+    set_state,
+)
+
+OLD = json.loads(
+    (Path(__file__).parent / "fixtures" / "state_0_3_0.json").read_text(encoding="utf-8")
+)
+
+
+@pytest.fixture(autouse=True)
+async def berlin(hass: HomeAssistant, house: dict[str, str]) -> None:
+    """The time zone the states were written in."""
+    await hass.config.async_set_time_zone("Europe/Berlin")
+
+
+async def _update(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    name: str,
+    phone: TestPhone | None = None,
+) -> tuple[HouseAlarm, list[Effect]]:
+    """Load the entry with what 0.3.0 left behind; return the effects from now on."""
+    hass_storage[f"{DOMAIN}.alarm"] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": f"{DOMAIN}.alarm",
+        "data": deepcopy(OLD["stored"][name]),
+    }
+    options = deepcopy(OLD["options"])
+    if phone is not None:
+        options[CONF_INTRUSION_RECIPIENTS] = [phone.device_id]
+    entry = MockConfigEntry(domain=DOMAIN, title=TITLE, options=options, entry_id="alarm")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    alarm: HouseAlarm = entry.runtime_data
+    effects: list[Effect] = []
+    alarm.async_add_effect_listener(effects.append)
+    return alarm, effects
+
+
+async def test_in_the_middle_of_an_alarm(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    siren: dict[str, list[ServiceCall]],
+    phones: dict[str, TestPhone],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    # The alarm started at 14:00:31, the siren runs for 180 s.
+    freezer.move_to("2026-01-10T13:02:00+00:00")
+    await set_state(hass, LOCK, "locked")
+    await set_state(hass, WINDOW_B, "on")
+    hass.states.async_set(SIREN, "on", {"supported_features": 1 | 2})
+    phone = phones["a"]
+    alarm, effects = await _update(hass, hass_storage, "alarm", phone)
+    assert alarm.engine.status is Status.TRIGGERED
+    assert effects == []
+    assert siren["turn_on"] == siren["turn_off"] == []
+    await later(hass, freezer, 90)
+    assert siren["turn_off"] == []
+    await later(hass, freezer, 2)
+    assert len(siren["turn_off"]) == 1
+
+    # The button of the push 0.3.0 sent still works.
+    token = OLD["stored"]["alarm"]["engine"]["incidents"][0]["token"]
+    hass.bus.async_fire(
+        EVENT_ACTION,
+        {"action": f"{ACK_PREFIX}{token}", "device_id": phone.device_id},
+        EventOrigin.remote,
+    )
+    await hass.async_block_till_done()
+    assert alarm.engine.status is Status.ARMED_AWAY
+    assert alarm.engine.display_status == "acknowledged"
+    # The open window stays out until it closes.
+    await set_state(hass, WINDOW_B, "unavailable")
+    await set_state(hass, WINDOW_B, "on")
+    assert alarm.engine.status is Status.ARMED_AWAY
+    await set_state(hass, WINDOW_B, "off")
+    await set_state(hass, WINDOW_B, "on")
+    assert alarm.engine.status is Status.TRIGGERED
+    assert isinstance(effects[-1], AlarmRaised)
+    assert effects[-1].incident.siren is True
+    assert effects[-1].incident.mode is Mode.AWAY
+
+
+async def test_in_the_entry_delay(
+    hass: HomeAssistant, hass_storage: dict[str, Any], freezer: FrozenDateTimeFactory
+) -> None:
+    # It ends at 14:01:01.
+    freezer.move_to("2026-01-10T13:00:50+00:00")
+    await set_state(hass, LOCK, "locked")
+    await set_state(hass, DOOR, "on")
+    alarm, effects = await _update(hass, hass_storage, "entry_delay")
+    assert alarm.engine.status is Status.PENDING
+    await later(hass, freezer, 10)
+    assert effects == []
+    await later(hass, freezer, 2)
+    assert alarm.engine.status is Status.TRIGGERED
+    assert [type(effect) for effect in effects] == [AlarmRaised]
+
+
+async def test_unlocking_ends_the_entry_delay(
+    hass: HomeAssistant, hass_storage: dict[str, Any], freezer: FrozenDateTimeFactory
+) -> None:
+    freezer.move_to("2026-01-10T13:00:50+00:00")
+    await set_state(hass, LOCK, "locked")
+    await set_state(hass, DOOR, "on")
+    alarm, effects = await _update(hass, hass_storage, "entry_delay")
+    await set_state(hass, LOCK, "unlocked")
+    assert alarm.engine.status is Status.DISARMED
+    assert effects == []
+
+
+async def test_entry_delay_over_during_the_update(
+    hass: HomeAssistant, hass_storage: dict[str, Any], freezer: FrozenDateTimeFactory
+) -> None:
+    freezer.move_to("2026-01-10T13:05:00+00:00")
+    await set_state(hass, LOCK, "locked")
+    await set_state(hass, DOOR, "on")
+    alarm, _ = await _update(hass, hass_storage, "entry_delay")
+    assert alarm.engine.status is Status.TRIGGERED
+
+
+async def test_in_standby(
+    hass: HomeAssistant, hass_storage: dict[str, Any], freezer: FrozenDateTimeFactory
+) -> None:
+    freezer.move_to("2026-01-10T13:05:00+00:00")
+    await set_state(hass, PERSON_A, "home")
+    await set_state(hass, LOCK, "locked")
+    alarm, effects = await _update(hass, hass_storage, "standby")
+    assert alarm.engine.display_status == "standby"
+    # Everybody leaves: exit delay, then armed away.
+    await set_state(hass, PERSON_A, "not_home")
+    assert alarm.engine.status is Status.ARMING
+    await later(hass, freezer, 31)
+    assert alarm.engine.status is Status.ARMED_AWAY
+    # Home again outside the window: standby, armed when it starts.
+    await set_state(hass, PERSON_A, "home")
+    assert alarm.engine.display_status == "standby"
+    freezer.move_to("2026-01-10T23:00:01+00:00")
+    await later(hass, freezer, 0)
+    assert alarm.engine.status is Status.ARMED_HOME
+    assert effects == []
+
+
+async def test_while_armed_home(
+    hass: HomeAssistant, hass_storage: dict[str, Any], freezer: FrozenDateTimeFactory
+) -> None:
+    freezer.move_to("2026-01-10T23:30:00+00:00")
+    await set_state(hass, PERSON_A, "home")
+    await set_state(hass, LOCK, "locked")
+    await set_state(hass, WINDOW_A, "on")
+    alarm, effects = await _update(hass, hass_storage, "armed_home")
+    assert alarm.engine.status is Status.ARMED_HOME
+    # Left out when it was armed; motion does not count with someone at home.
+    await set_state(hass, WINDOW_A, "unavailable")
+    await set_state(hass, WINDOW_A, "on")
+    await set_state(hass, MOTION, "on")
+    await set_state(hass, MOTION, "off")
+    # Everybody leaves and comes back.
+    await set_state(hass, PERSON_A, "not_home")
+    assert alarm.engine.status is Status.ARMED_AWAY
+    await set_state(hass, PERSON_A, "home")
+    assert alarm.engine.status is Status.ARMED_HOME
+    assert effects == []
+    # The window ends at 05:00: standby without a push.
+    freezer.move_to("2026-01-11T04:00:01+00:00")
+    await later(hass, freezer, 0)
+    assert alarm.engine.display_status == "standby"
+    assert effects == []
+    # Locked again with the window open: named as before.
+    await set_state(hass, LOCK, "unlocked")
+    await set_state(hass, PERSON_A, "not_home")
+    await set_state(hass, LOCK, "locked")
+    assert effects == [ArmingWarning((WINDOW_A,), ())]

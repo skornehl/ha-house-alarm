@@ -6,7 +6,14 @@ from dataclasses import dataclass
 from datetime import time, timedelta
 from typing import Any
 
-from homeassistant.const import STATE_HOME, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.components.binary_sensor import BinarySensorDeviceClass
+from homeassistant.const import (
+    ATTR_DEVICE_CLASS,
+    STATE_HOME,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+)
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import (
     area_registry as ar,
@@ -24,6 +31,7 @@ from .const import (
     CONF_HOME_WINDOW_END,
     CONF_HOME_WINDOW_START,
     CONF_LOCK,
+    CONF_SENSOR_MODES,
     CONF_SMOKE_END,
     CONF_SMOKE_MAX_DURATION,
     CONF_SMOKE_SIREN,
@@ -41,6 +49,7 @@ from .engine import (
     Kind,
     KindSettings,
     LockState,
+    Mode,
     ModeSettings,
     Role,
     SensorState,
@@ -54,6 +63,18 @@ LOCK_STATES: Mapping[str, LockState] = {
     "jammed": LockState.JAMMED,
     STATE_UNAVAILABLE: LockState.UNAVAILABLE,
     STATE_UNKNOWN: LockState.UNAVAILABLE,
+}
+
+
+# Device classes of sensors that go off again on their own. One without a class
+# may be a window, so it is not among them.
+SELF_CLEARING = {
+    BinarySensorDeviceClass.MOTION,
+    BinarySensorDeviceClass.MOVING,
+    BinarySensorDeviceClass.OCCUPANCY,
+    BinarySensorDeviceClass.PRESENCE,
+    BinarySensorDeviceClass.SOUND,
+    BinarySensorDeviceClass.VIBRATION,
 }
 
 
@@ -145,6 +166,7 @@ def engine_config(hass: HomeAssistant, options: Mapping[str, Any]) -> EngineConf
     registry = er.async_get(hass)
     sensors: dict[str, Role] = {}
     groups: dict[str, str] = {}
+    self_clearing: set[str] = set()
     for role, key in ROLE_OPTIONS.items():
         for stored in option(options, key):
             sensors[stored] = role
@@ -152,10 +174,17 @@ def engine_config(hass: HomeAssistant, options: Mapping[str, Any]) -> EngineConf
             entry = registry.async_get(entity_id) if entity_id else None
             if entry is not None and entry.device_id:
                 groups[stored] = entry.device_id
+            device_class = entry and (entry.device_class or entry.original_device_class)
+            if not device_class and entity_id and (state := hass.states.get(entity_id)):
+                device_class = state.attributes.get(ATTR_DEVICE_CLASS)
+            if device_class in SELF_CLEARING:
+                self_clearing.add(stored)
     return EngineConfig(
         sensors=sensors,
         lock=options[CONF_LOCK],
         groups=groups,
+        sensor_modes=sensor_modes(options),
+        self_clearing=frozenset(self_clearing),
         home=ModeSettings(
             exit_delay=timedelta(seconds=option(options, CONF_HOME_EXIT_DELAY)),
             entry_delay=timedelta(seconds=option(options, CONF_HOME_ENTRY_DELAY)),
@@ -182,6 +211,14 @@ def engine_config(hass: HomeAssistant, options: Mapping[str, Any]) -> EngineConf
         home_window=home_window(options),
         time_zone=dt_util.get_default_time_zone(),
     )
+
+
+def sensor_modes(options: Mapping[str, Any]) -> dict[str, frozenset[Mode]]:
+    """Return the modes of the intrusion sensors that differ from their role."""
+    return {
+        stored: frozenset(Mode(mode) for mode in modes)
+        for stored, modes in options.get(CONF_SENSOR_MODES, {}).items()
+    }
 
 
 def home_window(options: Mapping[str, Any]) -> tuple[time, time] | None:

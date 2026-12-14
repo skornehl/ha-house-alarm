@@ -40,7 +40,9 @@ class HouseAlarmPanel(HouseAlarmEntity, AlarmControlPanelEntity):
     _attr_code_arm_required = False
     _attr_supported_features = (
         AlarmControlPanelEntityFeature.ARM_HOME
+        | AlarmControlPanelEntityFeature.ARM_NIGHT
         | AlarmControlPanelEntityFeature.ARM_AWAY
+        | AlarmControlPanelEntityFeature.ARM_VACATION
         | AlarmControlPanelEntityFeature.TRIGGER
     )
 
@@ -106,9 +108,17 @@ class HouseAlarmPanel(HouseAlarmEntity, AlarmControlPanelEntity):
         """Arm home (silent); the mode then stays until disarmed."""
         self._alarm.arm(Mode.HOME)
 
+    async def async_alarm_arm_night(self, code: str | None = None) -> None:
+        """Arm for the night: like home, with the sensors picked for the night."""
+        self._alarm.arm(Mode.NIGHT)
+
     async def async_alarm_arm_away(self, code: str | None = None) -> None:
         """Arm away (loud); the mode then stays until disarmed."""
         self._alarm.arm(Mode.AWAY)
+
+    async def async_alarm_arm_vacation(self, code: str | None = None) -> None:
+        """Arm for a vacation: like away, but someone coming home changes nothing."""
+        self._alarm.arm(Mode.VACATION)
 
     async def async_alarm_trigger(self, code: str | None = None) -> None:
         """Raise an intrusion alarm by hand."""

@@ -38,6 +38,7 @@ async def async_get_config_entry_diagnostics(
         key: len(value) if key in COUNTED else value for key, value in entry.options.items()
     }
     state = alarm.engine.as_dict()
+    state["bypassed"] = sorted(alarm.engine.left_out())
 
     def incident(data: dict[str, Any] | None) -> dict[str, Any] | None:
         if data is None:
@@ -51,7 +52,7 @@ async def async_get_config_entry_diagnostics(
     state["sensors"] = {
         alarm.entity_id(stored): value for stored, value in state["sensors"].items()
     }
-    for key in ("bypassed", "faults"):
+    for key in ("bypassed", "counted", "faults"):
         state[key] = [alarm.entity_id(stored) for stored in state[key]]
     if state["pending_sensor"] is not None:
         state["pending_sensor"] = alarm.entity_id(state["pending_sensor"])

@@ -49,6 +49,7 @@
         "menu_options": {
           "general": "Schloss, Anwesenheit und Verzögerungen",
           "sensors": "Melder",
+          "modes": "Melder je Modus",
           "alarms": "Wasser, Rauch, Störungen und Testmodus",
           "push": "Push-Benachrichtigungen",
           "siren": "Sirene und Skripte",
@@ -98,9 +99,25 @@
         "data_description": {
           "entry_sensors": "Meist die Haustür. Öffnen startet die Eingangsverzögerung statt eines Alarms.",
           "perimeter_sensors": "Lösen sofort aus.",
-          "interior_sensors": "Nur, wenn niemand zu Hause ist.",
+          "interior_sensors": "Nur, wenn niemand zu Hause ist, außer du stellst es unter Melder je Modus anders ein.",
           "water_sensors": "Am besten ein Sensor pro Gerät; mehrere Sensoren eines Geräts zählen pro Alarm einmal.",
           "smoke_sensors": "Rauchmelder."
+        }
+      },
+      "modes": {
+        "title": "Melder je Modus",
+        "description": "Welche Melder in einem Modus nicht zählen, etwa das Schlafzimmerfenster zu Hause und nachts. Sie lösen dort keinen Alarm aus und werden weder als offen noch als gestört gemeldet. Das Schloss schärft zu Hause oder abwesend; Nacht und Urlaub schärfst du am Panel oder per Automation.",
+        "data": {
+          "not_armed_home": "Zu Hause nicht scharf",
+          "not_armed_night": "Nachts nicht scharf",
+          "not_armed_away": "Abwesend nicht scharf",
+          "not_armed_vacation": "Im Urlaub nicht scharf"
+        },
+        "data_description": {
+          "not_armed_home": "Jemand ist zu Hause. Melder aus der Liste Innen stehen hier von Haus aus.",
+          "not_armed_night": "Verzögerungen, Sirenenschalter und Texte wie zu Hause.",
+          "not_armed_away": "Niemand ist zu Hause.",
+          "not_armed_vacation": "Verzögerungen, Sirenenschalter und Texte wie abwesend. Kommt jemand heim, ändert das den Modus nicht."
         }
       },
       "alarms": {
@@ -260,7 +277,9 @@
           "disarmed": "Unscharf",
           "arming": "Ausgangsverzögerung",
           "armed_home": "Scharf (anwesend)",
+          "armed_night": "Scharf (Nacht)",
           "armed_away": "Scharf (abwesend)",
+          "armed_vacation": "Scharf (Urlaub)",
           "pending": "Eingangsverzögerung",
           "triggered": "Ausgelöst",
           "acknowledged": "Quittiert",

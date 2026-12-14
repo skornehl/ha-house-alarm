@@ -8,8 +8,12 @@ import pytest
 
 from custom_components.house_alarm.const import (
     CONF_CONFIRMATION,
+    CONF_ENTRY_SENSORS,
+    CONF_INTERIOR_SENSORS,
     CONF_INTRUSION_ACKNOWLEDGERS,
     CONF_INTRUSION_RECIPIENTS,
+    CONF_PERIMETER_SENSORS,
+    CONF_SENSOR_MODES,
     CONF_SMOKE_RECIPIENTS,
     CONF_WATER_RECIPIENTS,
     EVENT_ACKNOWLEDGED,
@@ -24,7 +28,7 @@ from custom_components.house_alarm.push import (
 )
 from homeassistant.core import Context, EventOrigin, HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -34,6 +38,7 @@ from pytest_homeassistant_custom_component.common import (
 from .conftest import (
     DOOR,
     LOCK,
+    PERSON_A,
     SMOKE,
     WATER,
     WINDOW_A,
@@ -432,6 +437,89 @@ async def test_warnings_and_faults(
         "message": "Washing machine sensor (Utility room) has not answered for 5 min.",
     }
     assert len(b.calls) == calls_b
+
+
+async def test_bedroom_window_open_at_home(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    # The window may be open while someone is at home.
+    options = _options(
+        house, phones, **{CONF_SENSOR_MODES: {house[WINDOW_B]: ["away", "vacation"]}}
+    )
+    entry = await setup_alarm(hass, options)
+    a = phones["a"]
+    await set_state(hass, PERSON_A, "home")
+    await set_state(hass, LOCK, "locked")
+    await set_state(hass, WINDOW_B, "on")
+    assert entry.runtime_data.engine.status is Status.ARMED_HOME
+    assert a.calls == []
+    # Nobody at home any more: left out, and the push says so.
+    await set_state(hass, PERSON_A, "not_home")
+    assert entry.runtime_data.engine.status is Status.ARMED_AWAY
+    assert a.calls[-1].data == {
+        "title": "⚠️ Armed with open sensors",
+        "message": "Left out until closed: Kitchen window.",
+    }
+
+    # Armed at home again, the option is taken back: it counts and is named.
+    await set_state(hass, PERSON_A, "home")
+    hass.config_entries.async_update_entry(entry, options=_options(house, phones))
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.engine.status is Status.ARMED_HOME
+    assert len(a.calls) == 2
+    assert a.calls[-1].data["message"] == "Left out until closed: Kitchen window."
+    await set_state(hass, WINDOW_B, "off")
+    await set_state(hass, WINDOW_B, "on")
+    assert a.calls[-1].data["title"] == "🕵️ Possible break-in: Kitchen"
+
+
+@pytest.mark.parametrize(
+    ("device_class", "named"),
+    [("window", True), (None, True), ("motion", False), ("occupancy", False)],
+)
+async def test_inside_sensor_that_is_on_when_the_last_one_leaves(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    device_class: str | None,
+    named: bool,
+) -> None:
+    options = _options(
+        house, phones, **{CONF_PERIMETER_SENSORS: [], CONF_INTERIOR_SENSORS: [WINDOW_A]}
+    )
+    # Only a state, no registry entry: the class is known once it is there.
+    attributes = {"device_class": device_class} if device_class else {}
+    hass.states.async_set(WINDOW_A, "on", attributes)
+    await setup_alarm(hass, options)
+    a = phones["a"]
+    await set_state(hass, PERSON_A, "home")
+    await set_state(hass, LOCK, "locked")
+    assert a.calls == []
+    await set_state(hass, PERSON_A, "not_home")
+    assert [call.data["title"] for call in a.calls] == ["⚠️ Armed with open sensors"] * named
+
+
+async def test_inside_window_with_a_registry_entry(
+    hass: HomeAssistant, house: dict[str, str], phones: dict[str, TestPhone]
+) -> None:
+    # The class the user picked wins over the one of the integration.
+    registry = er.async_get(hass)
+    registry.async_update_entity(
+        WINDOW_B, device_class="window", original_device_class="vibration"
+    )
+    options = _options(
+        house,
+        phones,
+        **{CONF_PERIMETER_SENSORS: [], CONF_INTERIOR_SENSORS: [house[WINDOW_B], house[DOOR]]},
+        **{CONF_ENTRY_SENSORS: []},
+    )
+    registry.async_update_entity(DOOR, original_device_class="motion")
+    entry = await setup_alarm(hass, options)
+    assert entry.runtime_data.engine.config.self_clearing == {house[DOOR]}
 
 
 async def test_custom_texts_and_test_alarms(

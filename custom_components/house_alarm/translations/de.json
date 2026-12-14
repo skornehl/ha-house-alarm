@@ -201,6 +201,62 @@
       "abort": {
         "reconfigure_successful": "Der Alarmbereich wurde geändert."
       }
+    },
+    "user": {
+      "initiate_flow": {
+        "user": "Benutzer hinzufügen",
+        "reconfigure": "Benutzer ändern"
+      },
+      "entry_type": "Benutzer",
+      "step": {
+        "user": {
+          "title": "Neuer Benutzer",
+          "description": "Jemand mit eigenem Code für die Panels und die Aktion Quittieren. Nach 3 falschen Codes ist jeder Code eine Minute gesperrt.",
+          "data": {
+            "name": "Name",
+            "code": "Code",
+            "enabled": "Code gilt",
+            "rights": "Darf",
+            "partitions": "In diesen Alarmbereichen"
+          },
+          "data_description": {
+            "name": "Steht am Panel und in Events. Jeder, der Home Assistant öffnen kann, sieht ihn also.",
+            "code": "Mindestens {min_length} Zeichen. Die Panels zeigen ein Ziffernfeld, wenn alle Codes aus Ziffern bestehen.",
+            "enabled": "Aus: Der Code gilt als falsch. Der Benutzer und seine Einstellungen bleiben.",
+            "rights": "Schärfen spielt nur eine Rolle, wenn die Optionen dafür einen Code verlangen.",
+            "partitions": "Wer den Hauptbereich entschärfen darf, entschärft die mitlaufenden Alarmbereiche mit. Wasser, Rauch und die anderen Melder gehören zum Hauptbereich."
+          }
+        },
+        "reconfigure": {
+          "title": "Benutzer ändern",
+          "description": "Der Code selbst ist nicht gespeichert und lässt sich nicht anzeigen.",
+          "data": {
+            "name": "Name",
+            "code": "Neuer Code",
+            "enabled": "Code gilt",
+            "rights": "Darf",
+            "partitions": "In diesen Alarmbereichen"
+          },
+          "data_description": {
+            "name": "Steht am Panel und in Events. Jeder, der Home Assistant öffnen kann, sieht ihn also.",
+            "code": "Leer behält den jetzigen Code. Mindestens {min_length} Zeichen; die Panels zeigen ein Ziffernfeld, wenn alle Codes aus Ziffern bestehen.",
+            "enabled": "Aus: Der Code gilt als falsch. Der Benutzer und seine Einstellungen bleiben.",
+            "rights": "Schärfen spielt nur eine Rolle, wenn die Optionen dafür einen Code verlangen.",
+            "partitions": "Wer den Hauptbereich entschärfen darf, entschärft die mitlaufenden Alarmbereiche mit. Wasser, Rauch und die anderen Melder gehören zum Hauptbereich."
+          }
+        }
+      },
+      "error": {
+        "name_missing": "Einen Namen eingeben.",
+        "name_taken": "Diesen Namen gibt es schon.",
+        "code_too_short": "Der Code ist zu kurz.",
+        "code_taken": "Diesen Code gibt es schon. Bitte einen anderen wählen.",
+        "no_rights": "Mindestens eines wählen. Um den Code zu sperren, schalte ihn aus.",
+        "no_partition": "Mindestens einen wählen."
+      },
+      "abort": {
+        "reconfigure_successful": "Der Benutzer wurde geändert."
+      }
     }
   },
   "options": {
@@ -471,14 +527,12 @@
       },
       "code": {
         "title": "Code",
-        "description": "Mit Code brauchen Entschärfen am Panel und die Quittieren-Aktion ihn. Ab- und Aufschließen der Tür und der Push-Knopf nicht. Gespeichert wird nur ein gesalzener Hash. Nach 3 falschen Codes ist er eine Minute gesperrt.",
+        "description": "Codes gehören zu Benutzern: House Alarm, Benutzer hinzufügen. Gibt es mindestens einen, brauchen das Entschärfen am Panel und die Aktion Quittieren einen Code. Die Tür und der Push-Knopf nicht.",
         "data": {
-          "code": "Neuer Code",
-          "remove_code": "Code entfernen"
+          "code_arm_required": "Schärfen am Panel braucht einen Code"
         },
         "data_description": {
-          "code": "Mindestens {min_length} Zeichen; nur Ziffern zeigen ein Tastenfeld. Leer behält den bisherigen Code.",
-          "remove_code": "Entschärfen und Quittieren brauchen dann keinen Code mehr. Ein oben eingetragener neuer Code wird ignoriert."
+          "code_arm_required": "Dann können es nur Benutzer, die schärfen dürfen. Auch Automationen, die schärfen, brauchen einen Code, das Abschließen der Tür nicht. Ohne Benutzer wirkt es nicht."
         }
       }
     },
@@ -486,7 +540,6 @@
       "duplicate_sensor": "Ein Melder darf nur in einer Liste stehen.",
       "acknowledger_not_recipient": "Quittieren können nur Handys, die den Alarm bekommen.",
       "unknown_tone": "Diesen Ton kennt die Sirene nicht.",
-      "code_too_short": "Der Code ist zu kurz.",
       "home_window_incomplete": "Beide Uhrzeiten setzen oder keine.",
       "home_window_empty": "Die beiden Uhrzeiten müssen sich unterscheiden.",
       "confirm_duplicate": "Ein Melder darf nur in einer Gruppe stehen.",
@@ -516,6 +569,13 @@
       "options": {
         "main": "Zusammen mit dem Haus",
         "hand": "Nur von Hand oder per Automation"
+      }
+    },
+    "rights": {
+      "options": {
+        "arm": "Schärfen",
+        "disarm": "Entschärfen",
+        "acknowledge": "Alarme quittieren"
       }
     }
   },
@@ -637,6 +697,10 @@
     "no_phone": {
       "title": "House Alarm erreicht kein Handy",
       "description": "Diese Alarme bekommt kein Handy: {kinds}. In den Optionen von House Alarm unter *Push-Benachrichtigungen* Handys dafür wählen. Für Kohlenmonoxid, Gas und Hitze reichen Handys für Rauchalarme, für einen Alarmbereich die für Einbruchalarme."
+    },
+    "user_without_partition": {
+      "title": "Ein Code von House Alarm bewirkt nichts",
+      "description": "Ein Benutzer ist auf Alarmbereiche beschränkt, die gelöscht wurden, sein Code bewirkt also nichts mehr. Den Benutzer in House Alarm öffnen und Alarmbereiche wählen, ihn ausschalten oder löschen."
     }
   },
   "exceptions": {
@@ -654,6 +718,9 @@
     },
     "unknown_panel": {
       "message": "{entity_id} ist kein Panel von House Alarm."
+    },
+    "not_allowed": {
+      "message": "Dieser Code darf das nicht."
     }
   },
   "services": {
@@ -663,7 +730,7 @@
       "fields": {
         "code": {
           "name": "Code",
-          "description": "Nötig, wenn ein Code gesetzt ist."
+          "description": "Nötig, wenn es Benutzer mit einem Code gibt."
         },
         "panel": {
           "name": "Panel",

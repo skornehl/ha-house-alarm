@@ -47,21 +47,24 @@ from homeassistant.helpers.selector import (
     TimeSelector,
 )
 
-from .code import MIN_LENGTH, hash_code
+from .code import MIN_LENGTH, hash_new_code
 from .const import (
     ACKNOWLEDGERS,
+    ALL_PARTITIONS,
     ARMED_BY_HAND,
     ARMED_BY_MAIN,
     CONF_ARMED_BY,
     CONF_AWAY_ENTRY_DELAY,
     CONF_AWAY_EXIT_DELAY,
     CONF_CARBON_MONOXIDE_SENSORS,
+    CONF_CODE_ARM_REQUIRED,
     CONF_CODE_FORMAT,
     CONF_CODE_HASH,
     CONF_CONFIRMATION,
     CONF_CONFIRMATION_TIMEOUT,
     CONF_CONFIRM_GROUPS,
     CONF_COUNT,
+    CONF_ENABLED,
     CONF_ENTRY_SENSORS,
     CONF_FAULT_DELAY,
     CONF_GAS_SENSORS,
@@ -74,9 +77,11 @@ from .const import (
     CONF_INTERIOR_SENSORS,
     CONF_LOCK,
     CONF_OUTAGE_ALARM,
+    CONF_PARTITIONS,
     CONF_PERIMETER_SENSORS,
     CONF_PERSONS,
     CONF_PRESENCE_SOURCES,
+    CONF_RIGHTS,
     CONF_SENSOR_MODES,
     CONF_SENSORS,
     CONF_SIREN,
@@ -101,6 +106,7 @@ from .const import (
     SIRENS,
     SIREN_DURATIONS,
     SUBENTRY_PARTITION,
+    SUBENTRY_USER,
     TEXT_KEYS,
     TITLE,
 )
@@ -115,6 +121,7 @@ from .helpers import (
     stored_ids,
 )
 from .texts import text
+from .users import Right, async_copy_code, users
 
 # Options that hold one entity or a list of them.
 SINGLE_ENTITY = (CONF_LOCK, CONF_SIREN, *SCRIPTS.values())
@@ -137,7 +144,6 @@ NUMBERS = (
     *SIREN_DURATIONS.values(),
 )
 CONF_CODE = "code"
-CONF_REMOVE_CODE = "remove_code"
 GROUP_KEYS = tuple(f"group_{number}" for number in range(1, MAX_CONFIRM_GROUPS + 1))
 
 
@@ -362,12 +368,40 @@ def _texts_schema(used: list[Kind]) -> vol.Schema:
     )
 
 
-CODE_SCHEMA = vol.Schema(
-    {
-        vol.Optional(CONF_CODE): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
-        vol.Optional(CONF_REMOVE_CODE, default=False): BooleanSelector(),
-    }
-)
+CODE_SCHEMA = vol.Schema({vol.Required(CONF_CODE_ARM_REQUIRED, default=False): BooleanSelector()})
+
+
+def _user_schema(hass: HomeAssistant, entry: ConfigEntry, *, new: bool) -> vol.Schema:
+    partitions = [
+        SelectOptionDict(value=ALL_PARTITIONS, label=text(hass, "all_partitions")),
+        SelectOptionDict(value=MAIN, label=entry.title),
+        *(
+            SelectOptionDict(value=key, label=subentry.title)
+            for key, subentry in entry.subentries.items()
+            if subentry.subentry_type == SUBENTRY_PARTITION
+        ),
+    ]
+    code = vol.Required(CONF_CODE) if new else vol.Optional(CONF_CODE)
+    return vol.Schema(
+        {
+            vol.Required(CONF_NAME): TextSelector(),
+            code: TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
+            vol.Required(CONF_ENABLED, default=True): BooleanSelector(),
+            vol.Optional(CONF_RIGHTS, default=[]): SelectSelector(
+                SelectSelectorConfig(
+                    options=[right.value for right in Right],
+                    multiple=True,
+                    mode=SelectSelectorMode.LIST,
+                    translation_key="rights",
+                )
+            ),
+            vol.Optional(CONF_PARTITIONS, default=[]): SelectSelector(
+                SelectSelectorConfig(
+                    options=partitions, multiple=True, mode=SelectSelectorMode.LIST
+                )
+            ),
+        }
+    )
 
 
 def _siren_schema(used: list[Kind], tones: list[SelectOptionDict]) -> vol.Schema:
@@ -514,8 +548,8 @@ class HouseAlarmConfigFlow(ConfigFlow, domain=DOMAIN):
     def async_get_supported_subentry_types(
         cls, config_entry: ConfigEntry
     ) -> dict[str, type[ConfigSubentryFlow]]:
-        """Further partitions are sub-entries."""
-        return {SUBENTRY_PARTITION: PartitionFlow}
+        """Further partitions and the users with a code are sub-entries."""
+        return {SUBENTRY_PARTITION: PartitionFlow, SUBENTRY_USER: UserFlow}
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -793,32 +827,8 @@ class HouseAlarmOptionsFlow(
     async def async_step_code(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Set, change or remove the code for disarming and acknowledging."""
-        errors: dict[str, str] = {}
-        if user_input is not None:
-            options = dict(self.config_entry.options)
-            code = user_input.get(CONF_CODE, "")
-            if user_input[CONF_REMOVE_CODE]:
-                options.pop(CONF_CODE_HASH, None)
-                options.pop(CONF_CODE_FORMAT, None)
-                return self.async_create_entry(data=options)
-            if not code:
-                # Nothing entered: keep what is set.
-                return self.async_create_entry(data=options)
-            if len(code) < MIN_LENGTH:
-                errors = {CONF_CODE: "code_too_short"}
-            else:
-                options[CONF_CODE_HASH] = await self.hass.async_add_executor_job(
-                    hash_code, code
-                )
-                options[CONF_CODE_FORMAT] = "number" if code.isdigit() else "text"
-                return self.async_create_entry(data=options)
-        return self.async_show_form(
-            step_id="code",
-            data_schema=CODE_SCHEMA,
-            errors=errors,
-            description_placeholders={"min_length": str(MIN_LENGTH)},
-        )
+        """Whether arming needs a code; the codes belong to the users."""
+        return self._step("code", CODE_SCHEMA, user_input)
 
     def _kinds(self) -> list[Kind]:
         return kinds(self.config_entry.options)
@@ -896,7 +906,11 @@ class PartitionFlow(
         name = user_input[CONF_NAME].strip()
         names = {
             entry.title.casefold(),
-            *(s.title.casefold() for key, s in entry.subentries.items() if key != self._own_key),
+            *(
+                subentry.title.casefold()
+                for key, subentry in entry.subentries.items()
+                if key != self._own_key and subentry.subentry_type == SUBENTRY_PARTITION
+            ),
         }
         if not name:
             return {CONF_NAME: "name_missing"}
@@ -921,4 +935,109 @@ class PartitionFlow(
             data_schema=self.add_suggested_values_to_schema(PARTITION_SCHEMA, shown),
             errors=errors,
             description_placeholders=_taken(self.hass, user_input, self._elsewhere()),
+        )
+
+
+class UserFlow(ConfigSubentryFlow):
+    """Add or change a user with a code."""
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Name, code and what it opens."""
+        errors = self._check(user_input)
+        if user_input is not None and not errors:
+            if (code := await self._hash(user_input[CONF_CODE])) is None:
+                errors = {CONF_CODE: "code_taken"}
+            else:
+                name, data = self._stored(user_input)
+                return self.async_create_entry(title=name, data={**code, **data})
+        shown = {CONF_RIGHTS: list(Right), CONF_PARTITIONS: [ALL_PARTITIONS]}
+        return self._form("user", user_input or shown, errors)
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Change it; without a new code the old one stays."""
+        entry = self._get_entry()
+        subentry = self._get_reconfigure_subentry()
+        errors = self._check(user_input)
+        if user_input is not None and not errors:
+            code: dict[str, Any] | None = {}
+            if user_input.get(CONF_CODE):
+                code = await self._hash(user_input[CONF_CODE])
+            if code is None:
+                errors = {CONF_CODE: "code_taken"}
+            else:
+                name, data = self._stored(user_input)
+                result = self.async_update_and_abort(
+                    entry, subentry, title=name, data={**subentry.data, **code, **data}
+                )
+                # At once, also while House Alarm is not loaded.
+                async_copy_code(self.hass, entry)
+                return result
+        return self._form(
+            "reconfigure", user_input or {**subentry.data, CONF_NAME: subentry.title}, errors
+        )
+
+    @property
+    def _own_key(self) -> str | None:
+        return self.context.get("subentry_id")
+
+    def _check(self, user_input: Mapping[str, Any] | None) -> dict[str, str]:
+        if user_input is None:
+            return {}
+        name = user_input[CONF_NAME].strip()
+        others = {
+            user.name.casefold() for user in users(self._get_entry()) if user.key != self._own_key
+        }
+        if not name:
+            return {CONF_NAME: "name_missing"}
+        if name.casefold() in others:
+            return {CONF_NAME: "name_taken"}
+        if (code := user_input.get(CONF_CODE)) and len(code) < MIN_LENGTH:
+            return {CONF_CODE: "code_too_short"}
+        if not user_input[CONF_RIGHTS]:
+            return {CONF_RIGHTS: "no_rights"}
+        if not user_input[CONF_PARTITIONS]:
+            return {CONF_PARTITIONS: "no_partition"}
+        return {}
+
+    async def _hash(self, code: str) -> dict[str, Any] | None:
+        """Return what to store for a new code, or None if somebody else has it."""
+
+        def others() -> list[str]:
+            return [u.code_hash for u in users(self._get_entry()) if u.key != self._own_key]
+
+        code_hash = await self.hass.async_add_executor_job(hash_new_code, code, others())
+        # Added in another window meanwhile: the same salt, so the same hash.
+        if code_hash is None or code_hash in others():
+            return None
+        return {CONF_CODE_HASH: code_hash, CONF_CODE_FORMAT: "number" if code.isdigit() else "text"}
+
+    @staticmethod
+    def _stored(user_input: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
+        """Return the name and what is stored besides the code."""
+        partitions = user_input[CONF_PARTITIONS]
+        return user_input[CONF_NAME].strip(), {
+            CONF_ENABLED: user_input[CONF_ENABLED],
+            CONF_RIGHTS: user_input[CONF_RIGHTS],
+            CONF_PARTITIONS: [ALL_PARTITIONS] if ALL_PARTITIONS in partitions else partitions,
+        }
+
+    def _form(
+        self, step_id: str, shown: Mapping[str, Any], errors: dict[str, str]
+    ) -> SubentryFlowResult:
+        entry = self._get_entry()
+        existing = {ALL_PARTITIONS, MAIN, *entry.subentries}
+        shown = {
+            **{key: value for key, value in shown.items() if key != CONF_CODE},
+            CONF_PARTITIONS: [key for key in shown[CONF_PARTITIONS] if key in existing],
+        }
+        schema = _user_schema(self.hass, entry, new=step_id == "user")
+        return self.async_show_form(
+            step_id=step_id,
+            data_schema=self.add_suggested_values_to_schema(schema, shown),
+            errors=errors,
+            description_placeholders={"min_length": str(MIN_LENGTH)},
         )

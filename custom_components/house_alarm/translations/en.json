@@ -201,6 +201,62 @@
       "abort": {
         "reconfigure_successful": "The partition has been changed."
       }
+    },
+    "user": {
+      "initiate_flow": {
+        "user": "Add user",
+        "reconfigure": "Change user"
+      },
+      "entry_type": "User",
+      "step": {
+        "user": {
+          "title": "New user",
+          "description": "Somebody with a code of their own for the panels and the acknowledge action. After 3 wrong codes every code is locked for a minute.",
+          "data": {
+            "name": "Name",
+            "code": "Code",
+            "enabled": "Code works",
+            "rights": "May",
+            "partitions": "In these partitions"
+          },
+          "data_description": {
+            "name": "Shown on the panel and in events, so everybody who can open Home Assistant can see it.",
+            "code": "At least {min_length} characters. The panels show a keypad if all codes are digits.",
+            "enabled": "Off: the code counts as wrong. The user and its settings stay.",
+            "rights": "Arming only matters if the options ask for a code for it.",
+            "partitions": "Who may disarm the main partition also disarms the ones armed together with it. Water, smoke and the other detectors belong to the main partition."
+          }
+        },
+        "reconfigure": {
+          "title": "Change user",
+          "description": "The code itself is not stored and cannot be shown.",
+          "data": {
+            "name": "Name",
+            "code": "New code",
+            "enabled": "Code works",
+            "rights": "May",
+            "partitions": "In these partitions"
+          },
+          "data_description": {
+            "name": "Shown on the panel and in events, so everybody who can open Home Assistant can see it.",
+            "code": "Empty keeps the current code. At least {min_length} characters; the panels show a keypad if all codes are digits.",
+            "enabled": "Off: the code counts as wrong. The user and its settings stay.",
+            "rights": "Arming only matters if the options ask for a code for it.",
+            "partitions": "Who may disarm the main partition also disarms the ones armed together with it. Water, smoke and the other detectors belong to the main partition."
+          }
+        }
+      },
+      "error": {
+        "name_missing": "Enter a name.",
+        "name_taken": "This name is already used.",
+        "code_too_short": "The code is too short.",
+        "code_taken": "This code is already used. Pick another one.",
+        "no_rights": "Pick at least one. To block the code, switch it off.",
+        "no_partition": "Pick at least one."
+      },
+      "abort": {
+        "reconfigure_successful": "The user has been changed."
+      }
     }
   },
   "options": {
@@ -471,14 +527,12 @@
       },
       "code": {
         "title": "Code",
-        "description": "With a code, disarming on the panel and the acknowledge action need it. Locking and unlocking the door and the push button do not. Only a salted hash is kept. After 3 wrong codes it is locked for a minute.",
+        "description": "Codes belong to users: House Alarm, Add user. With at least one user, disarming on a panel and the acknowledge action need a code. The door and the push button do not.",
         "data": {
-          "code": "New code",
-          "remove_code": "Remove the code"
+          "code_arm_required": "Arming on a panel needs a code"
         },
         "data_description": {
-          "code": "At least {min_length} characters; digits only show a keypad. Empty keeps the current code.",
-          "remove_code": "Disarming and acknowledging then need no code any more. A new code entered above is ignored."
+          "code_arm_required": "Only users who may arm can then do it. Automations that arm need a code too; locking the door does not. Without a user it has no effect."
         }
       }
     },
@@ -486,7 +540,6 @@
       "duplicate_sensor": "A sensor can only be in one list.",
       "acknowledger_not_recipient": "Only phones that get an alarm can acknowledge it.",
       "unknown_tone": "The siren does not know this tone.",
-      "code_too_short": "The code is too short.",
       "home_window_incomplete": "Set both times or neither.",
       "home_window_empty": "The two times have to differ.",
       "confirm_duplicate": "A sensor can only be in one group.",
@@ -516,6 +569,13 @@
       "options": {
         "main": "Together with the house",
         "hand": "Only by hand or by an automation"
+      }
+    },
+    "rights": {
+      "options": {
+        "arm": "Arm",
+        "disarm": "Disarm",
+        "acknowledge": "Acknowledge alarms"
       }
     }
   },
@@ -637,6 +697,10 @@
     "no_phone": {
       "title": "House Alarm reaches no phone",
       "description": "No phone gets these alarms: {kinds}. Open the House Alarm options, *Push notifications*, and pick phones for them. For carbon monoxide, gas and heat, phones for smoke alarms are enough; for a partition, phones for break-in alarms."
+    },
+    "user_without_partition": {
+      "title": "A code of House Alarm opens nothing",
+      "description": "A user is limited to partitions that were deleted, so the code does nothing any more. Open the user in House Alarm and pick partitions, switch it off, or delete it."
     }
   },
   "exceptions": {
@@ -654,6 +718,9 @@
     },
     "unknown_panel": {
       "message": "{entity_id} is not a panel of House Alarm."
+    },
+    "not_allowed": {
+      "message": "This code may not do that."
     }
   },
   "services": {
@@ -663,7 +730,7 @@
       "fields": {
         "code": {
           "name": "Code",
-          "description": "Needed if a code is set."
+          "description": "Needed if there are users with a code."
         },
         "panel": {
           "name": "Panel",

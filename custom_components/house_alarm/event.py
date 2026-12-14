@@ -76,6 +76,7 @@ class AlarmEvent(HouseAlarmEntity, EventEntity):
                 "incident": effect.incident.id,
                 "kind": effect.incident.kind.value,
                 "reason": effect.reason.value,
+                "by": self._alarm.ack_source.by if self._alarm.ack_source else None,
                 **self._alarm.partition_values(effect.partition),
             }
         elif isinstance(effect, SensorUnconfirmed):

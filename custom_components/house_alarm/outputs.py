@@ -124,6 +124,7 @@ class Outputs:
                     "incident": effect.incident.id,
                     "kind": effect.incident.kind.value,
                     "reason": effect.reason.value,
+                    "by": alarm.ack_source.by if alarm.ack_source else None,
                     "still_active": [alarm.entity_id(s) for s in effect.still_active],
                     **alarm.partition_values(effect.partition),
                 },

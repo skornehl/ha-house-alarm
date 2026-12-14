@@ -83,6 +83,15 @@ CONF_SMOKE_SCRIPT: Final = "smoke_script"
 # whether it is a number (for the keypad).
 CONF_CODE_HASH: Final = "code_hash"
 CONF_CODE_FORMAT: Final = "code_format"
+# Every user is a sub-entry with these two and what it may do where. In the
+# options they are a copy for older versions; "code_user" says whose.
+SUBENTRY_USER: Final = "user"
+CONF_ENABLED: Final = "enabled"
+CONF_RIGHTS: Final = "rights"
+CONF_PARTITIONS: Final = "partitions"
+ALL_PARTITIONS: Final = "all"
+CONF_CODE_USER: Final = "code_user"
+CONF_CODE_ARM_REQUIRED: Final = "code_arm_required"
 
 # Always armed: everything but break-ins.
 HAZARDS: Final = tuple(kind for kind in Kind if kind is not Kind.INTRUSION)

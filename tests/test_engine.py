@@ -1262,6 +1262,21 @@ def test_motion_that_is_on_when_the_last_one_leaves() -> None:
     assert raised(engine.set_sensor(MOTION, OPEN, at(120))).sensors == (MOTION,)
 
 
+def test_motion_of_an_entry_delay_that_stops_and_starts_to_count() -> None:
+    engine = armed(Mode.AWAY, strict_unlock=True)
+    # Motion follows the entry delay; locked again, it is still on.
+    engine.set_lock(LockState.UNLOCKED, at(100))
+    assert engine.set_sensor(MOTION, OPEN, at(101)) == []
+    engine.set_lock(LockState.LOCKED, at(102))
+    assert engine.status is Status.ARMED_AWAY
+    # Someone comes home and leaves: left out until it clears.
+    engine.set_presence(True, at(110))
+    engine.set_presence(False, at(120))
+    engine.set_sensor(MOTION, GONE, at(130))
+    assert engine.set_sensor(MOTION, OPEN, at(131)) == []
+    assert engine.status is Status.ARMED_AWAY
+
+
 def test_motion_is_not_reported_at_home() -> None:
     engine = make()
     engine.set_presence(True, T0)

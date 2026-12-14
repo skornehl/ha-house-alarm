@@ -674,6 +674,9 @@ class Engine:
         counting = self._counting(mode)
         for sensor in self._counted - counting:
             self._deadlines.pop(_FAULT + sensor, None)
+            if self.sensors.get(sensor) is SensorState.OPEN:
+                # Still open when it counts again: no alarm.
+                self.bypassed.add(sensor)
         added = counting - self._counted
         self._counted = counting
         for sensor in sorted(added):

@@ -42,6 +42,7 @@ from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
 )
+from homeassistant.util import dt as dt_util
 
 STRINGS = Path(__file__).parent.parent / "custom_components" / "house_alarm" / "strings.json"
 
@@ -199,6 +200,17 @@ def entity(hass: HomeAssistant, platform: str, key: str, owner: str = "alarm") -
     entity_id = er.async_get(hass).async_get_entity_id(platform, DOMAIN, f"{owner}_{key}")
     assert entity_id is not None
     return entity_id
+
+
+def alarm_time(entry: MockConfigEntry, partition: str = MAIN) -> str:
+    """Return the time of the last alarm as the pushes show it.
+
+    Not the clock: an alarm after a delay started when that was over, which can
+    be the minute before.
+    """
+    last = entry.runtime_data.house.partitions[partition].last
+    assert last is not None
+    return dt_util.as_local(last.started).strftime("%H:%M")
 
 
 @pytest.fixture

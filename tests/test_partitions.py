@@ -43,7 +43,6 @@ from homeassistant.core import EventOrigin, HomeAssistant, ServiceCall
 from homeassistant.data_entry_flow import FlowResultType, section
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er, issue_registry as ir
-from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_capture_events,
@@ -61,6 +60,7 @@ from .conftest import (
     WINDOW_A,
     WINDOW_B,
     TestPhone,
+    alarm_time,
     arm_away,
     entity,
     later,
@@ -224,7 +224,7 @@ async def test_alarm_in_a_partition(
     siren: dict[str, list[ServiceCall]],
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    await setup_three(
+    entry = await setup_three(
         hass, house, phones, **{CONF_SIREN: SIREN, CONF_INTRUSION_SCRIPT: HOOK}
     )
     triggered = async_capture_events(hass, EVENT_TRIGGERED)
@@ -237,7 +237,7 @@ async def test_alarm_in_a_partition(
     (title, message) = pushes(phones["a"])[-1]
     # Nothing about the door of the house or that nobody is at home.
     assert title == "🚔 BREAK-IN: Garage"
-    time = dt_util.now().strftime("%H:%M")
+    time = alarm_time(entry, GARAGE)
     assert message == f"Garage gate opened at {time}. Test Garage is armed. At home: Person A."
     assert triggered[0].data.items() >= {**IN_GARAGE, "entity_id": GATE}.items()
     assert siren["script"][0].data["variables"].items() >= IN_GARAGE.items()
@@ -652,13 +652,13 @@ async def test_outage_alarm_of_a_partition(
     freezer: FrozenDateTimeFactory,
 ) -> None:
     own = {"outage_alarm_sensors": [house[GATE]]}
-    await setup_three(hass, house, phones, garage=own)
+    entry = await setup_three(hass, house, phones, garage=own)
     await panel(hass, "alarm_arm_away", GARAGE)
     await later(hass, freezer, 31)
     await set_state(hass, GATE, "unavailable")
     await later(hass, freezer, 301)
     assert panels(hass)[2] == "triggered"
-    time = dt_util.now().strftime("%H:%M")
+    time = alarm_time(entry, GARAGE)
     assert pushes(phones["a"])[-1][1] == (
         f"Garage gate stopped answering while Test Garage is armed (alarm at {time}). "
         "At home: nobody."

@@ -1,4 +1,4 @@
-"""The alarm state machine.
+"""The alarm state machine of one partition.
 
 Plain Python without Home Assistant imports. The integration feeds it the
 state of the lock, the presence and the sensors and carries out the effects it
@@ -27,6 +27,9 @@ import secrets
 from typing import Any
 
 STORAGE_FORMAT = 1
+# The partition of the config entry itself; water, smoke and the other hazards
+# of the whole house are in it as well.
+MAIN = "main"
 
 
 class Kind(StrEnum):
@@ -218,6 +221,9 @@ class EngineConfig:
     # day (over midnight when start is later). None: whenever the door is locked.
     home_window: tuple[time, time] | None = None
     time_zone: tzinfo = UTC
+    # Gets the signals of the main partition from the house (see house.py),
+    # which also decides whether an unlocked door counts with ``strict_unlock``.
+    follows: bool = False
 
     def mode_settings(self, mode: Mode) -> ModeSettings:
         """Return the settings of an armed mode."""
@@ -307,6 +313,7 @@ class AlarmRaised:
     """A new alarm: push, siren (if ``incident.siren``), hook and event."""
 
     incident: Incident
+    partition: str = MAIN
 
 
 @dataclass(frozen=True, slots=True)
@@ -316,6 +323,7 @@ class AlarmUpdated:
     incident: Incident
     reason: UpdateReason
     sensor: str | None = None
+    partition: str = MAIN
 
 
 @dataclass(frozen=True, slots=True)
@@ -326,6 +334,7 @@ class AlarmAcknowledged:
     by: str | None
     # Turn the siren off: this alarm used it and no other active one does.
     siren_off: bool
+    partition: str = MAIN
 
 
 @dataclass(frozen=True, slots=True)
@@ -337,6 +346,7 @@ class AlarmEnded:
     siren_off: bool
     # Sensors of the kind that still detect (ended by the maximum duration).
     still_active: tuple[str, ...] = ()
+    partition: str = MAIN
 
 
 @dataclass(frozen=True, slots=True)
@@ -349,6 +359,7 @@ class ArmingWarning:
 
     open: tuple[str, ...]
     unavailable: tuple[str, ...]
+    partition: str = MAIN
 
 
 @dataclass(frozen=True, slots=True)
@@ -357,6 +368,7 @@ class FaultReported:
 
     entity: str
     reason: FaultReason
+    partition: str = MAIN
 
 
 @dataclass(frozen=True, slots=True)
@@ -366,6 +378,7 @@ class SensorUnconfirmed:
     sensor: str
     mode: Mode | None
     unanswered: bool = False
+    partition: str = MAIN
 
 
 @dataclass(frozen=True, slots=True)
@@ -402,10 +415,18 @@ class Engine:
     """The alarm state machine."""
 
     def __init__(
-        self, config: EngineConfig, *, token_factory: Callable[[], str] = _new_token
+        self,
+        config: EngineConfig,
+        *,
+        token_factory: Callable[[], str] = _new_token,
+        test_mode_of: Callable[[datetime], bool] | None = None,
     ) -> None:
-        """Start disarmed with nothing known."""
+        """Start disarmed with nothing known.
+
+        ``test_mode_of``: test mode of the house instead of one of its own.
+        """
         self._config = config
+        self._test_mode_of = test_mode_of
         self._new_token = token_factory
         self.status = Status.DISARMED
         # Armed mode; kept while pending or triggered.
@@ -477,7 +498,9 @@ class Engine:
         return self.status.value
 
     def test_mode(self, now: datetime) -> bool:
-        """Return whether test mode is on."""
+        """Return whether test mode is on (for the whole house)."""
+        if self._test_mode_of is not None:
+            return self._test_mode_of(now)
         return self.test_mode_on and (
             self.test_mode_until is None or now < self.test_mode_until
         )
@@ -850,6 +873,7 @@ class Engine:
             if (
                 self.status in (Status.ARMED_AWAY, Status.ARMED_VACATION)
                 and self._config.strict_unlock
+                and not self._config.follows
                 and not self.anyone_home
             ):
                 self._pending_unlock = True
@@ -1263,9 +1287,10 @@ class Engine:
         data: Mapping[str, Any],
         *,
         token_factory: Callable[[], str] = _new_token,
+        test_mode_of: Callable[[datetime], bool] | None = None,
     ) -> Engine:
         """Restore the state; sensors that left the options are dropped."""
-        engine = cls(config, token_factory=token_factory)
+        engine = cls(config, token_factory=token_factory, test_mode_of=test_mode_of)
         known = set(config.sensors) | {config.lock}
         engine.status = Status(data["status"])
         engine.mode = Mode(data["mode"]) if data.get("mode") else None

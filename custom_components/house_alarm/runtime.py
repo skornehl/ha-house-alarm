@@ -40,7 +40,6 @@ from .const import (
     SCRIPTS,
 )
 from .engine import (
-    STORAGE_FORMAT,
     Effect,
     Engine,
     FaultReason,
@@ -62,6 +61,7 @@ from .helpers import (
     resolve,
     sensor_state,
 )
+from .house import House
 from .missing import MissingEntities
 from .outputs import Outputs
 from .push import Pusher
@@ -118,7 +118,9 @@ class HouseAlarm:
         """Prepare; ``async_load`` and ``async_start`` do the work."""
         self.hass = hass
         self.entry = entry
-        self.engine = Engine(engine_config(hass, entry.options))
+        self.house = House(engine_config(hass, entry.options))
+        # What it runs with, to tell another title from other settings.
+        self._settings = (entry.options, entry.subentries)
         self._store = _store(hass, entry.entry_id)
         # Last entity ID and name seen per stored reference, to name missing ones.
         self._known: dict[str, str] = {}
@@ -146,14 +148,22 @@ class HouseAlarm:
         # Faults already in the log, so each is logged once.
         self._logged_faults: frozenset[str] = frozenset()
 
+    @property
+    def engine(self) -> Engine:
+        """Return the main partition."""
+        return self.house.main
+
+    @property
+    def settings_changed(self) -> bool:
+        """Return whether the entry has other settings than this runs with."""
+        return self._settings != (self.entry.options, self.entry.subentries)
+
     # Lifecycle
 
     async def async_load(self) -> None:
         """Restore the state from the Store."""
         data = await self._store.async_load() or {}
-        engine = data.get("engine")
-        if engine and engine.get("format") == STORAGE_FORMAT:
-            self.engine = Engine.from_dict(self.engine.config, engine)
+        self.house.load(data)
         self._known = dict(data.get("known", {}))
         self._names = dict(data.get("names", {}))
         self.missing.load(data.get("missing", {}))
@@ -162,11 +172,9 @@ class HouseAlarm:
         self._code_locks = code.get("locks", 0)
         if locked_until := code.get("locked_until"):
             self._code_locked_until = datetime.fromisoformat(locked_until)
-        self._logged_faults = self.engine.faults
+        self._logged_faults = self.house.faults
         # The duration and the home window may have changed in the options.
-        now = dt_util.utcnow()
-        self.engine.apply_test_mode_duration(now)
-        self.engine.apply_home_window(now)
+        self.house.apply_options(dt_util.utcnow())
 
     @callback
     def async_start(self) -> None:
@@ -214,34 +222,33 @@ class HouseAlarm:
             if (stored := options.get(key)) and (entity_id := track(stored))
         ]
         for stored in missing:
-            if stored == options[CONF_LOCK] or stored in self.engine.config.sensors:
-                self.engine.set_missing(stored)
-        self._logged_faults = self.engine.faults
+            self.house.set_missing(stored)
+        self._logged_faults = self.house.faults
         self._follow_missing(missing)
 
         # Entities without a registry entry have their device class only now.
-        self.engine.update_config(engine_config(self.hass, options))
+        self.house.update_config(engine_config(self.hass, options))
         now = dt_util.utcnow()
-        effects = self.engine.apply_sensor_modes(now)
+        effects = self.house.apply_sensor_modes(now)
         locked = lock_state(self.hass.states.get(self._lock)) if self._lock else None
         anyone_home = self._anyone_home()
         # What changed while Home Assistant was down came in an unknown order.
         # Unlocking and coming home go before the sensors, locking and leaving
         # after them: a sensor change counts with the less watchful of both.
         if locked is not None and locked is not LockState.LOCKED:
-            effects += self.engine.set_lock(locked, now)
+            effects += self.house.set_lock(locked, now)
         if anyone_home:
-            effects += self.engine.set_presence(True, now)
+            effects += self.house.set_presence(True, now)
         for entity_id, stored in self._sensors.items():
             if (state := self.hass.states.get(entity_id)) is not None:
-                effects += self.engine.set_sensor(
+                effects += self.house.set_sensor(
                     stored, sensor_state(state), now, unloaded=True
                 )
-        effects += self.engine.set_presence(anyone_home, now)
+        effects += self.house.set_presence(anyone_home, now)
         if locked is LockState.LOCKED:
-            effects += self.engine.set_lock(locked, now)
+            effects += self.house.set_lock(locked, now)
         # Deadlines that passed while Home Assistant was down.
-        effects += self.engine.tick(now)
+        effects += self.house.tick(now)
         self.outputs.async_resume()
 
         tracked = [*self._sensors, *self._presence]
@@ -304,17 +311,17 @@ class HouseAlarm:
     @callback
     def arm(self, mode: Mode) -> None:
         """Arm in a fixed mode."""
-        self._handle(self.engine.arm(mode, dt_util.utcnow()))
+        self._handle(self.house.arm(mode, dt_util.utcnow()))
 
     @callback
     def disarm(self) -> None:
         """Disarm."""
-        self._handle(self.engine.disarm(dt_util.utcnow()))
+        self._handle(self.house.disarm(dt_util.utcnow()))
 
     @callback
     def trigger(self) -> None:
         """Raise an intrusion alarm by hand."""
-        self._handle(self.engine.trigger(dt_util.utcnow()))
+        self._handle(self.house.trigger(dt_util.utcnow()))
 
     @callback
     def acknowledge(
@@ -328,14 +335,14 @@ class HouseAlarm:
         """Acknowledge one alarm or all: siren off, push away, still armed."""
         self.ack_source = AckSource(by, user_id, device_id)
         try:
-            self._handle(self.engine.acknowledge(incident_id, by, dt_util.utcnow()))
+            self._handle(self.house.acknowledge(incident_id, by, dt_util.utcnow()))
         finally:
             self.ack_source = None
 
     @callback
     def test_alarm(self, kind: Kind, mode: Mode | None, siren: bool) -> None:
         """Raise a test alarm: push, siren (if asked for) and hook only."""
-        self._handle(self.engine.test_alarm(kind, mode, siren, dt_util.utcnow()))
+        self._handle(self.house.test_alarm(kind, mode, siren, dt_util.utcnow()))
 
     async def async_check_code(self, code: str | None) -> None:
         """Raise unless the code is right (or none is set).
@@ -384,7 +391,7 @@ class HouseAlarm:
     @callback
     def set_test_mode(self, enabled: bool) -> None:
         """Switch test mode."""
-        self.engine.set_test_mode(enabled, dt_util.utcnow())
+        self.house.set_test_mode(enabled, dt_util.utcnow())
         self._handle([])
 
     # Views
@@ -471,11 +478,11 @@ class HouseAlarm:
         now = dt_util.utcnow()
         effects: list[Effect] = []
         if entity_id == self._lock and (locked := lock_state(new_state)) is not None:
-            effects += self.engine.set_lock(locked, now)
+            effects += self.house.set_lock(locked, now)
         if entity_id in self._presence:
-            effects += self.engine.set_presence(self._anyone_home(), now)
+            effects += self.house.set_presence(self._anyone_home(), now)
         if (stored := self._sensors.get(entity_id)) is not None:
-            effects += self.engine.set_sensor(
+            effects += self.house.set_sensor(
                 stored, sensor_state(new_state), now, unloaded=is_unloaded(new_state)
             )
         self._handle(effects)
@@ -514,7 +521,7 @@ class HouseAlarm:
     @callback
     def _on_timer(self, now: datetime) -> None:
         self._timer = None
-        self._handle(self.engine.tick(now))
+        self._handle(self.house.tick(now))
 
     @callback
     def _handle(self, effects: list[Effect]) -> None:
@@ -527,7 +534,7 @@ class HouseAlarm:
         if self._timer is not None:
             self._timer()
             self._timer = None
-        if (deadline := self.engine.next_deadline()) is not None:
+        if (deadline := self.house.next_deadline()) is not None:
             self._timer = async_track_point_in_utc_time(self.hass, self._on_timer, deadline)
         self._update_test_mode_issue()
         for listener in list(self._listeners):
@@ -540,7 +547,7 @@ class HouseAlarm:
             for e in effects
             if isinstance(e, FaultReported) and e.reason is FaultReason.JAMMED
         }
-        faults = self.engine.faults
+        faults = self.house.faults
         for stored in sorted(faults - self._logged_faults):
             _LOGGER.warning(
                 "%s is %s",
@@ -553,7 +560,7 @@ class HouseAlarm:
 
     def _data(self) -> dict[str, Any]:
         return {
-            "engine": self.engine.as_dict(),
+            **self.house.as_dict(),
             "known": self._known,
             "names": self._names,
             "missing": self.missing.as_dict(),
@@ -567,7 +574,7 @@ class HouseAlarm:
         }
 
     def _update_test_mode_issue(self) -> None:
-        on = self.engine.test_mode(dt_util.utcnow())
+        on = self.house.test_mode(dt_util.utcnow())
         until = self.engine.test_mode_until if on else None
         if self._test_mode_issue_known and (on, until) == self._test_mode_issue:
             return

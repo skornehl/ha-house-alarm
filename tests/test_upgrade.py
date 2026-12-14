@@ -1,9 +1,9 @@
-"""Updating a running 0.3.0: same options, same stored state, same behaviour.
+"""Updating a running version: same options, same stored state, same behaviour.
 
-fixtures/state_0_3_0.json was written by House Alarm 0.3.0 itself (made-up
-house, options as 0.3.0 stored them) when it was unloaded in the middle of an
-alarm, an entry delay, standby and while armed. The tests only use what 0.3.0
-had, so they pass on it as well.
+fixtures/state_<version>.json were written by that version itself (made-up
+house, options as it stored them) when it was unloaded in the middle of an
+alarm, an entry delay, standby and while armed. The tests that run for every
+version only use what 0.3.0 had, so they pass on the old versions as well.
 """
 from __future__ import annotations
 
@@ -36,9 +36,20 @@ from .conftest import (
     set_state,
 )
 
-OLD = json.loads(
-    (Path(__file__).parent / "fixtures" / "state_0_3_0.json").read_text(encoding="utf-8")
-)
+VERSIONS = ("0_3_0", "0_5_0")
+LATEST = VERSIONS[-1]
+
+
+def _written_by(version: str) -> dict[str, Any]:
+    path = Path(__file__).parent / "fixtures" / f"state_{version}.json"
+    data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return data
+
+
+@pytest.fixture(params=VERSIONS)
+def old(request: pytest.FixtureRequest) -> dict[str, Any]:
+    """What a version left behind."""
+    return _written_by(request.param)
 
 
 @pytest.fixture(autouse=True)
@@ -50,17 +61,18 @@ async def berlin(hass: HomeAssistant, house: dict[str, str]) -> None:
 async def _update(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
+    old: dict[str, Any],
     name: str,
     phone: TestPhone | None = None,
 ) -> tuple[HouseAlarm, list[Effect]]:
-    """Load the entry with what 0.3.0 left behind; return the effects from now on."""
+    """Load the entry with what is left behind; return the effects from now on."""
     hass_storage[f"{DOMAIN}.alarm"] = {
         "version": 1,
         "minor_version": 1,
         "key": f"{DOMAIN}.alarm",
-        "data": deepcopy(OLD["stored"][name]),
+        "data": deepcopy(old["stored"][name]),
     }
-    options = deepcopy(OLD["options"])
+    options = deepcopy({**old["options"], **old.get("changes", {}).get(name, {})})
     if phone is not None:
         options[CONF_INTRUSION_RECIPIENTS] = [phone.device_id]
     entry = MockConfigEntry(domain=DOMAIN, title=TITLE, options=options, entry_id="alarm")
@@ -76,6 +88,7 @@ async def _update(
 async def test_in_the_middle_of_an_alarm(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
+    old: dict[str, Any],
     siren: dict[str, list[ServiceCall]],
     phones: dict[str, TestPhone],
     freezer: FrozenDateTimeFactory,
@@ -86,7 +99,7 @@ async def test_in_the_middle_of_an_alarm(
     await set_state(hass, WINDOW_B, "on")
     hass.states.async_set(SIREN, "on", {"supported_features": 1 | 2})
     phone = phones["a"]
-    alarm, effects = await _update(hass, hass_storage, "alarm", phone)
+    alarm, effects = await _update(hass, hass_storage, old, "alarm", phone)
     assert alarm.engine.status is Status.TRIGGERED
     assert effects == []
     assert siren["turn_on"] == siren["turn_off"] == []
@@ -95,8 +108,8 @@ async def test_in_the_middle_of_an_alarm(
     await later(hass, freezer, 2)
     assert len(siren["turn_off"]) == 1
 
-    # The button of the push 0.3.0 sent still works.
-    token = OLD["stored"]["alarm"]["engine"]["incidents"][0]["token"]
+    # The button of the push the old version sent still works.
+    token = old["stored"]["alarm"]["engine"]["incidents"][0]["token"]
     hass.bus.async_fire(
         EVENT_ACTION,
         {"action": f"{ACK_PREFIX}{token}", "device_id": phone.device_id},
@@ -118,13 +131,16 @@ async def test_in_the_middle_of_an_alarm(
 
 
 async def test_in_the_entry_delay(
-    hass: HomeAssistant, hass_storage: dict[str, Any], freezer: FrozenDateTimeFactory
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    old: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     # It ends at 14:01:01.
     freezer.move_to("2026-01-10T13:00:50+00:00")
     await set_state(hass, LOCK, "locked")
     await set_state(hass, DOOR, "on")
-    alarm, effects = await _update(hass, hass_storage, "entry_delay")
+    alarm, effects = await _update(hass, hass_storage, old, "entry_delay")
     assert alarm.engine.status is Status.PENDING
     await later(hass, freezer, 10)
     assert effects == []
@@ -134,34 +150,43 @@ async def test_in_the_entry_delay(
 
 
 async def test_unlocking_ends_the_entry_delay(
-    hass: HomeAssistant, hass_storage: dict[str, Any], freezer: FrozenDateTimeFactory
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    old: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     freezer.move_to("2026-01-10T13:00:50+00:00")
     await set_state(hass, LOCK, "locked")
     await set_state(hass, DOOR, "on")
-    alarm, effects = await _update(hass, hass_storage, "entry_delay")
+    alarm, effects = await _update(hass, hass_storage, old, "entry_delay")
     await set_state(hass, LOCK, "unlocked")
     assert alarm.engine.status is Status.DISARMED
     assert effects == []
 
 
 async def test_entry_delay_over_during_the_update(
-    hass: HomeAssistant, hass_storage: dict[str, Any], freezer: FrozenDateTimeFactory
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    old: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     freezer.move_to("2026-01-10T13:05:00+00:00")
     await set_state(hass, LOCK, "locked")
     await set_state(hass, DOOR, "on")
-    alarm, _ = await _update(hass, hass_storage, "entry_delay")
+    alarm, _ = await _update(hass, hass_storage, old, "entry_delay")
     assert alarm.engine.status is Status.TRIGGERED
 
 
 async def test_in_standby(
-    hass: HomeAssistant, hass_storage: dict[str, Any], freezer: FrozenDateTimeFactory
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    old: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     freezer.move_to("2026-01-10T13:05:00+00:00")
     await set_state(hass, PERSON_A, "home")
     await set_state(hass, LOCK, "locked")
-    alarm, effects = await _update(hass, hass_storage, "standby")
+    alarm, effects = await _update(hass, hass_storage, old, "standby")
     assert alarm.engine.display_status == "standby"
     # Everybody leaves: exit delay, then armed away.
     await set_state(hass, PERSON_A, "not_home")
@@ -178,13 +203,16 @@ async def test_in_standby(
 
 
 async def test_while_armed_home(
-    hass: HomeAssistant, hass_storage: dict[str, Any], freezer: FrozenDateTimeFactory
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    old: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     freezer.move_to("2026-01-10T23:30:00+00:00")
     await set_state(hass, PERSON_A, "home")
     await set_state(hass, LOCK, "locked")
     await set_state(hass, WINDOW_A, "on")
-    alarm, effects = await _update(hass, hass_storage, "armed_home")
+    alarm, effects = await _update(hass, hass_storage, old, "armed_home")
     assert alarm.engine.status is Status.ARMED_HOME
     # Left out when it was armed; motion does not count with someone at home.
     await set_state(hass, WINDOW_A, "unavailable")
@@ -210,12 +238,15 @@ async def test_while_armed_home(
 
 
 async def test_saving_old_options_unchanged_changes_nothing(
-    hass: HomeAssistant, hass_storage: dict[str, Any], freezer: FrozenDateTimeFactory
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    old: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     freezer.move_to("2026-01-10T13:05:00+00:00")
     await set_state(hass, PERSON_A, "home")
     await set_state(hass, LOCK, "locked")
-    alarm, effects = await _update(hass, hass_storage, "standby")
+    alarm, effects = await _update(hass, hass_storage, old, "standby")
     flow = hass.config_entries.options
     result = await flow.async_init(alarm.entry.entry_id)
     result = await flow.async_configure(result["flow_id"], {"next_step_id": "sensors"})
@@ -230,11 +261,65 @@ async def test_saving_old_options_unchanged_changes_nothing(
         key: [er.async_resolve_entity_id(registry, stored) for stored in alarm.entry.options[key]]
         for key in shown
     }
-    # A list that 0.3.0 did not have may be there, but empty.
+    # A list that the old version did not have may be there, but empty.
     saved = {
         key: value
         for key, value in {**alarm.entry.options, **sensors}.items()
-        if key in OLD["options"] or value != []
+        if key in old["options"] or value != []
     }
-    assert saved == OLD["options"]
+    assert saved == old["options"]
     assert effects == []
+
+
+async def test_test_mode_without_an_end_goes_on(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    phones: dict[str, TestPhone],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    freezer.move_to("2026-01-10T13:05:00+00:00")
+    await set_state(hass, LOCK, "locked")
+    await set_state(hass, WINDOW_B, "on")
+    old = _written_by(LATEST)
+    alarm, effects = await _update(hass, hass_storage, old, "test_mode", phones["a"])
+    assert alarm.engine.status is Status.TRIGGERED
+    (incident,) = alarm.engine.incidents.values()
+    assert incident.test is True
+    await later(hass, freezer, 30 * 24 * 3600)
+    alarm.acknowledge(None, None)
+    await set_state(hass, WINDOW_A, "on")
+    assert isinstance(effects[-1], AlarmRaised)
+    assert effects[-1].incident.test is True
+    assert effects[-1].incident.siren is False
+    assert phones["a"].calls[-1].data["data"]["channel"] == "House Alarm Test"
+
+
+async def test_detection_before_the_update_is_confirmed_after_it(
+    hass: HomeAssistant, hass_storage: dict[str, Any], freezer: FrozenDateTimeFactory
+) -> None:
+    # The window opened at 14:00:31, motion has 300 s to confirm it.
+    freezer.move_to("2026-01-10T13:03:00+00:00")
+    await set_state(hass, LOCK, "locked")
+    await set_state(hass, WINDOW_A, "on")
+    alarm, effects = await _update(hass, hass_storage, _written_by(LATEST), "unconfirmed")
+    assert alarm.engine.status is Status.ARMED_AWAY
+    await set_state(hass, MOTION, "on")
+    (raised,) = effects
+    assert isinstance(raised, AlarmRaised)
+    assert raised.incident.sensors == (WINDOW_A, MOTION)
+
+
+async def test_stores_the_same_as_before(
+    hass: HomeAssistant, hass_storage: dict[str, Any], freezer: FrozenDateTimeFactory
+) -> None:
+    # One partition: nothing an older version would not know.
+    freezer.move_to("2026-01-10T13:02:00+00:00")
+    await set_state(hass, LOCK, "locked")
+    await set_state(hass, WINDOW_B, "on")
+    old = _written_by(LATEST)
+    alarm, _ = await _update(hass, hass_storage, old, "alarm")
+    assert await hass.config_entries.async_unload(alarm.entry.entry_id)
+    stored = hass_storage[f"{DOMAIN}.alarm"]["data"]
+    before = old["stored"]["alarm"]
+    assert stored.keys() == before.keys()
+    assert stored["engine"] == before["engine"]

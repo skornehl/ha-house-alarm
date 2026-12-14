@@ -4,6 +4,7 @@ from __future__ import annotations
 from copy import deepcopy
 import json
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
@@ -11,9 +12,9 @@ from pytest_homeassistant_custom_component.common import async_fire_time_changed
 from pytest_homeassistant_custom_component.typing import WebSocketGenerator
 
 from custom_components.house_alarm.const import CONF_LOCK, CONF_TEST_MODE_DURATION, DOMAIN
-from custom_components.house_alarm.engine import Status
+from custom_components.house_alarm.engine import MAIN, Status
 from custom_components.house_alarm.missing import ISSUE_MISSING
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import ConfigEntryState, ConfigSubentry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.loader import async_get_integration_descriptions
@@ -128,3 +129,52 @@ async def test_an_existing_entry_stays_as_it_is(
     assert entry.state is ConfigEntryState.LOADED
     assert (entry.version, entry.minor_version, entry.unique_id) == (1, 1, None)
     assert entry.options == options
+
+
+async def test_other_settings_reload_another_title_does_not(
+    hass: HomeAssistant, house: dict[str, str]
+) -> None:
+    entry = await setup_alarm(hass, make_options(house))
+    first = entry.runtime_data
+    hass.config_entries.async_update_entry(entry, title="Alarm at home")
+    await hass.async_block_till_done()
+    assert entry.runtime_data is first
+
+    options = {**entry.options, CONF_TEST_MODE_DURATION: 0}
+    hass.config_entries.async_update_entry(entry, options=options)
+    await hass.async_block_till_done()
+    second = entry.runtime_data
+    assert second is not first
+    # The same settings again are no change.
+    hass.config_entries.async_update_entry(entry, options=options)
+    await hass.async_block_till_done()
+    assert entry.runtime_data is second
+    assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_sub_entries_reload_and_change_nothing_yet(
+    hass: HomeAssistant, house: dict[str, str], hass_storage: dict[str, Any]
+) -> None:
+    # Partitions will be sub-entries. A version that does not know them, like
+    # this one, has to go on with the house as it is.
+    entry = await setup_alarm(hass, make_options(house))
+    hass.states.async_set(LOCK, "locked")
+    await hass.async_block_till_done()
+    first = entry.runtime_data
+    assert first.engine.status is Status.ARMING
+    subentry = ConfigSubentry(
+        data=MappingProxyType({}), subentry_type="partition", title="Cellar", unique_id=None
+    )
+    hass.config_entries.async_add_subentry(entry, subentry)
+    await hass.async_block_till_done()
+    second = entry.runtime_data
+    assert second is not first
+    assert second.engine.status is Status.ARMING
+    assert set(second.house.partitions) == {MAIN}
+    assert "partitions" not in hass_storage[STORE_KEY]["data"]
+
+    hass.config_entries.async_remove_subentry(entry, subentry.subentry_id)
+    await hass.async_block_till_done()
+    assert entry.runtime_data is not second
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.runtime_data.engine.status is Status.ARMING

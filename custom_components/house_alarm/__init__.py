@@ -54,7 +54,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: HouseAlarmConfigEntry) -
     # After the entities, so they see the first state.
     alarm.async_start()
     entry.async_on_unload(alarm.async_stop)
+    entry.async_on_unload(entry.add_update_listener(_async_entry_changed))
     return True
+
+
+async def _async_entry_changed(hass: HomeAssistant, entry: HouseAlarmConfigEntry) -> None:
+    """Start over with other settings; another title changes nothing."""
+    if entry.runtime_data.settings_changed:
+        hass.config_entries.async_schedule_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HouseAlarmConfigEntry) -> bool:

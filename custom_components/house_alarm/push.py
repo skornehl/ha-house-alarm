@@ -42,7 +42,6 @@ from .const import (
     SCRIPTS,
 )
 from .engine import (
-    ROLE_KIND,
     AlarmAcknowledged,
     AlarmEnded,
     AlarmRaised,
@@ -243,7 +242,7 @@ class Pusher:
         """
         if incident is not None and not incident.detached:
             return incident.test
-        return self._alarm.engine.test_mode(dt_util.utcnow())
+        return self._alarm.house.test_mode(dt_util.utcnow())
 
     def alarm_payload(self, incident: Incident) -> dict[str, Any]:
         """Return the notify data of an alarm push."""
@@ -320,8 +319,7 @@ class Pusher:
         return message
 
     def _send_fault(self, effect: FaultReported) -> None:
-        role = self._alarm.engine.config.sensors.get(effect.entity)
-        kind = ROLE_KIND[role] if role else Kind.INTRUSION
+        kind = self._alarm.house.kind_of(effect.entity)
         place = describe(self.hass, self._alarm.entity_id(effect.entity))
         values = {
             "sensor": place.name,
@@ -344,14 +342,13 @@ class Pusher:
         alarm itself: the log and the repair issue are enough.
         """
         options = self._alarm.entry.options
-        sensors = self._alarm.engine.config.sensors
+        house = self._alarm.house
         scripts = {options.get(key) for key in SCRIPTS.values()}
 
         def told(stored: str) -> list[Phone]:
-            role = sensors.get(stored)
-            if role is None and stored in scripts:
+            if stored in scripts:
                 return []
-            return self.recipients(ROLE_KIND[role] if role else Kind.INTRUSION)
+            return self.recipients(house.kind_of(stored))
 
         recipients = {phone for stored in new for phone in told(stored)}
         lists = {
@@ -363,7 +360,7 @@ class Pusher:
             parts = [render(text(self.hass, "missing_message"), names=names)]
             if options[CONF_LOCK] in items:
                 parts.append(text(self.hass, "missing_lock"))
-            if any(stored in sensors for stored in items):
+            if any(house.partition_of(stored) for stored in items):
                 parts.append(text(self.hass, "missing_sensors"))
             parts.append(text(self.hass, "missing_fix"))
             # The tag replaces the push before with the longer list.
@@ -436,7 +433,7 @@ class Pusher:
         attempt: int = 0,
     ) -> None:
         """Send a push; try again on errors; wait for a receipt for alarms."""
-        if incident_id is not None and incident_id not in self._alarm.engine.incidents:
+        if incident_id is not None and incident_id not in self._alarm.house.incidents:
             # Acknowledged or ended in the meantime.
             return
         try:
@@ -474,7 +471,7 @@ class Pusher:
     ) -> None:
         key = (incident_id, phone.device_id)
         self._receipts.pop(key, None)
-        if incident_id not in self._alarm.engine.incidents:
+        if incident_id not in self._alarm.house.incidents:
             return
         resends = self._resends.get(key, 0)
         if resends >= MAX_RECEIPT_RESENDS:
@@ -502,7 +499,7 @@ class Pusher:
         value = event.data.get("tag")
         if not isinstance(value, str) or not value.startswith(TAG_PREFIX):
             return None
-        return self._alarm.engine.incidents.get(value.removeprefix(TAG_PREFIX))
+        return self._alarm.house.incidents.get(value.removeprefix(TAG_PREFIX))
 
     @staticmethod
     def _phone(event: Event, allowed: list[Phone]) -> Phone | None:
@@ -523,7 +520,7 @@ class Pusher:
         action = event.data.get("action")
         if not isinstance(action, str) or not action.startswith(ACK_PREFIX):
             return
-        incident = self._alarm.engine.incident_for_token(action.removeprefix(ACK_PREFIX))
+        incident = self._alarm.house.incident_for_token(action.removeprefix(ACK_PREFIX))
         if incident is None:
             _LOGGER.info("Ignoring the button of an alarm that is over")
             return

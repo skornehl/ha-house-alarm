@@ -10,6 +10,8 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
+from unittest.mock import AsyncMock, MagicMock, patch
+
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant_custom_component.common import (
@@ -42,6 +44,7 @@ from custom_components.house_alarm.const import (
     TITLE,
 )
 from custom_components.house_alarm.engine import MAIN
+from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL
 from homeassistant.config_entries import ConfigSubentryDataWithId
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import (
@@ -83,6 +86,31 @@ REGISTERED: dict[str, tuple[str | None, str | None, str | None]] = {
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
     """Let Home Assistant load the integration from custom_components."""
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Tests that need the web server of Home Assistant."""
+    config.addinivalue_line("markers", "real_http: without the stand-in for the frontend")
+
+
+@pytest.fixture(autouse=True)
+def mock_frontend(
+    hass: HomeAssistant, request: pytest.FixtureRequest
+) -> Iterator[MagicMock | None]:
+    """Stand in for frontend and http: the tests have no frontend build.
+
+    House Alarm only registers the static path and the module of its card.
+    """
+    if request.node.get_closest_marker("real_http"):
+        # The frontend itself needs its build.
+        hass.config.components.add("frontend")
+        with patch("custom_components.house_alarm.async_register_card"):
+            yield None
+        return
+    hass.config.components.update({"frontend", "http"})
+    hass.http = MagicMock(async_register_static_paths=AsyncMock())
+    hass.data[DATA_EXTRA_MODULE_URL] = MagicMock()
+    yield hass.http
 
 
 @pytest.fixture(autouse=True)

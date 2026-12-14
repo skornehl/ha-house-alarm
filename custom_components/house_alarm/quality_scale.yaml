@@ -17,7 +17,8 @@ rules:
       Base entity in entity.py, actions in services.py, the state machine in
       engine.py with the house above it in house.py, its connection to Home
       Assistant in runtime.py, entities that were deleted in missing.py, users
-      and their codes in users.py and code.py, and MQTT in mqtt_link.py.
+      and their codes in users.py and code.py, MQTT in mqtt_link.py, and the
+      dashboard card in frontend.py and www/.
   config-flow:
     status: done
     comment: >-

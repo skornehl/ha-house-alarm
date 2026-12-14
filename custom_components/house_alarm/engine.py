@@ -9,6 +9,9 @@ Intrusion follows the lock: locking arms (after the exit delay), unlocking
 disarms. Whether it arms "home" (silent) or "away" (loud) follows presence.
 With a home window, "home" is only armed within it: outside it the locked
 door waits (standby) for the window to start or for everybody to leave.
+"Night" and "vacation" are armed by hand only; they use the settings of "home"
+and "away" and do not follow presence. Every sensor counts in the modes of its
+role unless the options say otherwise.
 Water and smoke are always armed and share the push, siren and acknowledge
 logic.
 """
@@ -39,7 +42,7 @@ class Role(StrEnum):
     ENTRY = "entry"
     # Doors and windows: trigger at once.
     PERIMETER = "perimeter"
-    # Motion inside: only when armed away.
+    # Motion inside: not at home or at night, unless the options say so.
     INTERIOR = "interior"
     WATER = "water"
     SMOKE = "smoke"
@@ -55,10 +58,25 @@ ROLE_KIND: Mapping[Role, Kind] = {
 
 
 class Mode(StrEnum):
-    """Armed mode."""
+    """Armed mode. The lock and presence only choose between home and away."""
 
     HOME = "home"
+    NIGHT = "night"
     AWAY = "away"
+    VACATION = "vacation"
+
+    @property
+    def base(self) -> Mode:
+        """The mode (home or away) whose delays, siren switch and texts count."""
+        return Mode.HOME if self in (Mode.HOME, Mode.NIGHT) else Mode.AWAY
+
+
+# Modes a sensor counts in unless the options say otherwise.
+ROLE_MODES: Mapping[Role, frozenset[Mode]] = {
+    Role.ENTRY: frozenset(Mode),
+    Role.PERIMETER: frozenset(Mode),
+    Role.INTERIOR: frozenset({Mode.AWAY, Mode.VACATION}),
+}
 
 
 class Status(StrEnum):
@@ -67,12 +85,15 @@ class Status(StrEnum):
     DISARMED = "disarmed"
     ARMING = "arming"
     ARMED_HOME = "armed_home"
+    ARMED_NIGHT = "armed_night"
     ARMED_AWAY = "armed_away"
+    ARMED_VACATION = "armed_vacation"
     PENDING = "pending"
     TRIGGERED = "triggered"
 
 
-ARMED: Mapping[Mode, Status] = {Mode.HOME: Status.ARMED_HOME, Mode.AWAY: Status.ARMED_AWAY}
+ARMED: Mapping[Mode, Status] = {mode: Status(f"armed_{mode.value}") for mode in Mode}
+ARMED_STATUSES = frozenset(ARMED.values())
 
 
 class LockState(StrEnum):
@@ -154,6 +175,8 @@ class EngineConfig:
     lock: str
     # Sensors of the same device count once per alarm (sensor -> device).
     groups: Mapping[str, str] = field(default_factory=dict)
+    # Intrusion sensors that count in other modes than their role does.
+    sensor_modes: Mapping[str, frozenset[Mode]] = field(default_factory=dict)
     home: ModeSettings = ModeSettings()
     away: ModeSettings = ModeSettings(
         exit_delay=timedelta(seconds=30), entry_delay=timedelta(seconds=30)
@@ -171,11 +194,15 @@ class EngineConfig:
 
     def mode_settings(self, mode: Mode) -> ModeSettings:
         """Return the settings of an armed mode."""
-        return self.home if mode is Mode.HOME else self.away
+        return self.home if mode.base is Mode.HOME else self.away
 
     def kind_settings(self, kind: Kind) -> KindSettings:
         """Return the settings of an alarm kind."""
         return self.kinds.get(kind, KindSettings())
+
+    def counts(self, sensor: str, mode: Mode) -> bool:
+        """Return whether an intrusion sensor counts in an armed mode."""
+        return mode in self.sensor_modes.get(sensor, ROLE_MODES[self.sensors[sensor]])
 
 
 @dataclass(frozen=True, slots=True)
@@ -275,7 +302,11 @@ class AlarmEnded:
 
 @dataclass(frozen=True, slots=True)
 class ArmingWarning:
-    """Arming with open or unreachable sensors; the open ones are bypassed."""
+    """Arming with open or unreachable sensors; the open ones are bypassed.
+
+    Also for doors and windows that are open when a switch of the mode makes
+    them count.
+    """
 
     open: tuple[str, ...]
     unavailable: tuple[str, ...]
@@ -332,9 +363,17 @@ class Engine:
         self.lock_position: LockState | None = None
         self.anyone_home = False
         self.sensors: dict[str, SensorState] = {}
+        # Open since before they counted: left out until they close. Holds
+        # sensors that do not count in the mode as well, see ``left_out``.
         self.bypassed: set[str] = set()
+        # Named in a warning since arming. Not stored: at worst the push about
+        # an open window comes once more after a restart.
+        self._named: set[str] = set()
+        # The sensors that counted at the last arming or switch of the mode.
+        self._counted: set[str] = set()
         self.incidents: dict[str, Incident] = {}
         self.last: Incident | None = None
+        # Night and vacation use the switch of home and away.
         self.siren_enabled: dict[Mode, bool] = {Mode.HOME: False, Mode.AWAY: True}
         self.test_mode_on = False
         # None while on: no end (test mode duration 0).
@@ -359,9 +398,14 @@ class Engine:
         return self._config
 
     @property
+    def armed(self) -> bool:
+        """Return whether a mode is armed (no delay running, no alarm)."""
+        return self.status in ARMED_STATUSES
+
+    @property
     def display_status(self) -> str:
         """Return the status including "acknowledged" (armed again after an alarm)."""
-        if self.acknowledged and self.status in (Status.ARMED_HOME, Status.ARMED_AWAY):
+        if self.acknowledged and self.armed:
             return "acknowledged"
         if self.held:
             return "standby"
@@ -391,6 +435,10 @@ class Engine:
             if self.sensors.get(sensor) is SensorState.OPEN
             and (kind is None or ROLE_KIND[role] is kind)
         ]
+
+    def left_out(self) -> set[str]:
+        """Return the bypassed sensors that would count otherwise."""
+        return self.bypassed & self._counting(self.mode)
 
     def active(self, kind: Kind) -> Incident | None:
         """Return the active alarm of a kind (test alarms excluded)."""
@@ -454,9 +502,7 @@ class Engine:
             # With strict unlocking presence alone never disarms.
             return self._hold()
         if self.mode is not None and not self.forced:
-            self.mode = self._presence_mode()
-            if self.status in (Status.ARMED_HOME, Status.ARMED_AWAY):
-                self.status = ARMED[self.mode]
+            return self._switch_mode(self._presence_mode(), now)
         return []
 
     def set_sensor(self, sensor: str, state: SensorState, now: datetime) -> list[Effect]:
@@ -476,6 +522,7 @@ class Engine:
         self._clear_fault(sensor)
         if state is SensorState.CLOSED:
             self.bypassed.discard(sensor)
+            self._named.discard(sensor)
             if kind is Kind.INTRUSION:
                 return []
             return self._on_hazard_cleared(kind)
@@ -492,11 +539,9 @@ class Engine:
         """Arm in a fixed mode (service call); it does not follow presence."""
         if self.status is Status.DISARMED:
             return self._start_arming(mode, now)
-        if self.status in (Status.ARMING, Status.ARMED_HOME, Status.ARMED_AWAY):
+        if self.status is Status.ARMING or self.armed:
             self.forced = True
-            self.mode = mode
-            if self.status is not Status.ARMING:
-                self.status = ARMED[mode]
+            return self._switch_mode(mode, now)
         return []
 
     def disarm(self, now: datetime) -> list[Effect]:
@@ -563,6 +608,10 @@ class Engine:
             self.test_mode_until = now + duration
             self._deadlines[_TEST_MODE] = self.test_mode_until
 
+    def apply_sensor_modes(self, now: datetime) -> list[Effect]:
+        """Treat sensors that count since a change of the options like a switch of the mode."""
+        return self._switch_mode(self.mode, now) if self.mode is not None else []
+
     def apply_home_window(self, now: datetime) -> None:
         """Follow a changed home window from the next ``tick`` on."""
         if self._config.home_window == self._window:
@@ -603,6 +652,45 @@ class Engine:
             for sensor, role in self._config.sensors.items()
             if ROLE_KIND[role] is Kind.INTRUSION
         ]
+
+    def _counting(self, mode: Mode | None) -> set[str]:
+        """Return the intrusion sensors that count in a mode (without one: all)."""
+        return {
+            sensor
+            for sensor in self._intrusion_sensors()
+            if mode is None or self._config.counts(sensor, mode)
+        }
+
+    def _switch_mode(self, mode: Mode, now: datetime) -> list[Effect]:
+        """Change the mode while arming, armed or in an alarm.
+
+        Sensors that start to count are treated like at arming: what is open
+        stays out until it closes, and doors and windows are named. What no
+        longer counts is no fault.
+        """
+        self.mode = mode
+        if self.armed:
+            self.status = ARMED[mode]
+        counting = self._counting(mode)
+        for sensor in self._counted - counting:
+            self._deadlines.pop(_FAULT + sensor, None)
+        added = counting - self._counted
+        self._counted = counting
+        for sensor in sorted(added):
+            if self.sensors.get(sensor) is SensorState.UNAVAILABLE:
+                self._start_fault(sensor, now)
+        out = self.bypassed
+        if self.status is Status.ARMING:
+            # Left out at the end of the exit delay.
+            out = set(self.open_sensors(Kind.INTRUSION))
+        # Motion clears on its own; an open window has to be told.
+        named = tuple(
+            sensor
+            for sensor, role in self._config.sensors.items()
+            if sensor in added & (out - self._named) and role is not Role.INTERIOR
+        )
+        self._named.update(named)
+        return [ArmingWarning(named, ())] if named else []
 
     def _next_window_change(self, window: tuple[time, time], now: datetime) -> datetime:
         zone = self._config.time_zone
@@ -659,9 +747,9 @@ class Engine:
 
     def _on_unlocked(self, now: datetime) -> list[Effect]:
         self.held = False
-        if self.status in (Status.ARMING, Status.ARMED_HOME, Status.ARMED_AWAY):
+        if self.status is Status.ARMING or self.armed:
             if (
-                self.status is Status.ARMED_AWAY
+                self.status in (Status.ARMED_AWAY, Status.ARMED_VACATION)
                 and self._config.strict_unlock
                 and not self.anyone_home
             ):
@@ -691,11 +779,13 @@ class Engine:
         self.mode = mode or self._presence_mode()
         self.acknowledged = False
         effects: list[Effect] = []
-        sensors = self._intrusion_sensors()
+        self._counted = self._counting(self.mode)
+        sensors = [s for s in self._intrusion_sensors() if s in self._counted]
         open_ = tuple(s for s in sensors if self.sensors.get(s) is SensorState.OPEN)
         unavailable = tuple(
             s for s in sensors if self.sensors.get(s) is SensorState.UNAVAILABLE
         )
+        self._named = set(open_)
         if open_ or unavailable:
             effects.append(ArmingWarning(open_, unavailable))
             # Already reported with the warning.
@@ -709,12 +799,10 @@ class Engine:
         return effects
 
     def _arm_now(self, now: datetime) -> list[Effect]:
-        if not self.forced:
-            self.mode = self._presence_mode()
-            if self.mode is Mode.HOME and not self.in_home_window(now):
-                # Someone came home during the exit delay, outside the window.
-                return self._hold()
         assert self.mode is not None
+        if not self.forced and self.mode is Mode.HOME and not self.in_home_window(now):
+            # Someone came home during the exit delay, outside the window.
+            return self._hold()
         self.status = ARMED[self.mode]
         self.bypassed = set(self.open_sensors(Kind.INTRUSION))
         return []
@@ -722,7 +810,9 @@ class Engine:
     def _on_intrusion_open(self, sensor: str, role: Role, now: datetime) -> list[Effect]:
         if sensor in self.bypassed or self.status in (Status.DISARMED, Status.ARMING):
             return []
-        if role is Role.INTERIOR and self.mode is Mode.HOME:
+        if sensor not in self._counting(self.mode):
+            # Still open when a switch of the mode makes it count: no alarm.
+            self.bypassed.add(sensor)
             return []
         if self.status is Status.PENDING:
             # Entry route and inside follow the running entry delay.
@@ -771,7 +861,7 @@ class Engine:
             sensors=tuple(self._dedupe(sensors)),
             mode=mode,
             test=test,
-            siren=not test and self.siren_enabled[mode],
+            siren=not test and self.siren_enabled[mode.base],
             manual=manual,
         )
         self._add(incident, now)
@@ -810,6 +900,7 @@ class Engine:
         self.acknowledged = False
         self.held = False
         self.bypassed.clear()
+        self._named.clear()
         for sensor in self._intrusion_sensors():
             self._clear_fault(sensor)
         return effects
@@ -931,7 +1022,7 @@ class Engine:
         if role is None or ROLE_KIND[role] is not Kind.INTRUSION:
             # The lock, water and smoke always count.
             return True
-        return self.status is not Status.DISARMED
+        return self.status is not Status.DISARMED and entity in self._counting(self.mode)
 
     def _start_fault(self, entity: str, now: datetime) -> None:
         if entity not in self._faults:
@@ -986,6 +1077,7 @@ class Engine:
             "faults": sorted(self._faults),
             "held": self.held,
             "home_window": [edge.isoformat() for edge in self._window] if self._window else None,
+            "counted": sorted(self._counted),
         }
 
     @classmethod
@@ -1039,4 +1131,7 @@ class Engine:
         if window := data.get("home_window"):
             start, end = (time.fromisoformat(edge) for edge in window)
             engine._window = (start, end)
+        counted = data.get("counted")
+        # Stored before sensors had modes: nothing starts to count.
+        engine._counted = engine._counting(engine.mode) if counted is None else set(counted)
         return engine

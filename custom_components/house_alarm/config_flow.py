@@ -60,6 +60,7 @@ from .const import (
     CONF_PERIMETER_SENSORS,
     CONF_PERSONS,
     CONF_PRESENCE_SOURCES,
+    CONF_SENSOR_MODES,
     CONF_SMOKE_END,
     CONF_SMOKE_MAX_DURATION,
     CONF_SIREN,
@@ -75,6 +76,7 @@ from .const import (
     CONF_WATER_SIREN,
     DEFAULT_OPTIONS,
     DOMAIN,
+    NOT_ARMED,
     RECIPIENTS,
     ROLE_OPTIONS,
     SCRIPTS,
@@ -82,8 +84,8 @@ from .const import (
     TEXT_KEYS,
     TITLE,
 )
-from .engine import EndPolicy, Kind
-from .helpers import resolve, stored_id, stored_ids
+from .engine import ROLE_KIND, ROLE_MODES, EndPolicy, Kind, Role
+from .helpers import option, resolve, sensor_modes, stored_id, stored_ids
 from .texts import text
 
 # Options that hold one entity or a list of them.
@@ -179,6 +181,29 @@ SENSORS_SCHEMA = vol.Schema(
         vol.Optional(CONF_SMOKE_SENSORS, default=[]): _entities("binary_sensor", ["smoke"]),
     }
 )
+
+
+def _intrusion_sensors(options: Mapping[str, Any]) -> dict[str, Role]:
+    """Return the stored intrusion sensors and their roles."""
+    return {
+        stored: role
+        for role, key in ROLE_OPTIONS.items()
+        if ROLE_KIND[role] is Kind.INTRUSION
+        for stored in option(options, key)
+    }
+
+
+def _without_stale_modes(options: dict[str, Any]) -> dict[str, Any]:
+    """Forget the modes of sensors that are no longer picked."""
+    if CONF_SENSOR_MODES in options:
+        sensors = _intrusion_sensors(options)
+        options[CONF_SENSOR_MODES] = {
+            stored: modes
+            for stored, modes in options[CONF_SENSOR_MODES].items()
+            if stored in sensors
+        }
+    return options
+
 
 PHONES = DeviceSelector(DeviceSelectorConfig(integration="mobile_app", multiple=True))
 
@@ -362,8 +387,9 @@ class HouseAlarmConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             errors = _check_sensors({**shown, **user_input})
             if not errors:
+                options = {**entry.options, **_to_options(self.hass, user_input)}
                 return self.async_update_reload_and_abort(
-                    entry, options={**entry.options, **_to_options(self.hass, user_input)}
+                    entry, options=_without_stale_modes(options)
                 )
         return self.async_show_form(
             step_id="reconfigure",
@@ -381,7 +407,16 @@ class HouseAlarmOptionsFlow(OptionsFlowWithReload):
         """Pick a section."""
         return self.async_show_menu(
             step_id="init",
-            menu_options=["general", "sensors", "alarms", "push", "siren", "texts", "code"],
+            menu_options=[
+                "general",
+                "sensors",
+                "modes",
+                "alarms",
+                "push",
+                "siren",
+                "texts",
+                "code",
+            ],
         )
 
     async def async_step_general(
@@ -395,6 +430,51 @@ class HouseAlarmOptionsFlow(OptionsFlowWithReload):
     ) -> ConfigFlowResult:
         """Which sensors raise which alarm."""
         return self._step("sensors", SENSORS_SCHEMA, user_input, _check_sensors)
+
+    async def async_step_modes(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Which intrusion sensors do not count in which armed mode.
+
+        One list per mode instead of a field per sensor. Only what differs
+        from the role is stored, so a sensor added later counts as usual.
+        """
+        registry = er.async_get(self.hass)
+        options = dict(self.config_entry.options)
+        modes = sensor_modes(options)
+        sensors = {
+            entity_id: (stored, role)
+            for stored, role in _intrusion_sensors(options).items()
+            if (entity_id := resolve(registry, stored))
+        }
+        if user_input is not None:
+            changed: dict[str, list[str]] = {}
+            for entity_id, (stored, role) in sensors.items():
+                counts = [m for m, key in NOT_ARMED.items() if entity_id not in user_input[key]]
+                if frozenset(counts) != ROLE_MODES[role]:
+                    changed[stored] = [mode.value for mode in counts]
+            options[CONF_SENSOR_MODES] = changed
+            return self.async_create_entry(data=options)
+        schema = vol.Schema(
+            {
+                vol.Optional(key, default=[]): EntitySelector(
+                    EntitySelectorConfig(include_entities=list(sensors), multiple=True)
+                )
+                for key in NOT_ARMED.values()
+            }
+        )
+        suggested = {
+            key: [
+                entity_id
+                for entity_id, (stored, role) in sensors.items()
+                if mode not in modes.get(stored, ROLE_MODES[role])
+            ]
+            for mode, key in NOT_ARMED.items()
+        }
+        return self.async_show_form(
+            step_id="modes",
+            data_schema=self.add_suggested_values_to_schema(schema, suggested),
+        )
 
     async def async_step_alarms(
         self, user_input: dict[str, Any] | None = None
@@ -507,4 +587,5 @@ class HouseAlarmOptionsFlow(OptionsFlowWithReload):
             for key, value in self.config_entry.options.items()
             if key not in {str(field) for field in schema.schema}
         }
-        return self.async_create_entry(data={**options, **_to_options(self.hass, user_input)})
+        options |= _to_options(self.hass, user_input)
+        return self.async_create_entry(data=_without_stale_modes(options))

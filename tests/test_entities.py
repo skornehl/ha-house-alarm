@@ -4,12 +4,17 @@ from __future__ import annotations
 from datetime import timedelta
 
 from freezegun.api import FrozenDateTimeFactory
+import pytest
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_fire_time_changed,
 )
 
-from custom_components.house_alarm.const import CONF_ENTRY_SENSORS
+from custom_components.house_alarm.const import (
+    CONF_ENTRY_SENSORS,
+    CONF_INTRUSION_RECIPIENTS,
+    CONF_SIREN,
+)
 from custom_components.house_alarm.engine import Kind, LockState, Mode, SensorState
 from custom_components.house_alarm.helpers import (
     describe,
@@ -22,6 +27,8 @@ from homeassistant.const import (
     ATTR_ENTITY_ID,
     SERVICE_ALARM_ARM_AWAY,
     SERVICE_ALARM_ARM_HOME,
+    SERVICE_ALARM_ARM_NIGHT,
+    SERVICE_ALARM_ARM_VACATION,
     SERVICE_ALARM_DISARM,
     SERVICE_ALARM_TRIGGER,
     SERVICE_TURN_OFF,
@@ -30,16 +37,18 @@ from homeassistant.const import (
     STATE_ON,
     STATE_UNKNOWN,
 )
-from homeassistant.core import HomeAssistant, State
+from homeassistant.core import HomeAssistant, ServiceCall, State
 from homeassistant.util import dt as dt_util
 
 from .conftest import (
     DOOR,
     LOCK,
+    SIREN,
     SMOKE,
     WATER,
     WINDOW_A,
     WINDOW_B,
+    TestPhone,
     entity,
     make_options,
     setup_alarm,
@@ -103,6 +112,42 @@ async def test_panel(hass: HomeAssistant, alarm_entry: MockConfigEntry) -> None:
     event = _state(hass, "event", "alarm")
     assert event.attributes["event_type"] == "ended"
     assert event.attributes["reason"] == "disarmed"
+
+
+@pytest.mark.parametrize(
+    ("service", "status", "siren_calls", "title"),
+    [
+        (SERVICE_ALARM_ARM_NIGHT, "armed_night", 0, "🕵️ Possible break-in: Kitchen"),
+        (SERVICE_ALARM_ARM_VACATION, "armed_vacation", 1, "🚔 BREAK-IN: Kitchen"),
+    ],
+)
+async def test_night_and_vacation(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    siren: dict[str, list[ServiceCall]],
+    phones: dict[str, TestPhone],
+    freezer: FrozenDateTimeFactory,
+    service: str,
+    status: str,
+    siren_calls: int,
+    title: str,
+) -> None:
+    phone = phones["a"]
+    options = make_options(
+        house, **{CONF_SIREN: SIREN, CONF_INTRUSION_RECIPIENTS: [phone.device_id]}
+    )
+    await setup_alarm(hass, options)
+    await _panel(hass, service)
+    await _later(hass, freezer, 31)
+    assert _state(hass, "alarm_control_panel", "panel").state == status
+    assert _state(hass, "sensor", "status").state == status
+
+    # Siren switch and texts of home or away; the event names the mode.
+    await _set(hass, WINDOW_B, "on")
+    assert phone.calls[-1].data["title"] == title
+    assert len(siren["turn_on"]) == siren_calls
+    event = _state(hass, "event", "alarm")
+    assert event.attributes["mode"] == status.removeprefix("armed_")
 
 
 async def test_alarm_sensors_and_event(

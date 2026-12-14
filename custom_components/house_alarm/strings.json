@@ -49,6 +49,7 @@
         "menu_options": {
           "general": "Lock, presence and delays",
           "sensors": "Sensors",
+          "modes": "Sensors per mode",
           "alarms": "Water, smoke, faults and test mode",
           "push": "Push notifications",
           "siren": "Siren and scripts",
@@ -98,9 +99,25 @@
         "data_description": {
           "entry_sensors": "Usually the front door. Opening it starts the entry delay instead of an alarm.",
           "perimeter_sensors": "Raise an alarm at once.",
-          "interior_sensors": "Only when nobody is at home.",
+          "interior_sensors": "Only when nobody is at home, unless set otherwise under Sensors per mode.",
           "water_sensors": "Pick one sensor per device; several sensors of one device count once per alarm.",
           "smoke_sensors": "Smoke detectors."
+        }
+      },
+      "modes": {
+        "title": "Sensors per mode",
+        "description": "Pick the sensors that do not count in a mode, for example the bedroom window at home and at night. They raise no alarm there and are not reported as open or not answering. The lock arms home or away; night and vacation are armed on the panel or by an automation.",
+        "data": {
+          "not_armed_home": "Not armed at home",
+          "not_armed_night": "Not armed at night",
+          "not_armed_away": "Not armed away",
+          "not_armed_vacation": "Not armed on vacation"
+        },
+        "data_description": {
+          "not_armed_home": "Someone is at home. Sensors from the list Inside are left out here by default.",
+          "not_armed_night": "Delays, siren switch and texts as at home.",
+          "not_armed_away": "Nobody is at home.",
+          "not_armed_vacation": "Delays, siren switch and texts as away. Someone coming home does not change the mode."
         }
       },
       "alarms": {
@@ -260,7 +277,9 @@
           "disarmed": "Disarmed",
           "arming": "Exit delay",
           "armed_home": "Armed home",
+          "armed_night": "Armed night",
           "armed_away": "Armed away",
+          "armed_vacation": "Armed vacation",
           "pending": "Entry delay",
           "triggered": "Triggered",
           "acknowledged": "Acknowledged",

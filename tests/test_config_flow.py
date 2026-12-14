@@ -31,6 +31,7 @@ from custom_components.house_alarm.const import (
     CONF_PERIMETER_SENSORS,
     CONF_PERSONS,
     CONF_PRESENCE_SOURCES,
+    CONF_SENSOR_MODES,
     CONF_SIREN,
     CONF_SIREN_TONE,
     CONF_SIREN_VOLUME,
@@ -52,6 +53,7 @@ from custom_components.house_alarm.const import (
     DOMAIN,
     TITLE,
 )
+from custom_components.house_alarm.engine import Mode
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
@@ -199,6 +201,7 @@ async def _open(hass: HomeAssistant, entry: MockConfigEntry, step: str) -> Any:
     assert result["menu_options"] == [
         "general",
         "sensors",
+        "modes",
         "alarms",
         "push",
         "siren",
@@ -329,6 +332,83 @@ async def test_options_sensors(hass: HomeAssistant, house: dict[str, str]) -> No
     assert entry.options[CONF_INTERIOR_SENSORS] == [MOTION]
     assert entry.options[CONF_WATER_SENSORS] == []
     assert entry.options[CONF_LOCK] == house[LOCK]
+
+
+async def test_options_modes(hass: HomeAssistant, house: dict[str, str]) -> None:
+    entry = await setup_alarm(hass, make_options(house))
+    result = await _open(hass, entry, "modes")
+    # As it is without this step: motion only counts when nobody is at home.
+    shown = suggested(result)
+    assert shown == {
+        "not_armed_home": [MOTION],
+        "not_armed_night": [MOTION],
+        "not_armed_away": [],
+        "not_armed_vacation": [],
+    }
+    # Only intrusion sensors can be picked.
+    selector = result["data_schema"].schema["not_armed_home"]
+    assert selector.config["include_entities"] == [DOOR, WINDOW_A, WINDOW_B, MOTION]
+
+    # Saved as shown: nothing differs from the roles, nothing is stored.
+    result = await hass.config_entries.options.async_configure(result["flow_id"], shown)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert entry.options[CONF_SENSOR_MODES] == {}
+
+    # The kitchen window does not count at home and at night, motion counts at night.
+    result = await _open(hass, entry, "modes")
+    picked = {
+        "not_armed_home": [MOTION, WINDOW_B],
+        "not_armed_night": [WINDOW_B],
+        "not_armed_away": [],
+        "not_armed_vacation": [],
+    }
+    result = await hass.config_entries.options.async_configure(result["flow_id"], picked)
+    await hass.async_block_till_done()
+    assert entry.options[CONF_SENSOR_MODES] == {
+        house[WINDOW_B]: ["away", "vacation"],
+        MOTION: ["night", "away", "vacation"],
+    }
+    config = entry.runtime_data.engine.config
+    assert config.counts(house[WINDOW_B], Mode.HOME) is False
+    assert config.counts(house[WINDOW_B], Mode.AWAY) is True
+    assert config.counts(WINDOW_A, Mode.HOME) is True
+    assert config.counts(MOTION, Mode.NIGHT) is True
+    shown = suggested(await _open(hass, entry, "modes"))
+    assert shown == {**picked, "not_armed_home": [WINDOW_B, MOTION]}
+
+
+async def test_modes_follow_the_picked_sensors(
+    hass: HomeAssistant, house: dict[str, str]
+) -> None:
+    modes = {house[WINDOW_B]: ["away", "vacation"], WINDOW_A: ["away"]}
+    options = make_options(
+        house, **{CONF_INTERIOR_SENSORS: [], CONF_SENSOR_MODES: modes}
+    )
+    entry = await setup_alarm(hass, options)
+    # The kitchen window moves to another list and keeps its modes; the other
+    # window is gone; motion is new and gets the modes of its role.
+    result = await _open(hass, entry, "sensors")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_ENTRY_SENSORS: [DOOR, WINDOW_B], CONF_INTERIOR_SENSORS: [MOTION]},
+    )
+    await hass.async_block_till_done()
+    assert entry.options[CONF_SENSOR_MODES] == {house[WINDOW_B]: ["away", "vacation"]}
+    shown = suggested(await _open(hass, entry, "modes"))
+    assert shown["not_armed_home"] == [WINDOW_B, MOTION]
+    assert shown["not_armed_away"] == []
+
+    # Reconfiguring forgets them the same way.
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_RECONFIGURE, "entry_id": entry.entry_id},
+    )
+    await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_LOCK: LOCK, CONF_ENTRY_SENSORS: [DOOR]}
+    )
+    await hass.async_block_till_done()
+    assert entry.options[CONF_SENSOR_MODES] == {}
 
 
 async def test_options_alarms(hass: HomeAssistant, house: dict[str, str]) -> None:

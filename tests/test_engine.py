@@ -1191,3 +1191,284 @@ def test_home_window_ignores_test_mode() -> None:
     engine.tick(berlin(1, 22))
     assert engine.status is Status.ARMED_HOME
     assert raised(engine.set_sensor(WIN_A, OPEN, berlin(1, 23))).test is True
+
+
+# Modes per sensor, night and vacation.
+
+# The bedroom window counts only when nobody is at home.
+BEDROOM = {WIN_A: frozenset({Mode.AWAY, Mode.VACATION})}
+
+
+def test_sensor_that_does_not_count_at_home() -> None:
+    engine = make(sensor_modes=BEDROOM)
+    engine.set_presence(True, T0)
+    engine.set_sensor(WIN_A, OPEN, T0)
+    # Open at locking: no warning, not left out.
+    assert engine.set_lock(LockState.LOCKED, at(1)) == []
+    assert engine.status is Status.ARMED_HOME
+    assert engine.left_out() == set()
+    assert engine.set_sensor(WIN_A, CLOSED, at(2)) == []
+    assert engine.set_sensor(WIN_A, OPEN, at(3)) == []
+    # Not answering is no fault either, also later when it stays away.
+    engine.set_sensor(WIN_A, GONE, at(4))
+    assert engine.next_deadline() is None
+    # The other window counts as before.
+    assert raised(engine.set_sensor(WIN_B, OPEN, at(5))).sensors == (WIN_B,)
+
+
+def test_sensor_counts_again_when_nobody_is_home() -> None:
+    engine = armed(Mode.AWAY, sensor_modes=BEDROOM)
+    assert raised(engine.set_sensor(WIN_A, OPEN, at(100))).sensors == (WIN_A,)
+
+
+def test_leaving_with_an_open_window_that_starts_to_count() -> None:
+    engine = armed(Mode.HOME, sensor_modes=BEDROOM)
+    engine.set_sensor(WIN_A, OPEN, at(100))
+    # Named like at arming, left out until it closes, no alarm.
+    assert engine.set_presence(False, at(110)) == [ArmingWarning((WIN_A,), ())]
+    assert engine.status is Status.ARMED_AWAY
+    assert engine.left_out() == {WIN_A}
+    engine.set_sensor(WIN_A, GONE, at(120))
+    assert engine.set_sensor(WIN_A, OPEN, at(130)) == []
+    # Presence that comes and goes does not name it again.
+    assert engine.set_presence(True, at(140)) == []
+    assert engine.left_out() == set()
+    assert engine.set_presence(False, at(150)) == []
+    assert engine.left_out() == {WIN_A}
+    # Closed once, it is watched again, and named again if it is left open.
+    engine.set_sensor(WIN_A, CLOSED, at(160))
+    assert raised(engine.set_sensor(WIN_A, OPEN, at(170))).sensors == (WIN_A,)
+
+
+def test_leaving_with_a_window_that_is_open_and_not_answering() -> None:
+    engine = armed(Mode.HOME, sensor_modes=BEDROOM)
+    engine.set_sensor(WIN_A, OPEN, at(100))
+    engine.set_sensor(WIN_A, GONE, at(101))
+    assert engine.set_presence(False, at(110)) == [ArmingWarning((WIN_A,), ())]
+    assert engine.set_sensor(WIN_A, OPEN, at(120)) == []
+    assert engine.status is Status.ARMED_AWAY
+
+
+def test_motion_that_is_on_when_the_last_one_leaves() -> None:
+    engine = armed(Mode.HOME)
+    engine.set_sensor(MOTION, OPEN, at(100))
+    # Motion clears on its own: left out, but no push.
+    assert engine.set_presence(False, at(101)) == []
+    assert engine.left_out() == {MOTION}
+    # A short outage is no new motion.
+    engine.set_sensor(MOTION, GONE, at(102))
+    assert engine.set_sensor(MOTION, OPEN, at(103)) == []
+    engine.set_sensor(MOTION, CLOSED, at(110))
+    assert raised(engine.set_sensor(MOTION, OPEN, at(120))).sensors == (MOTION,)
+
+
+def test_motion_is_not_reported_at_home() -> None:
+    engine = make()
+    engine.set_presence(True, T0)
+    engine.set_sensor(MOTION, OPEN, T0)
+    assert engine.set_lock(LockState.LOCKED, T0) == []
+    engine.set_sensor(MOTION, GONE, at(1))
+    assert engine.next_deadline() is None
+
+
+def test_fault_follows_the_mode() -> None:
+    engine = armed(Mode.HOME, sensor_modes=BEDROOM)
+    engine.set_sensor(WIN_A, GONE, at(100))
+    assert engine.next_deadline() is None
+    # It starts to count: reported after the fault delay.
+    assert engine.set_presence(False, at(200)) == []
+    assert engine.next_deadline() == at(500)
+    # It stops to count before: no report.
+    engine.set_presence(True, at(300))
+    assert engine.next_deadline() is None
+    engine.set_presence(False, at(400))
+    assert engine.tick(at(700)) == [FaultReported(WIN_A, FaultReason.UNAVAILABLE)]
+    # Reported once, however often the mode switches.
+    engine.set_presence(True, at(800))
+    engine.set_presence(False, at(900))
+    assert engine.next_deadline() is None
+
+
+def test_motion_can_count_at_home() -> None:
+    engine = armed(Mode.HOME, sensor_modes={MOTION: frozenset(Mode)})
+    assert raised(engine.set_sensor(MOTION, OPEN, at(100))).mode is Mode.HOME
+
+
+def test_manual_alarm_while_disarmed_takes_every_sensor() -> None:
+    engine = make(sensor_modes={WIN_A: frozenset()})
+    raised(engine.trigger(T0))
+    assert isinstance(engine.set_sensor(WIN_A, OPEN, at(1))[0], AlarmUpdated)
+
+
+def test_changed_modes_apply_at_the_next_start() -> None:
+    engine = armed(Mode.HOME, sensor_modes=BEDROOM)
+    engine.set_sensor(WIN_A, OPEN, at(100))
+    data = engine.as_dict()
+    # Same options: nothing to tell.
+    same = Engine.from_dict(engine.config, data)
+    assert same.apply_sensor_modes(at(110)) == []
+    assert same.left_out() == set()
+    # The bedroom window counts at home now and is open: left out and named.
+    changed = Engine.from_dict(replace(engine.config, sensor_modes={}), data)
+    assert changed.apply_sensor_modes(at(110)) == [ArmingWarning((WIN_A,), ())]
+    changed.set_sensor(WIN_A, GONE, at(120))
+    assert changed.set_sensor(WIN_A, OPEN, at(130)) == []
+    # Disarmed: nothing to do.
+    assert make().apply_sensor_modes(T0) == []
+
+
+def test_bypassed_window_that_becomes_a_water_sensor() -> None:
+    engine = make()
+    engine.set_sensor(WIN_A, OPEN, T0)
+    engine.set_lock(LockState.LOCKED, T0)
+    engine.tick(at(60))
+    assert engine.left_out() == {WIN_A}
+    config = replace(engine.config, sensors={**SENSORS, WIN_A: Role.WATER})
+    restored = Engine.from_dict(config, engine.as_dict())
+    assert restored.apply_sensor_modes(at(100)) == []
+    assert restored.set_presence(True, at(110)) == []
+    assert restored.left_out() == set()
+
+
+@pytest.mark.parametrize(
+    ("mode", "status", "exit_delay", "siren"),
+    [
+        (Mode.NIGHT, Status.ARMED_NIGHT, 5, False),
+        (Mode.VACATION, Status.ARMED_VACATION, 30, True),
+    ],
+)
+def test_night_and_vacation(mode: Mode, status: Status, exit_delay: int, siren: bool) -> None:
+    home = ModeSettings(exit_delay=timedelta(seconds=5), entry_delay=timedelta(seconds=7))
+    engine = make(home=home)
+    engine.arm(mode, T0)
+    assert engine.status is Status.ARMING
+    assert engine.next_deadline() == at(exit_delay)
+    engine.tick(at(exit_delay))
+    assert engine.status is status
+    # Presence does not change the mode.
+    for anyone_home in (True, False):
+        assert engine.set_presence(anyone_home, at(50)) == []
+        assert engine.status is status
+    # Entry delay, siren and "acknowledged" as at home or away.
+    engine.set_sensor(DOOR, OPEN, at(60))
+    assert engine.status is Status.PENDING
+    assert engine.next_deadline() == at(60 + (7 if mode is Mode.NIGHT else 30))
+    incident = raised(engine.tick(at(90)))
+    assert incident.mode is mode
+    assert incident.siren is siren
+    engine.acknowledge(None, None, at(100))
+    assert engine.status is status
+    assert engine.display_status == "acknowledged"
+    # Stored and restored.
+    restored = Engine.from_dict(engine.config, engine.as_dict())
+    assert restored.status is status
+    assert restored.mode is mode
+    # Unlocking disarms.
+    restored.set_lock(LockState.LOCKED, at(110))
+    assert restored.set_lock(LockState.UNLOCKED, at(120)) == []
+    assert restored.status is Status.DISARMED
+
+
+def test_motion_counts_on_vacation_but_not_at_night() -> None:
+    engine = make()
+    engine.arm(Mode.NIGHT, T0)
+    assert engine.status is Status.ARMED_NIGHT
+    assert engine.set_sensor(MOTION, OPEN, at(1)) == []
+    # Switched by hand while armed: like a switch by presence.
+    assert engine.arm(Mode.VACATION, at(2)) == []
+    assert engine.status is Status.ARMED_VACATION
+    assert engine.left_out() == {MOTION}
+    engine.set_sensor(MOTION, CLOSED, at(3))
+    assert raised(engine.set_sensor(MOTION, OPEN, at(4))).mode is Mode.VACATION
+
+
+def test_window_named_when_the_night_starts_to_count_it() -> None:
+    engine = armed(Mode.HOME, sensor_modes={WIN_A: frozenset({Mode.NIGHT})})
+    engine.set_sensor(WIN_A, OPEN, at(100))
+    assert engine.arm(Mode.NIGHT, at(110)) == [ArmingWarning((WIN_A,), ())]
+    # Unlocked, closed, locked: the next arming starts fresh.
+    engine.disarm(at(120))
+    engine.arm(Mode.HOME, at(130))
+    assert engine.arm(Mode.NIGHT, at(140)) == [ArmingWarning((WIN_A,), ())]
+
+
+def test_switch_to_night_during_the_exit_delay() -> None:
+    engine = make(sensor_modes={WIN_A: frozenset({Mode.NIGHT})})
+    engine.set_sensor(WIN_A, OPEN, T0)
+    assert engine.set_lock(LockState.LOCKED, T0) == []
+    assert engine.status is Status.ARMING
+    assert engine.arm(Mode.NIGHT, at(5)) == [ArmingWarning((WIN_A,), ())]
+    assert engine.status is Status.ARMING
+    engine.tick(at(30))
+    assert engine.status is Status.ARMED_NIGHT
+    assert engine.left_out() == {WIN_A}
+
+
+def test_leaving_during_the_exit_delay_names_the_window() -> None:
+    home = ModeSettings(exit_delay=timedelta(seconds=10))
+    engine = make(home=home, sensor_modes=BEDROOM)
+    engine.set_presence(True, T0)
+    engine.set_sensor(WIN_A, OPEN, T0)
+    assert engine.set_lock(LockState.LOCKED, T0) == []
+    assert engine.set_presence(False, at(5)) == [ArmingWarning((WIN_A,), ())]
+    engine.tick(at(10))
+    assert engine.status is Status.ARMED_AWAY
+    assert engine.left_out() == {WIN_A}
+
+
+def test_vacation_with_strict_unlock_needs_someone_at_home() -> None:
+    engine = make(strict_unlock=True)
+    engine.set_lock(LockState.LOCKED, T0)
+    engine.arm(Mode.VACATION, T0)
+    engine.tick(at(30))
+    engine.set_lock(LockState.UNLOCKED, at(100))
+    assert engine.status is Status.PENDING
+    # Locked again: still on vacation.
+    engine.set_lock(LockState.LOCKED, at(110))
+    assert engine.status is Status.ARMED_VACATION
+    engine.set_lock(LockState.UNLOCKED, at(200))
+    assert engine.set_presence(True, at(210)) == []
+    assert engine.status is Status.DISARMED
+    # Nobody comes home: alarm.
+    engine.set_presence(False, at(300))
+    engine.set_lock(LockState.LOCKED, at(300))
+    engine.arm(Mode.VACATION, at(301))
+    engine.tick(at(330))
+    engine.set_lock(LockState.UNLOCKED, at(400))
+    assert raised(engine.tick(at(430))).mode is Mode.VACATION
+    # At night unlocking disarms at once, strict or not.
+    night = make(strict_unlock=True)
+    night.set_lock(LockState.LOCKED, T0)
+    night.arm(Mode.NIGHT, T0)
+    night.tick(at(30))
+    night.set_lock(LockState.UNLOCKED, at(40))
+    assert night.status is Status.DISARMED
+
+
+def test_home_window_leaves_the_night_alone() -> None:
+    engine = windowed()
+    engine.set_lock(LockState.LOCKED, berlin(1, 20))
+    assert engine.display_status == "standby"
+    # Armed by hand out of standby.
+    engine.arm(Mode.NIGHT, berlin(1, 21))
+    assert engine.held is False
+    for moment in (berlin(1, 22), berlin(2, 6)):
+        assert engine.tick(moment) == []
+        assert engine.status is Status.ARMED_NIGHT
+    # An alarm acknowledged outside the window leaves it armed for the night.
+    raised(engine.set_sensor(WIN_A, OPEN, berlin(2, 7)))
+    engine.acknowledge(None, None, berlin(2, 7, 1))
+    assert engine.status is Status.ARMED_NIGHT
+
+
+def test_home_window_leaves_the_vacation_alone() -> None:
+    engine = windowed()
+    engine.set_lock(LockState.LOCKED, berlin(1, 14))
+    engine.arm(Mode.VACATION, berlin(1, 14))
+    engine.tick(berlin(1, 14, 1))
+    # Leaving and someone looking after the plants, outside the window.
+    for anyone_home in (False, True):
+        assert engine.set_presence(anyone_home, berlin(1, 15)) == []
+        assert engine.status is Status.ARMED_VACATION
+    engine.set_lock(LockState.UNLOCKED, berlin(1, 15, 1))
+    assert engine.status is Status.DISARMED

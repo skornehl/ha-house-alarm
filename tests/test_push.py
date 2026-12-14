@@ -10,6 +10,7 @@ from custom_components.house_alarm.const import (
     CONF_CONFIRMATION,
     CONF_INTRUSION_ACKNOWLEDGERS,
     CONF_INTRUSION_RECIPIENTS,
+    CONF_SENSOR_MODES,
     CONF_SMOKE_RECIPIENTS,
     CONF_WATER_RECIPIENTS,
     EVENT_ACKNOWLEDGED,
@@ -34,6 +35,7 @@ from pytest_homeassistant_custom_component.common import (
 from .conftest import (
     DOOR,
     LOCK,
+    PERSON_A,
     SMOKE,
     WATER,
     WINDOW_A,
@@ -432,6 +434,44 @@ async def test_warnings_and_faults(
         "message": "Washing machine sensor (Utility room) has not answered for 5 min.",
     }
     assert len(b.calls) == calls_b
+
+
+async def test_bedroom_window_open_at_home(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    # The window may be open while someone is at home.
+    options = _options(
+        house, phones, **{CONF_SENSOR_MODES: {house[WINDOW_B]: ["away", "vacation"]}}
+    )
+    entry = await setup_alarm(hass, options)
+    a = phones["a"]
+    await set_state(hass, PERSON_A, "home")
+    await set_state(hass, LOCK, "locked")
+    await set_state(hass, WINDOW_B, "on")
+    assert entry.runtime_data.engine.status is Status.ARMED_HOME
+    assert a.calls == []
+    # Nobody at home any more: left out, and the push says so.
+    await set_state(hass, PERSON_A, "not_home")
+    assert entry.runtime_data.engine.status is Status.ARMED_AWAY
+    assert a.calls[-1].data == {
+        "title": "⚠️ Armed with open sensors",
+        "message": "Left out until closed: Kitchen window.",
+    }
+
+    # Armed at home again, the option is taken back: it counts and is named.
+    await set_state(hass, PERSON_A, "home")
+    hass.config_entries.async_update_entry(entry, options=_options(house, phones))
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.engine.status is Status.ARMED_HOME
+    assert len(a.calls) == 2
+    assert a.calls[-1].data["message"] == "Left out until closed: Kitchen window."
+    await set_state(hass, WINDOW_B, "off")
+    await set_state(hass, WINDOW_B, "on")
+    assert a.calls[-1].data["title"] == "🕵️ Possible break-in: Kitchen"
 
 
 async def test_custom_texts_and_test_alarms(

@@ -198,7 +198,7 @@ class HouseAlarm:
         self._update_missing_issue(missing)
 
         now = dt_util.utcnow()
-        effects: list[Effect] = []
+        effects = self.engine.apply_sensor_modes(now)
         locked = lock_state(self.hass.states.get(self._lock)) if self._lock else None
         anyone_home = self._anyone_home()
         # What changed while Home Assistant was down came in an unknown order.

@@ -24,6 +24,7 @@ from .const import (
     CONF_HOME_WINDOW_END,
     CONF_HOME_WINDOW_START,
     CONF_LOCK,
+    CONF_SENSOR_MODES,
     CONF_SMOKE_END,
     CONF_SMOKE_MAX_DURATION,
     CONF_SMOKE_SIREN,
@@ -41,6 +42,7 @@ from .engine import (
     Kind,
     KindSettings,
     LockState,
+    Mode,
     ModeSettings,
     Role,
     SensorState,
@@ -156,6 +158,7 @@ def engine_config(hass: HomeAssistant, options: Mapping[str, Any]) -> EngineConf
         sensors=sensors,
         lock=options[CONF_LOCK],
         groups=groups,
+        sensor_modes=sensor_modes(options),
         home=ModeSettings(
             exit_delay=timedelta(seconds=option(options, CONF_HOME_EXIT_DELAY)),
             entry_delay=timedelta(seconds=option(options, CONF_HOME_ENTRY_DELAY)),
@@ -182,6 +185,14 @@ def engine_config(hass: HomeAssistant, options: Mapping[str, Any]) -> EngineConf
         home_window=home_window(options),
         time_zone=dt_util.get_default_time_zone(),
     )
+
+
+def sensor_modes(options: Mapping[str, Any]) -> dict[str, frozenset[Mode]]:
+    """Return the modes of the intrusion sensors that differ from their role."""
+    return {
+        stored: frozenset(Mode(mode) for mode in modes)
+        for stored, modes in options.get(CONF_SENSOR_MODES, {}).items()
+    }
 
 
 def home_window(options: Mapping[str, Any]) -> tuple[time, time] | None:

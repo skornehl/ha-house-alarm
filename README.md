@@ -41,7 +41,7 @@ app) and adds no hardware of its own.
 | Presence changes while armed | Switches between *home* and *away* |
 | Entry route (front door) opens | Entry delay; unlocking within it disarms |
 | Door or window opens | Alarm |
-| Motion inside | Alarm, only when armed *away* |
+| Motion inside | Alarm, only when armed *away* or on *vacation* (see *Sensors per mode*) |
 | Door unlocked during an alarm | The alarm stays on; the push says the door was unlocked |
 | **Alarm off** on the push | Acknowledged: siren off, push gone, still armed |
 | Water or smoke detected | Alarm, armed or not |
@@ -57,6 +57,32 @@ app) and adds no hardware of its own.
   once.
 - A lock that is briefly unavailable or jammed neither arms nor disarms: only
   a change between locked and unlocked counts.
+
+### Night and vacation
+
+The lock and presence only choose between *home* and *away*. *Night* and
+*vacation* are armed on the panel or by an automation with the actions
+`alarm_control_panel.alarm_arm_night` and `alarm_arm_vacation`.
+
+| Mode | Like | Difference |
+|---|---|---|
+| Night | *home*: delays, siren switch, texts | Its own choice of sensors |
+| Vacation | *away*: delays, siren switch, texts, *Unlocking needs someone at home* | Its own choice of sensors |
+
+- They stay until the door is unlocked or the panel disarms: presence and the
+  home window do not change them. Locking the door again arms *home* or *away*.
+
+### Sensors per mode
+
+Every door, window and motion sensor can be left out in some modes, for
+example the bedroom window at home and at night. Without a setting, doors and
+windows count in every mode, motion only *away* and on *vacation*.
+
+- A sensor that does not count raises no alarm, is not named when arming and is
+  not reported as a fault.
+- When the mode changes (the last person leaves with the door locked) and a
+  sensor starts to count that is already open, it is left out until it closes.
+  A push names the doors and windows, like when arming.
 
 ### Home window (optional)
 
@@ -133,6 +159,12 @@ the integration.
 
 Entry route, doors and windows, inside (motion), water and smoke. A sensor can
 be in one list only.
+
+### Sensors per mode
+
+Four lists: the sensors that do **not** count when armed at home, at night,
+away and on vacation. A sensor that is added later counts as usual for its
+list (*Inside* only away and on vacation).
 
 ### Water, smoke, faults and test mode
 
@@ -215,12 +247,12 @@ One device, **House Alarm**:
 
 | Entity | What it does |
 |---|---|
-| Alarm control panel | `disarmed`, `arming`, `armed_home`, `armed_away`, `pending`, `triggered`; arm home/away, disarm, trigger |
+| Alarm control panel | `disarmed`, `arming`, `armed_home`, `armed_night`, `armed_away`, `armed_vacation`, `pending`, `triggered`; arm home/night/away/vacation, disarm, trigger |
 | Status | Like the panel plus `acknowledged` (armed again after **Alarm off**) and `standby` (door locked, someone at home outside the home window) |
 | Last trigger, Last alarm | Room and name of the sensor, and when |
 | Alarm, Intrusion alarm, Water alarm, Smoke alarm | On while such an alarm is active (test alarms included) |
 | Open doors and windows | On while one is open; attribute `sensors` |
-| Siren when someone / nobody is at home | Whether a break-in alarm uses the siren in that mode (default off / on) |
+| Siren when someone / nobody is at home | Whether a break-in alarm uses the siren in that mode (default off / on); also for night / vacation |
 | Test mode | No siren, pushes marked as test; switches itself off unless its duration is 0 |
 | Test alarm | A test break-in alarm without siren |
 | Alarm (event) | `intrusion`, `water`, `smoke`, `test`, `acknowledged`, `ended` |
@@ -239,8 +271,10 @@ One device, **House Alarm**:
 | `house_alarm_triggered` | `incident`, `kind`, `mode`, `test`, `manual`, `entity_id`, `sensor`, `room`, `sensors`, `people`, `started` |
 | `house_alarm_acknowledged` | `incident`, `kind`, `by`, `user_id`, `device_id` |
 | `house_alarm_ended` | `incident`, `kind`, `reason` (`disarmed`, `cleared`, `timeout`), `still_active` |
-| `house_alarm_open_sensors` | `open`, `unavailable` (when arming) |
+| `house_alarm_open_sensors` | `open`, `unavailable` (when arming, and when a change of the mode makes open doors or windows count) |
 | `house_alarm_fault` | `entity_id`, `reason` (`unavailable`, `jammed`) |
+
+`mode` is `home`, `night`, `away` or `vacation` (break-in alarms only).
 
 ### Hook scripts
 
@@ -320,6 +354,7 @@ entity is removed, a repair issue names it.
 - Locks that do not report who unlocked cannot tell the inside knob from a key.
   Someone who gets in without a sensor (a window without a contact) can unlock
   from inside; *Unlocking needs someone at home* narrows this.
+- Night and vacation have no delays, texts or siren switch of their own.
 - One siren. One House Alarm per Home Assistant.
 - Push texts follow the language of Home Assistant, English or German.
 

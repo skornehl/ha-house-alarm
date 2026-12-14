@@ -137,6 +137,11 @@
               "sensors": "Melder",
               "count": "So viele müssen auslösen",
               "window": "Innerhalb von"
+            },
+            "data_description": {
+              "sensors": "Leer: Die Gruppe wird nicht benutzt. Ein Melder darf nur in einer Gruppe stehen.",
+              "count": "Geräte, nicht Melder: Zwei Kontakte eines Fensters zählen einmal.",
+              "window": "Die Zeit zwischen dem ersten und dem letzten. Liegt mehr dazwischen, lösen sie nie zusammen aus."
             }
           },
           "group_2": {
@@ -145,6 +150,11 @@
               "sensors": "Melder",
               "count": "So viele müssen auslösen",
               "window": "Innerhalb von"
+            },
+            "data_description": {
+              "sensors": "Leer: Die Gruppe wird nicht benutzt. Ein Melder darf nur in einer Gruppe stehen.",
+              "count": "Geräte, nicht Melder: Zwei Kontakte eines Fensters zählen einmal.",
+              "window": "Die Zeit zwischen dem ersten und dem letzten. Liegt mehr dazwischen, lösen sie nie zusammen aus."
             }
           },
           "group_3": {
@@ -153,6 +163,11 @@
               "sensors": "Melder",
               "count": "So viele müssen auslösen",
               "window": "Innerhalb von"
+            },
+            "data_description": {
+              "sensors": "Leer: Die Gruppe wird nicht benutzt. Ein Melder darf nur in einer Gruppe stehen.",
+              "count": "Geräte, nicht Melder: Zwei Kontakte eines Fensters zählen einmal.",
+              "window": "Die Zeit zwischen dem ersten und dem letzten. Liegt mehr dazwischen, lösen sie nie zusammen aus."
             }
           }
         }
@@ -175,13 +190,18 @@
           "heat_max_duration": "Hitzealarm dauert höchstens"
         },
         "data_description": {
+          "water_end": "Per Knopf bleibt er an, bis jemand „Alarm aus“ drückt, auch wenn es wieder trocken ist; der Push sagt das dann.",
           "water_max_duration": "Nur, wenn er auch von selbst endet.",
+          "smoke_end": "Per Knopf bleibt er an, bis jemand „Alarm aus“ drückt, auch wenn der Rauch weg ist; der Push sagt das dann.",
           "smoke_max_duration": "Nur, wenn er auch von selbst endet.",
           "fault_delay": "Kurze Aussetzer, etwa bei einem Neustart, werden nicht gemeldet.",
           "outage_alarm_sensors": "Türen, Fenster und Bewegungsmelder, die Einbruchalarm statt einer Störungsmeldung auslösen, wenn sie scharf nicht mehr antworten, nach der Zeit oben. Nicht nach einem Neustart und nicht, wenn sie beim Schärfen schon weg waren. Fällt eine Zentrale aus, antworten alle ihre Melder nicht mehr.",
           "test_mode_duration": "0 = bleibt an, bis du ihn ausschaltest, etwa während House Alarm neben bestehenden Automationen läuft. Sonst schaltet er sich ab, damit er nicht vergessen wird.",
+          "carbon_monoxide_end": "Per Knopf bleibt er an, bis jemand „Alarm aus“ drückt. Von selbst endet er auch, wenn nur gelüftet wurde und die Quelle noch da ist.",
           "carbon_monoxide_max_duration": "Nur, wenn er auch von selbst endet.",
+          "gas_end": "Per Knopf bleibt er an, bis jemand „Alarm aus“ drückt. Von selbst endet er auch, wenn nur gelüftet wurde und das Leck noch da ist.",
           "gas_max_duration": "Nur, wenn er auch von selbst endet.",
+          "heat_end": "Per Knopf bleibt er an, bis jemand „Alarm aus“ drückt, auch wenn es abgekühlt ist; der Push sagt das dann.",
           "heat_max_duration": "Nur, wenn er auch von selbst endet."
         }
       },
@@ -205,10 +225,14 @@
           "heat_acknowledgers": "Dürfen Hitzealarme quittieren"
         },
         "data_description": {
+          "intrusion_recipients": "Bekommen auch falsche Codes, offene Fenster beim Schärfen und Störungen von Schloss, Türen, Fenstern und Bewegungsmeldern. Leer: Das alles bekommt niemand.",
           "intrusion_acknowledgers": "Leer: jedes Handy, das den Alarm bekommt.",
+          "water_recipients": "Bekommen auch Störungen der Wassermelder. Leer: Ein Wasseralarm erreicht kein Handy, nur Sirene und Skript.",
           "water_acknowledgers": "Leer: jedes Handy, das den Alarm bekommt.",
+          "smoke_recipients": "Bekommen auch Störungen der Rauchmelder und die Alarme für Kohlenmonoxid, Gas und Hitze, für die keine eigenen Handys gewählt sind. Leer: Ein Rauchalarm erreicht kein Handy, nur Sirene und Skript.",
           "smoke_acknowledgers": "Leer: jedes Handy, das den Alarm bekommt.",
           "confirmation": "Ein Alarm-Push ohne Bestätigung wird erneut gesendet, höchstens zweimal. iPhones bestätigen nicht und bleiben außen vor.",
+          "confirmation_timeout": "Nur mit Zustellbestätigung. Zu kurz schickt einem Handy mit langsamer Verbindung Pushes doppelt.",
           "carbon_monoxide_recipients": "Leer: die Handys für Rauchalarme, sonst die für Einbruchalarme, und wer dort quittieren darf.",
           "carbon_monoxide_acknowledgers": "Leer: jedes Handy, das den Alarm bekommt.",
           "gas_recipients": "Leer: die Handys für Rauchalarme, sonst die für Einbruchalarme, und wer dort quittieren darf.",
@@ -242,11 +266,26 @@
           "heat_script": "Skript bei Hitzealarm"
         },
         "data_description": {
+          "siren": "Welche Alarme sie nutzen, steht unten, für Einbruchalarme an den Sirenen-Schaltern. Leer: keine Sirene, Alarme kommen nur als Push. Alarme im Testmodus nutzen sie nicht.",
           "siren_tone": "Nur wenn die Sirene Töne kennt.",
           "siren_volume": "Nur wenn die Sirene ihre Lautstärke einstellen kann.",
           "intrusion_siren_duration": "Ob ein Einbruchalarm die Sirene nutzt, schalten die Sirenen-Schalter je Modus. Ein Probealarm mit Sirene läuft 15 Sekunden.",
+          "water_siren_duration": "Danach verstummt die Sirene, der Alarm bleibt an.",
+          "smoke_siren_duration": "Danach verstummt die Sirene, der Alarm bleibt an.",
+          "water_siren": "Aus: Ein Wasseralarm kommt nur als Push und startet sein Skript, auch wenn niemand zu Hause ist.",
+          "smoke_siren": "Aus: Nur die Rauchmelder selbst wecken, House Alarm schickt einen Push und startet das Skript.",
           "intrusion_script": "Startet beim Auslösen, mit den Daten des Alarms als Variablen (incident, kind, mode, test, entity_id, sensor, room, sensors, people, started). Es kann aufhören, sobald der Alarm-Binärsensor aus ist.",
-          "gas_script": "Bei Gas sollte nichts geschaltet werden, auch kein Licht: Ein Funke reicht."
+          "water_script": "Etwa um ein Ventil zu schließen. Dieselben Variablen wie bei Einbruchalarmen. Leer: Nichts läuft.",
+          "smoke_script": "Etwa eine Durchsage oder Licht auf dem Weg nach draußen. Dieselben Variablen wie bei Einbruchalarmen. Leer: Nichts läuft.",
+          "carbon_monoxide_siren_duration": "Danach verstummt die Sirene, der Alarm bleibt an.",
+          "carbon_monoxide_siren": "Aus: Nur die Melder selbst wecken, House Alarm schickt einen Push und startet das Skript.",
+          "carbon_monoxide_script": "Etwa eine Durchsage, nach draußen zu gehen. Dieselben Variablen wie bei Einbruchalarmen. Leer: Nichts läuft.",
+          "gas_siren_duration": "Danach verstummt die Sirene, der Alarm bleibt an.",
+          "gas_siren": "Aus: Nur die Melder selbst warnen, House Alarm schickt einen Push und startet das Skript. Auch die Sirene einzuschalten ist ein Schaltvorgang: Sie gehört nicht dorthin, wo Gas austreten kann.",
+          "gas_script": "Bei Gas sollte nichts geschaltet werden, auch kein Licht: Ein Funke reicht.",
+          "heat_siren_duration": "Danach verstummt die Sirene, der Alarm bleibt an.",
+          "heat_siren": "Aus: Nur die Melder selbst warnen, House Alarm schickt einen Push und startet das Skript.",
+          "heat_script": "Etwa eine Durchsage oder Licht auf dem Weg nach draußen. Dieselben Variablen wie bei Einbruchalarmen. Leer: Nichts läuft."
         }
       },
       "texts": {
@@ -277,7 +316,8 @@
           "remove_code": "Code entfernen"
         },
         "data_description": {
-          "code": "Mindestens {min_length} Zeichen; nur Ziffern zeigen ein Tastenfeld. Leer behält den bisherigen Code."
+          "code": "Mindestens {min_length} Zeichen; nur Ziffern zeigen ein Tastenfeld. Leer behält den bisherigen Code.",
+          "remove_code": "Entschärfen und Quittieren brauchen dann keinen Code mehr. Ein oben eingetragener neuer Code wird ignoriert."
         }
       }
     },

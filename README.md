@@ -175,8 +175,8 @@ Everything else is in the options. To change these four later, use
 
 ## Configuration
 
-**Settings → Devices & services → House Alarm → Configure.** Saving reloads
-the integration.
+**Settings → Devices & services → House Alarm → Configure.** Saving a change
+reloads the integration; its state is kept.
 
 ### Lock, presence and delays
 
@@ -338,11 +338,16 @@ One device, **House Alarm**:
 `house_alarm_fault` also has the `reason` `missing`, see *When an entity is
 deleted*.
 
+`house_alarm_triggered` comes for every kind, **gas too**. When gas leaks,
+nothing should be switched, not even a light: a spark is enough. An automation
+that switches something has to leave gas out (see *Examples*).
+
 ### Hook scripts
 
 The script of the alarm's kind is started with the data of
 `house_alarm_triggered` as variables. It should stop when the alarm's binary
-sensor turns off.
+sensor turns off. Use a script of its own for gas alarms, one that switches
+nothing.
 
 ## Examples
 
@@ -368,7 +373,9 @@ script:
             - delay: 30
 ```
 
-Turn on the lights on any real alarm:
+Turn on the lights on any real alarm, but never when gas leaks: a light switch
+can make the spark that ignites it. The condition leaves out the gas alarm and
+every other alarm while a gas alarm is on.
 
 ```yaml
 automation:
@@ -378,6 +385,11 @@ automation:
         event_type: house_alarm_triggered
         event_data:
           test: false
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ trigger.event.data.kind != 'gas'
+             and not is_state('binary_sensor.house_alarm_gas_alarm', 'on') }}
     actions:
       - action: light.turn_on
         target:

@@ -1563,6 +1563,20 @@ def test_outage_before_arming_is_no_alarm() -> None:
     assert engine.status is Status.ARMED_AWAY
 
 
+def test_outage_during_an_alarm_raised_by_hand_ends_with_it() -> None:
+    engine = make(outage_alarm=OUTAGE)
+    engine.set_lock(LockState.LOCKED, T0)
+    engine.disarm(at(1))
+    engine.trigger(at(10))
+    engine.set_sensor(WIN_A, GONE, at(20))
+    # Acknowledged: the locked door arms again, the window is gone already.
+    effects = engine.acknowledge(None, None, at(300))
+    assert effects[-1] == ArmingWarning((), (WIN_A,))
+    assert engine.tick(at(330)) == []
+    assert engine.tick(at(1000)) == []
+    assert engine.status is Status.ARMED_AWAY
+
+
 def test_outage_of_a_sensor_that_is_left_out_is_no_alarm() -> None:
     engine = make(outage_alarm=OUTAGE)
     engine.set_sensor(WIN_A, OPEN, T0)

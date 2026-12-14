@@ -93,7 +93,9 @@ within a time, for example two motion sensors within a minute.
 
 - One alone raises no alarm and sends no push. It is in the logbook (event
   entity, type `unconfirmed`), fires `house_alarm_unconfirmed` and stays out
-  until it closes.
+  until it closes. Nothing on the phone tells that.
+- Detections further apart than the time never confirm each other, also when
+  both windows are still open.
 - Devices count, not entities: two contacts of one window count once.
 - If too few sensors of a group can detect, those that are left are enough:
   a sensor that does not count in the mode, was open when arming (the push

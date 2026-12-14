@@ -866,6 +866,8 @@ class Engine:
         )
         self._named = set(open_)
         self._hits.clear()
+        # Gone already when arming: a fault at most.
+        self._outages.clear()
         if open_ or unavailable:
             effects.append(ArmingWarning(open_, unavailable))
             # Already reported with the warning.

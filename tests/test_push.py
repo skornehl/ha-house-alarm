@@ -1,7 +1,9 @@
 """Pushes, the push button, swiping away, retries and receipts."""
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -778,6 +780,50 @@ async def test_test_alarms_are_loud_unless_in_test_mode(
     alarm.test_alarm(Kind.WATER, None, False)
     await hass.async_block_till_done()
     assert _is_quiet(a.calls[-1])
+
+
+class _OneEntry:
+    """A device in newer versions of Home Assistant: one config entry."""
+
+    name = name_by_user = None
+
+    def __init__(self, entry_id: str) -> None:
+        self.config_entry_id = entry_id
+        self.is_composite_device = False
+
+    @property
+    def config_entries(self) -> set[str]:
+        raise AssertionError("deprecated")
+
+
+@pytest.mark.parametrize("kind", ["one entry", "had several", "older version"])
+async def test_phone_devices_old_and_new(
+    hass: HomeAssistant, phones: dict[str, TestPhone], kind: str
+) -> None:
+    (phone,) = [
+        entry.entry_id
+        for entry in hass.config_entries.async_entries("mobile_app")
+        if entry.title == "Test Phone A"
+    ]
+    other = MockConfigEntry(domain="other")
+    other.add_to_hass(hass)
+    entries = {other.entry_id, phone}
+    device: Any = {
+        "one entry": _OneEntry(phone),
+        # The ID from before the update: its first config entry is not the phone.
+        "had several": SimpleNamespace(
+            name="Old",
+            name_by_user=None,
+            config_entry_id=other.entry_id,
+            is_composite_device=True,
+            config_entries=entries,
+        ),
+        "older version": SimpleNamespace(name="Old", name_by_user=None, config_entries=entries),
+    }[kind]
+    with patch.object(dr.DeviceRegistry, "async_get", return_value=device):
+        (found,) = find_phones(hass, ["any"])
+    assert found.service == "mobile_app_test_phone_a"
+    assert found.user_id == phones["a"].user_id
 
 
 async def test_only_phones_get_pushes(

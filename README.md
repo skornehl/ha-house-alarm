@@ -277,6 +277,8 @@ One device, **House Alarm**:
 | `house_alarm_fault` | `entity_id`, `reason` (`unavailable`, `jammed`) |
 
 `mode` is `home`, `night`, `away` or `vacation` (break-in alarms only).
+`house_alarm_fault` also has the `reason` `missing`, see *When an entity is
+deleted*.
 
 ### Hook scripts
 
@@ -334,8 +336,27 @@ before the sensors, locking and leaving after them. So coming home through
 the door does not raise an alarm, and windows left open when locking are left
 out as usual.
 
-Renaming an entity is fine: entities are stored by their registry ID. When an
-entity is removed, a repair issue names it.
+Renaming an entity is fine: entities are stored by their registry ID.
+
+### When an entity is deleted
+
+Deleting a device, or moving it to another integration, takes its entities out
+of Home Assistant, and House Alarm cannot follow them any more. Without the
+lock, locking no longer arms and unlocking no longer disarms.
+
+- A repair issue names what is missing until it is picked again in the options.
+- One push, a minute after the last deletion: water and smoke sensors to the
+  phones of their kind, the lock, the other sensors, persons, presence sources
+  and the siren to the ones of break-in alarms. It comes again only when
+  something new is missing, and then names everything. A missing script is in
+  the repair issue and the log only.
+- Until then a missing person counts as away, and a missing sensor as not
+  answering: it raises no alarm and is named when arming.
+- `house_alarm_fault` with the reason `missing` and a warning in the log.
+- A new entity with the old entity ID is not the same one: pick it again. The
+  same entity that comes back is followed again by itself.
+- Entities without a registry entry may be late after a start. They get the
+  time of *Report a sensor that does not answer after*.
 
 ## Security notes
 
@@ -367,7 +388,7 @@ entity is removed, a repair issue names it.
 | No push | The phone is a Mobile App device and is picked for that kind. Its notify action `notify.mobile_app_<name>` must exist. Failed calls are logged |
 | **Alarm off** does nothing | The log says why: an alarm that is over, a phone that may not acknowledge that kind, or an event that did not come from a phone |
 | A sensor or the lock does not answer | After the fault delay (a jammed lock at once): a warning in the log, a push and `house_alarm_fault`; an info line when it is back. The alarm keeps working |
-| Repair issue "misses entities" | Pick the entity again in the options, for example after moving a device to another integration |
+| Push "Missing in Home Assistant", repair issue "misses entities" | Pick the entity again in the options, for example after moving a device to another integration (see *When an entity is deleted*) |
 | Siren silent | Test mode is off and the siren switch of the mode is on. A tone the siren rejects is left out (see the log) |
 | Anything else | Download the diagnostics (House Alarm → ⋮ → Download diagnostics). They leave out the code, texts, Wi-Fi names, people and phones |
 

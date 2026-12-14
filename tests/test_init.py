@@ -12,7 +12,7 @@ from pytest_homeassistant_custom_component.typing import WebSocketGenerator
 
 from custom_components.house_alarm.const import CONF_LOCK, CONF_TEST_MODE_DURATION, DOMAIN
 from custom_components.house_alarm.engine import Status
-from custom_components.house_alarm.runtime import ISSUE_MISSING
+from custom_components.house_alarm.missing import ISSUE_MISSING
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir

@@ -15,9 +15,9 @@ from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN
+from .missing import ISSUE_MISSING
 from .runtime import (
     ISSUE_DEFAULT_CODE,
-    ISSUE_MISSING,
     ISSUE_TEST_MODE,
     HouseAlarm,
     async_remove_store,

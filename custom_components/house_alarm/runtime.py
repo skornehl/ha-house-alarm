@@ -13,7 +13,7 @@ import logging
 import math
 from typing import TYPE_CHECKING, Any
 
-from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback, valid_entity_id
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.event import (
@@ -33,8 +33,10 @@ from .const import (
     CONF_LOCK,
     CONF_PERSONS,
     CONF_PRESENCE_SOURCES,
+    CONF_SIREN,
     DOMAIN,
     ROLE_OPTIONS,
+    SCRIPTS,
 )
 from .engine import (
     STORAGE_FORMAT,
@@ -56,6 +58,7 @@ from .helpers import (
     resolve,
     sensor_state,
 )
+from .missing import MissingEntities
 from .outputs import Outputs
 from .push import Pusher
 from .texts import text
@@ -66,7 +69,6 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 STORAGE_VERSION = 1
-ISSUE_MISSING = "missing_entities"
 ISSUE_TEST_MODE = "test_mode"
 ISSUE_DEFAULT_CODE = "default_code"
 # Same issue, other text: test mode without an end.
@@ -113,8 +115,9 @@ class HouseAlarm:
         self.entry = entry
         self.engine = Engine(engine_config(hass, entry.options))
         self._store = _store(hass, entry.entry_id)
-        # Last entity ID seen per stored reference, to name missing ones.
+        # Last entity ID and name seen per stored reference, to name missing ones.
         self._known: dict[str, str] = {}
+        self._names: dict[str, str] = {}
         # Entity ID -> stored reference, for the tracked sensors.
         self._sensors: dict[str, str] = {}
         self._lock: str | None = None
@@ -125,6 +128,7 @@ class HouseAlarm:
         self._timer: CALLBACK_TYPE | None = None
         self.push = Pusher(self)
         self.outputs = Outputs(self)
+        self.missing = MissingEntities(self)
         # Set while an acknowledgement is handled (for the push and the event).
         self.ack_source: AckSource | None = None
         self._code_failures = 0
@@ -146,6 +150,8 @@ class HouseAlarm:
         if engine and engine.get("format") == STORAGE_FORMAT:
             self.engine = Engine.from_dict(self.engine.config, engine)
         self._known = dict(data.get("known", {}))
+        self._names = dict(data.get("names", {}))
+        self.missing.load(data.get("missing", {}))
         code = data.get("code", {})
         self._code_failures = code.get("failures", 0)
         self._code_locks = code.get("locks", 0)
@@ -178,9 +184,10 @@ class HouseAlarm:
             if entity_id is None or (
                 entity_id == stored and self.hass.states.get(entity_id) is None
             ):
-                missing.append(self._known.get(stored, stored))
+                missing.append(stored)
                 return None
             self._known[stored] = entity_id
+            self._names[stored] = describe(self.hass, entity_id).name
             return entity_id
 
         self._lock = track(options[CONF_LOCK])
@@ -195,7 +202,17 @@ class HouseAlarm:
             for stored in option(options, key)
             if (entity_id := track(stored))
         }
-        self._update_missing_issue(missing)
+        # Not followed, but an alarm without them is not what was set up.
+        others = [
+            entity_id
+            for key in (CONF_SIREN, *SCRIPTS.values())
+            if (stored := options.get(key)) and (entity_id := track(stored))
+        ]
+        for stored in missing:
+            if stored == options[CONF_LOCK] or stored in self.engine.config.sensors:
+                self.engine.set_missing(stored)
+        self._logged_faults = self.engine.faults
+        self._follow_missing(missing)
 
         # Entities without a registry entry have their device class only now.
         self.engine.update_config(engine_config(self.hass, options))
@@ -228,10 +245,11 @@ class HouseAlarm:
         )
         self._unsubs.append(
             async_track_entity_registry_updated_event(
-                self.hass, tracked, self._on_registry_update
+                self.hass, [*tracked, *others], self._on_registry_update
             )
         )
         self._handle(effects)
+        self.missing.async_update(missing, now)
 
     @callback
     def async_stop(self) -> None:
@@ -243,9 +261,15 @@ class HouseAlarm:
             self._timer = None
         self.push.async_stop()
         self.outputs.async_stop()
+        self.missing.async_stop()
         # Nothing runs in test mode any more; shown again after a reload.
         ir.async_delete_issue(self.hass, DOMAIN, ISSUE_TEST_MODE)
         self._test_mode_issue_known = False
+
+    @callback
+    def async_save_soon(self) -> None:
+        """Write the state in a moment."""
+        self._store.async_delay_save(self._data, 1)
 
     async def async_save_now(self) -> None:
         """Write the state at once (unload)."""
@@ -361,6 +385,12 @@ class HouseAlarm:
         """Return the entity ID of a stored reference (or the reference)."""
         return resolve(er.async_get(self.hass), stored) or self._known.get(stored, stored)
 
+    def name(self, stored: str) -> str:
+        """Return what people call an entity, also when it is gone."""
+        if stored in self.missing and stored in self._names:
+            return self._names[stored]
+        return describe(self.hass, self.entity_id(stored)).name
+
     def incident_values(
         self, incident: Incident, *, for_event: bool = False
     ) -> dict[str, Any]:
@@ -428,6 +458,28 @@ class HouseAlarm:
         self._handle(effects)
 
     @callback
+    def _follow_missing(self, missing: list[str]) -> None:
+        """Start over when a missing entity comes back."""
+
+        @callback
+        def reload_if_back(_event: Event[Any]) -> None:
+            registry = er.async_get(self.hass)
+            if any(
+                self.hass.states.get(stored) if valid_entity_id(stored) else resolve(registry, stored)
+                for stored in missing
+            ):
+                self.hass.config_entries.async_schedule_reload(self.entry.entry_id)
+
+        if late := [stored for stored in missing if valid_entity_id(stored)]:
+            self._unsubs.append(
+                async_track_state_change_event(self.hass, late, reload_if_back)
+            )
+        if len(late) < len(missing):
+            self._unsubs.append(
+                self.hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, reload_if_back)
+            )
+
+    @callback
     def _on_registry_update(self, event: Event[er.EventEntityRegistryUpdatedData]) -> None:
         # A renamed or removed entity: start over with the new entity IDs.
         data = event.data
@@ -480,6 +532,8 @@ class HouseAlarm:
         return {
             "engine": self.engine.as_dict(),
             "known": self._known,
+            "names": self._names,
+            "missing": self.missing.as_dict(),
             "code": {
                 "failures": self._code_failures,
                 "locks": self._code_locks,
@@ -510,17 +564,3 @@ class HouseAlarm:
                 {"ends": dt_util.as_local(until).strftime("%H:%M")} if until else None
             ),
         )
-
-    def _update_missing_issue(self, missing: list[str]) -> None:
-        if missing:
-            ir.async_create_issue(
-                self.hass,
-                DOMAIN,
-                ISSUE_MISSING,
-                is_fixable=False,
-                severity=ir.IssueSeverity.WARNING,
-                translation_key=ISSUE_MISSING,
-                translation_placeholders={"entities": ", ".join(sorted(missing))},
-            )
-        else:
-            ir.async_delete_issue(self.hass, DOMAIN, ISSUE_MISSING)

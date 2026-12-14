@@ -26,7 +26,8 @@ from custom_components.house_alarm.engine import (
     Status,
 )
 from custom_components.house_alarm.diagnostics import async_get_config_entry_diagnostics
-from custom_components.house_alarm.runtime import HouseAlarm, ISSUE_MISSING
+from custom_components.house_alarm.missing import ISSUE_MISSING
+from custom_components.house_alarm.runtime import HouseAlarm
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.helpers import entity_registry as er, issue_registry as ir

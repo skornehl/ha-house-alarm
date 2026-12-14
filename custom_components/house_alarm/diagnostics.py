@@ -69,5 +69,6 @@ async def async_get_config_entry_diagnostics(
             "options": async_redact_data(options, TO_REDACT),
         },
         "state": state,
+        "missing": sorted(alarm.entity_id(stored) for stored in alarm.missing),
         "people_home": len(alarm.people_home()),
     }

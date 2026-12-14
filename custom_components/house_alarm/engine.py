@@ -688,15 +688,12 @@ class Engine:
         for sensor in sorted(added):
             if self.sensors.get(sensor) is SensorState.UNAVAILABLE:
                 self._start_fault(sensor, now)
-        out = self.bypassed
-        if self.status is Status.ARMING:
-            # Left out at the end of the exit delay.
-            out = set(self.open_sensors(Kind.INTRUSION))
+        self.bypassed |= added & set(self.open_sensors(Kind.INTRUSION))
         # Motion clears on its own; whatever else is open has to be told.
         named = tuple(
             sensor
             for sensor in self._config.sensors
-            if sensor in added & (out - self._named - self._config.self_clearing)
+            if sensor in added & (self.bypassed - self._named - self._config.self_clearing)
         )
         self._named.update(named)
         return [ArmingWarning(named, ())] if named else []
@@ -890,10 +887,9 @@ class Engine:
             return self._hold()
         self.status = ARMED[self.mode]
         self.acknowledged = True
-        # Whatever is still open stays out until it closes.
-        self.bypassed.update(
-            s for s in incident.sensors if self.sensors.get(s) is SensorState.OPEN
-        )
+        # Whatever is still open stays out until it closes, also what the alarm
+        # does not name: the second contact of a window, motion.
+        self.bypassed.update(self.open_sensors(Kind.INTRUSION))
         return []
 
     def _disarm(self) -> list[Effect]:

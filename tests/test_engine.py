@@ -426,6 +426,59 @@ def test_acknowledge_rearms_and_bypasses_what_is_still_open() -> None:
     assert engine.display_status == "triggered"
 
 
+def test_acknowledge_leaves_out_the_second_contact_of_the_window() -> None:
+    engine = armed(Mode.AWAY)
+    raised(engine.set_sensor(WIN_B, OPEN, at(100)))
+    # Same device: the alarm names the window once.
+    assert engine.set_sensor(WIN_B_TILT, OPEN, at(101)) == []
+    engine.acknowledge(None, None, at(110))
+    assert engine.left_out() == {WIN_B, WIN_B_TILT}
+    # Gone for a moment and still open: the window did not open again.
+    for sensor in (WIN_B, WIN_B_TILT):
+        engine.set_sensor(sensor, GONE, at(120))
+        assert engine.set_sensor(sensor, OPEN, at(125)) == []
+    assert engine.status is Status.ARMED_AWAY
+    # Closed and opened again: an alarm, the other contact still open or not.
+    engine.set_sensor(WIN_B_TILT, CLOSED, at(130))
+    assert raised(engine.set_sensor(WIN_B_TILT, OPEN, at(140))).sensors == (WIN_B_TILT,)
+
+
+def test_acknowledge_keeps_watching_what_is_closed() -> None:
+    engine = armed(Mode.AWAY)
+    raised(engine.set_sensor(WIN_B, OPEN, at(100)))
+    engine.acknowledge(None, None, at(110))
+    assert engine.left_out() == {WIN_B}
+    # The other contact of the same device was closed.
+    assert raised(engine.set_sensor(WIN_B_TILT, OPEN, at(120))).sensors == (WIN_B_TILT,)
+    engine.acknowledge(None, None, at(130))
+    # And so was another window.
+    assert raised(engine.set_sensor(WIN_A, OPEN, at(140))).sensors == (WIN_A,)
+
+
+def test_acknowledge_after_an_alarm_by_hand_during_the_exit_delay() -> None:
+    engine = make()
+    engine.set_sensor(WIN_A, OPEN, T0)
+    assert engine.set_lock(LockState.LOCKED, T0) == [ArmingWarning((WIN_A,), ())]
+    engine.trigger(at(5))
+    engine.acknowledge(None, None, at(10))
+    # Named when locking, so it stays out here too.
+    engine.set_sensor(WIN_A, GONE, at(20))
+    assert engine.set_sensor(WIN_A, OPEN, at(25)) == []
+    assert engine.status is Status.ARMED_AWAY
+
+
+def test_leaving_during_an_alarm_by_hand_in_the_exit_delay_names_the_window() -> None:
+    home = ModeSettings(exit_delay=timedelta(seconds=10))
+    engine = make(home=home, sensor_modes={WIN_A: frozenset({Mode.AWAY})})
+    engine.set_presence(True, T0)
+    engine.set_sensor(WIN_A, OPEN, T0)
+    engine.set_lock(LockState.LOCKED, T0)
+    engine.trigger(at(5))
+    assert engine.set_presence(False, at(8)) == [ArmingWarning((WIN_A,), ())]
+    engine.acknowledge(None, None, at(10))
+    assert engine.left_out() == {WIN_A}
+
+
 def test_acknowledge_follows_presence_changes_during_the_alarm() -> None:
     engine = armed(Mode.AWAY)
     incident = raised(engine.set_sensor(WIN_A, OPEN, at(100)))

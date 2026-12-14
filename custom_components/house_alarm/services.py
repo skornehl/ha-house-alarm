@@ -9,7 +9,7 @@ from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
-from .const import DOMAIN
+from .const import DOMAIN, HAZARDS
 from .engine import Kind, Mode
 
 if TYPE_CHECKING:
@@ -24,8 +24,7 @@ ATTR_SIREN = "siren"
 TEST_KINDS: dict[str, tuple[Kind, Mode | None]] = {
     "intrusion_home": (Kind.INTRUSION, Mode.HOME),
     "intrusion_away": (Kind.INTRUSION, Mode.AWAY),
-    "water": (Kind.WATER, None),
-    "smoke": (Kind.SMOKE, None),
+    **{kind.value: (kind, None) for kind in HAZARDS},
 }
 
 ACKNOWLEDGE_SCHEMA = vol.Schema({vol.Optional(ATTR_CODE): cv.string})

@@ -8,13 +8,26 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import HouseAlarmConfigEntry
-from .engine import AlarmAcknowledged, AlarmEnded, AlarmRaised, Effect, SensorUnconfirmed
+from .engine import (
+    AlarmAcknowledged,
+    AlarmEnded,
+    AlarmRaised,
+    Effect,
+    Kind,
+    SensorUnconfirmed,
+)
 from .entity import HouseAlarmEntity
 from .runtime import HouseAlarm
 
 PARALLEL_UPDATES = 0
 
-EVENT_TYPES = ["intrusion", "water", "smoke", "unconfirmed", "test", "acknowledged", "ended"]
+EVENT_TYPES = [
+    *(kind.value for kind in Kind),
+    "unconfirmed",
+    "test",
+    "acknowledged",
+    "ended",
+]
 
 
 async def async_setup_entry(

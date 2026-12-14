@@ -19,6 +19,9 @@ CONF_PERIMETER_SENSORS: Final = "perimeter_sensors"
 CONF_INTERIOR_SENSORS: Final = "interior_sensors"
 CONF_WATER_SENSORS: Final = "water_sensors"
 CONF_SMOKE_SENSORS: Final = "smoke_sensors"
+CONF_CARBON_MONOXIDE_SENSORS: Final = "carbon_monoxide_sensors"
+CONF_GAS_SENSORS: Final = "gas_sensors"
+CONF_HEAT_SENSORS: Final = "heat_sensors"
 # Intrusion sensor -> modes it counts in; only those that differ from their role.
 CONF_SENSOR_MODES: Final = "sensor_modes"
 # Intrusion sensors that raise an alarm when they stop answering while armed.
@@ -73,28 +76,26 @@ CONF_SMOKE_SCRIPT: Final = "smoke_script"
 CONF_CODE_HASH: Final = "code_hash"
 CONF_CODE_FORMAT: Final = "code_format"
 
-RECIPIENTS: Final[dict[Kind, str]] = {
-    Kind.INTRUSION: CONF_INTRUSION_RECIPIENTS,
-    Kind.WATER: CONF_WATER_RECIPIENTS,
-    Kind.SMOKE: CONF_SMOKE_RECIPIENTS,
-}
-ACKNOWLEDGERS: Final[dict[Kind, str]] = {
-    Kind.INTRUSION: CONF_INTRUSION_ACKNOWLEDGERS,
-    Kind.WATER: CONF_WATER_ACKNOWLEDGERS,
-    Kind.SMOKE: CONF_SMOKE_ACKNOWLEDGERS,
-}
-SIREN_DURATIONS: Final[dict[Kind, str]] = {
-    Kind.INTRUSION: CONF_INTRUSION_SIREN_DURATION,
-    Kind.WATER: CONF_WATER_SIREN_DURATION,
-    Kind.SMOKE: CONF_SMOKE_SIREN_DURATION,
-}
-SCRIPTS: Final[dict[Kind, str]] = {
-    Kind.INTRUSION: CONF_INTRUSION_SCRIPT,
-    Kind.WATER: CONF_WATER_SCRIPT,
-    Kind.SMOKE: CONF_SMOKE_SCRIPT,
-}
+# Always armed: everything but break-ins.
+HAZARDS: Final = tuple(kind for kind in Kind if kind is not Kind.INTRUSION)
+# Added later than the others: their settings and entities only show up once a
+# sensor is picked, and without phones of their own they use other ones.
+LATER_KINDS: Final = (Kind.CARBON_MONOXIDE, Kind.GAS, Kind.HEAT)
+PHONES_INSTEAD: Final = (Kind.SMOKE, Kind.INTRUSION)
+
+# Option names per kind.
+RECIPIENTS: Final = {kind: f"{kind.value}_recipients" for kind in Kind}
+ACKNOWLEDGERS: Final = {kind: f"{kind.value}_acknowledgers" for kind in Kind}
+SIREN_DURATIONS: Final = {kind: f"{kind.value}_siren_duration" for kind in Kind}
+SCRIPTS: Final = {kind: f"{kind.value}_script" for kind in Kind}
+ENDS: Final = {kind: f"{kind.value}_end" for kind in HAZARDS}
+MAX_DURATIONS: Final = {kind: f"{kind.value}_max_duration" for kind in HAZARDS}
+SIRENS: Final = {kind: f"{kind.value}_siren" for kind in HAZARDS}
 # Push texts that can be changed: "<key>_title" and "<key>_message".
-TEXT_KEYS: Final = ("intrusion_home", "intrusion_away", "water", "smoke")
+TEXT_KEYS: Final[dict[Kind, tuple[str, ...]]] = {
+    Kind.INTRUSION: ("intrusion_home", "intrusion_away"),
+    **{kind: (kind.value,) for kind in HAZARDS},
+}
 TEST_SIREN_DURATION: Final = 15
 
 ROLE_OPTIONS: Final[dict[Role, str]] = {
@@ -103,6 +104,9 @@ ROLE_OPTIONS: Final[dict[Role, str]] = {
     Role.INTERIOR: CONF_INTERIOR_SENSORS,
     Role.WATER: CONF_WATER_SENSORS,
     Role.SMOKE: CONF_SMOKE_SENSORS,
+    Role.CARBON_MONOXIDE: CONF_CARBON_MONOXIDE_SENSORS,
+    Role.GAS: CONF_GAS_SENSORS,
+    Role.HEAT: CONF_HEAT_SENSORS,
 }
 
 # Fields of the options step: intrusion sensors that do not count in a mode.
@@ -142,6 +146,20 @@ DEFAULT_OPTIONS: Final[dict[str, Any]] = {
     CONF_INTRUSION_SIREN_DURATION: 180,
     CONF_WATER_SIREN_DURATION: 180,
     CONF_SMOKE_SIREN_DURATION: 900,
+    # Dangerous and not gone with the next reading: only the button ends them.
+    **{
+        key: value
+        for kind in LATER_KINDS
+        for key, value in {
+            f"{kind.value}_sensors": [],
+            RECIPIENTS[kind]: [],
+            ACKNOWLEDGERS[kind]: [],
+            ENDS[kind]: EndPolicy.BUTTON.value,
+            MAX_DURATIONS[kind]: 15,
+            SIRENS[kind]: True,
+            SIREN_DURATIONS[kind]: 900,
+        }.items()
+    },
 }
 
 # Bus events for automations.

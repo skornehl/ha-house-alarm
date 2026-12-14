@@ -28,6 +28,21 @@ TEXTS: Mapping[str, Mapping[str, str]] = {
         "water_message": "{sensor} detects water ({time}).",
         "smoke_title": "🧯 SMOKE ALARM: {room}",
         "smoke_message": "{sensor} detects smoke ({time})!",
+        "carbon_monoxide_title": "☠️ CARBON MONOXIDE: {room}",
+        "carbon_monoxide_message": (
+            "{sensor} detects carbon monoxide ({time})! You cannot smell it. Everybody out into "
+            "fresh air now, then call the emergency services."
+        ),
+        "gas_title": "💥 GAS ALARM: {room}",
+        "gas_message": (
+            "{sensor} detects gas ({time})! No flames, do not touch switches or plugs, do not "
+            "ring. Everybody out, then call the emergency services from outside."
+        ),
+        "heat_title": "🔥 HEAT ALARM: {room}",
+        "heat_message": "{sensor} detects strong heat ({time}), there may be a fire!",
+        "kind_carbon_monoxide": "carbon monoxide",
+        "kind_gas": "gas",
+        "kind_heat": "heat",
         "test_prefix": "TEST – not a real alarm. ",
         "manual": "Triggered by hand",
         "unknown_room": "unknown",
@@ -82,6 +97,21 @@ TEXTS: Mapping[str, Mapping[str, str]] = {
         "water_message": "{sensor} meldet Wasser ({time}).",
         "smoke_title": "🧯 RAUCHALARM: {room}",
         "smoke_message": "{sensor} meldet Rauch ({time})!",
+        "carbon_monoxide_title": "☠️ KOHLENMONOXID: {room}",
+        "carbon_monoxide_message": (
+            "{sensor} meldet Kohlenmonoxid ({time})! Man riecht es nicht. Alle sofort raus an "
+            "die frische Luft, dann 112 rufen."
+        ),
+        "gas_title": "💥 GASALARM: {room}",
+        "gas_message": (
+            "{sensor} meldet Gas ({time})! Kein Feuer, keine Schalter und Stecker anfassen, nicht "
+            "klingeln. Alle raus, dann von draußen 112 rufen."
+        ),
+        "heat_title": "🔥 HITZEALARM: {room}",
+        "heat_message": "{sensor} meldet starke Hitze ({time}), es kann brennen!",
+        "kind_carbon_monoxide": "Kohlenmonoxid",
+        "kind_gas": "Gas",
+        "kind_heat": "Hitze",
         "test_prefix": "TEST – kein echter Alarm. ",
         "manual": "Von Hand ausgelöst",
         "unknown_room": "unbekannt",

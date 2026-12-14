@@ -122,8 +122,8 @@ rules:
   repair-issues:
     status: done
     comment: >-
-      Missing entities, test mode, and a default code that would bypass the
-      alarm code.
+      Missing entities, alarms that reach no phone, test mode, and a default
+      code that would bypass the alarm code.
   stale-devices:
     status: exempt
     comment: A single, static service device.

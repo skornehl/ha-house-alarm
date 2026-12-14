@@ -230,5 +230,11 @@ async def test_saving_old_options_unchanged_changes_nothing(
         key: [er.async_resolve_entity_id(registry, stored) for stored in alarm.entry.options[key]]
         for key in shown
     }
-    assert {**alarm.entry.options, **sensors} == OLD["options"]
+    # A list that 0.3.0 did not have may be there, but empty.
+    saved = {
+        key: value
+        for key, value in {**alarm.entry.options, **sensors}.items()
+        if key in OLD["options"] or value != []
+    }
+    assert saved == OLD["options"]
     assert effects == []

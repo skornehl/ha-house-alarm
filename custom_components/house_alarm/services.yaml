@@ -18,6 +18,9 @@ test_alarm:
             - intrusion_away
             - water
             - smoke
+            - carbon_monoxide
+            - gas
+            - heat
     siren:
       required: false
       default: false

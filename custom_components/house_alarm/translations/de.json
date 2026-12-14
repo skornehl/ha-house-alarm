@@ -51,7 +51,7 @@
           "sensors": "Melder",
           "modes": "Melder je Modus",
           "confirm": "Bestätigung durch mehrere Melder",
-          "alarms": "Wasser, Rauch, Störungen und Testmodus",
+          "alarms": "Alarme, Störungen und Testmodus",
           "push": "Push-Benachrichtigungen",
           "siren": "Sirene und Skripte",
           "texts": "Push-Texte",
@@ -89,20 +89,26 @@
       },
       "sensors": {
         "title": "Melder",
-        "description": "Welche Melder einen Alarm auslösen. Ein Melder darf nur in einer Liste stehen. Wasser und Rauch sind immer scharf.",
+        "description": "Welche Melder einen Alarm auslösen. Ein Melder darf nur in einer Liste stehen. Alle außer Türen, Fenstern und Bewegung sind immer scharf. Die Einstellungen für Kohlenmonoxid, Gas und Hitze erscheinen in den anderen Bereichen, sobald ein Melder gewählt ist.",
         "data": {
           "entry_sensors": "Eingangsweg",
           "perimeter_sensors": "Türen und Fenster",
           "interior_sensors": "Innen (Bewegung)",
           "water_sensors": "Wasser",
-          "smoke_sensors": "Rauch"
+          "smoke_sensors": "Rauch",
+          "carbon_monoxide_sensors": "Kohlenmonoxid",
+          "gas_sensors": "Gas",
+          "heat_sensors": "Hitze"
         },
         "data_description": {
           "entry_sensors": "Meist die Haustür. Öffnen startet die Eingangsverzögerung statt eines Alarms.",
           "perimeter_sensors": "Lösen sofort aus.",
           "interior_sensors": "Nur, wenn niemand zu Hause ist, außer du stellst es unter Melder je Modus anders ein.",
           "water_sensors": "Am besten ein Sensor pro Gerät; mehrere Sensoren eines Geräts zählen pro Alarm einmal.",
-          "smoke_sensors": "Rauchmelder."
+          "smoke_sensors": "Rauchmelder.",
+          "carbon_monoxide_sensors": "Kohlenmonoxid-Melder.",
+          "gas_sensors": "Gasmelder.",
+          "heat_sensors": "Hitzemelder, etwa in der Küche. Bei einem Melder für Rauch und Hitze nur Rauch wählen, sonst lösen beide Alarm aus."
         }
       },
       "modes": {
@@ -152,7 +158,7 @@
         }
       },
       "alarms": {
-        "title": "Wasser, Rauch, Störungen und Testmodus",
+        "title": "Alarme, Störungen und Testmodus",
         "data": {
           "water_end": "Wasseralarm endet",
           "water_max_duration": "Wasseralarm dauert höchstens",
@@ -160,14 +166,23 @@
           "smoke_max_duration": "Rauchalarm dauert höchstens",
           "fault_delay": "Melder ohne Antwort melden nach",
           "outage_alarm_sensors": "Alarm, wenn sie nicht mehr antworten",
-          "test_mode_duration": "Testmodus schaltet sich ab nach"
+          "test_mode_duration": "Testmodus schaltet sich ab nach",
+          "carbon_monoxide_end": "Kohlenmonoxid-Alarm endet",
+          "carbon_monoxide_max_duration": "Kohlenmonoxid-Alarm dauert höchstens",
+          "gas_end": "Gasalarm endet",
+          "gas_max_duration": "Gasalarm dauert höchstens",
+          "heat_end": "Hitzealarm endet",
+          "heat_max_duration": "Hitzealarm dauert höchstens"
         },
         "data_description": {
           "water_max_duration": "Nur, wenn er auch von selbst endet.",
           "smoke_max_duration": "Nur, wenn er auch von selbst endet.",
           "fault_delay": "Kurze Aussetzer, etwa bei einem Neustart, werden nicht gemeldet.",
           "outage_alarm_sensors": "Türen, Fenster und Bewegungsmelder, die Einbruchalarm statt einer Störungsmeldung auslösen, wenn sie scharf nicht mehr antworten, nach der Zeit oben. Nicht nach einem Neustart und nicht, wenn sie beim Schärfen schon weg waren. Fällt eine Zentrale aus, antworten alle ihre Melder nicht mehr.",
-          "test_mode_duration": "0 = bleibt an, bis du ihn ausschaltest, etwa während House Alarm neben bestehenden Automationen läuft. Sonst schaltet er sich ab, damit er nicht vergessen wird."
+          "test_mode_duration": "0 = bleibt an, bis du ihn ausschaltest, etwa während House Alarm neben bestehenden Automationen läuft. Sonst schaltet er sich ab, damit er nicht vergessen wird.",
+          "carbon_monoxide_max_duration": "Nur, wenn er auch von selbst endet.",
+          "gas_max_duration": "Nur, wenn er auch von selbst endet.",
+          "heat_max_duration": "Nur, wenn er auch von selbst endet."
         }
       },
       "push": {
@@ -181,13 +196,25 @@
           "smoke_recipients": "Handys für Rauchalarme",
           "smoke_acknowledgers": "Dürfen Rauchalarme quittieren",
           "confirmation": "Android-Handys um eine Empfangsbestätigung bitten",
-          "confirmation_timeout": "Ohne Bestätigung erneut senden nach"
+          "confirmation_timeout": "Ohne Bestätigung erneut senden nach",
+          "carbon_monoxide_recipients": "Handys für Kohlenmonoxid-Alarme",
+          "carbon_monoxide_acknowledgers": "Dürfen Kohlenmonoxid-Alarme quittieren",
+          "gas_recipients": "Handys für Gasalarme",
+          "gas_acknowledgers": "Dürfen Gasalarme quittieren",
+          "heat_recipients": "Handys für Hitzealarme",
+          "heat_acknowledgers": "Dürfen Hitzealarme quittieren"
         },
         "data_description": {
           "intrusion_acknowledgers": "Leer: jedes Handy, das den Alarm bekommt.",
           "water_acknowledgers": "Leer: jedes Handy, das den Alarm bekommt.",
           "smoke_acknowledgers": "Leer: jedes Handy, das den Alarm bekommt.",
-          "confirmation": "Ein Alarm-Push ohne Bestätigung wird erneut gesendet, höchstens zweimal. iPhones bestätigen nicht und bleiben außen vor."
+          "confirmation": "Ein Alarm-Push ohne Bestätigung wird erneut gesendet, höchstens zweimal. iPhones bestätigen nicht und bleiben außen vor.",
+          "carbon_monoxide_recipients": "Leer: die Handys für Rauchalarme, sonst die für Einbruchalarme, und wer dort quittieren darf.",
+          "carbon_monoxide_acknowledgers": "Leer: jedes Handy, das den Alarm bekommt.",
+          "gas_recipients": "Leer: die Handys für Rauchalarme, sonst die für Einbruchalarme, und wer dort quittieren darf.",
+          "gas_acknowledgers": "Leer: jedes Handy, das den Alarm bekommt.",
+          "heat_recipients": "Leer: die Handys für Rauchalarme, sonst die für Einbruchalarme, und wer dort quittieren darf.",
+          "heat_acknowledgers": "Leer: jedes Handy, das den Alarm bekommt."
         }
       },
       "siren": {
@@ -203,13 +230,23 @@
           "smoke_siren": "Sirene bei Rauchalarm",
           "intrusion_script": "Skript bei Einbruchalarm",
           "water_script": "Skript bei Wasseralarm",
-          "smoke_script": "Skript bei Rauchalarm"
+          "smoke_script": "Skript bei Rauchalarm",
+          "carbon_monoxide_siren_duration": "Sirenendauer bei Kohlenmonoxid",
+          "carbon_monoxide_siren": "Sirene bei Kohlenmonoxid-Alarm",
+          "carbon_monoxide_script": "Skript bei Kohlenmonoxid-Alarm",
+          "gas_siren_duration": "Sirenendauer bei Gas",
+          "gas_siren": "Sirene bei Gasalarm",
+          "gas_script": "Skript bei Gasalarm",
+          "heat_siren_duration": "Sirenendauer bei Hitze",
+          "heat_siren": "Sirene bei Hitzealarm",
+          "heat_script": "Skript bei Hitzealarm"
         },
         "data_description": {
           "siren_tone": "Nur wenn die Sirene Töne kennt.",
           "siren_volume": "Nur wenn die Sirene ihre Lautstärke einstellen kann.",
           "intrusion_siren_duration": "Ob ein Einbruchalarm die Sirene nutzt, schalten die Sirenen-Schalter je Modus. Ein Probealarm mit Sirene läuft 15 Sekunden.",
-          "intrusion_script": "Startet beim Auslösen, mit den Daten des Alarms als Variablen (incident, kind, mode, test, entity_id, sensor, room, sensors, people, started). Es kann aufhören, sobald der Alarm-Binärsensor aus ist."
+          "intrusion_script": "Startet beim Auslösen, mit den Daten des Alarms als Variablen (incident, kind, mode, test, entity_id, sensor, room, sensors, people, started). Es kann aufhören, sobald der Alarm-Binärsensor aus ist.",
+          "gas_script": "Bei Gas sollte nichts geschaltet werden, auch kein Licht: Ein Funke reicht."
         }
       },
       "texts": {
@@ -223,7 +260,13 @@
           "water_title": "Wasser: Titel",
           "water_message": "Wasser: Text",
           "smoke_title": "Rauch: Titel",
-          "smoke_message": "Rauch: Text"
+          "smoke_message": "Rauch: Text",
+          "carbon_monoxide_title": "Kohlenmonoxid: Titel",
+          "carbon_monoxide_message": "Kohlenmonoxid: Text",
+          "gas_title": "Gas: Titel",
+          "gas_message": "Gas: Text",
+          "heat_title": "Hitze: Titel",
+          "heat_message": "Hitze: Text"
         }
       },
       "code": {
@@ -261,7 +304,10 @@
         "intrusion_home": "Einbruch, jemand zu Hause",
         "intrusion_away": "Einbruch, niemand zu Hause",
         "water": "Wasser",
-        "smoke": "Rauch"
+        "smoke": "Rauch",
+        "carbon_monoxide": "Kohlenmonoxid",
+        "gas": "Gas",
+        "heat": "Hitze"
       }
     }
   },
@@ -286,6 +332,15 @@
             "name": "Melder"
           }
         }
+      },
+      "carbon_monoxide_alarm": {
+        "name": "Kohlenmonoxid-Alarm"
+      },
+      "gas_alarm": {
+        "name": "Gasalarm"
+      },
+      "heat_alarm": {
+        "name": "Hitzealarm"
       }
     },
     "event": {
@@ -297,6 +352,9 @@
               "intrusion": "Einbruch",
               "water": "Wasser",
               "smoke": "Rauch",
+              "carbon_monoxide": "Kohlenmonoxid",
+              "gas": "Gas",
+              "heat": "Hitze",
               "unconfirmed": "Nicht bestätigt",
               "test": "Test",
               "acknowledged": "Quittiert",
@@ -367,6 +425,10 @@
     "default_code": {
       "title": "Ein Standardcode umgeht den House-Alarm-Code",
       "description": "{entity_id} hat in seinen Entitätseinstellungen einen Standardcode. Home Assistant setzt ihn ein, sobald Entschärfen ohne Code kommt, also kann jeder ohne den Code entschärfen. Bitte den Standardcode in den Entitätseinstellungen des Panels entfernen."
+    },
+    "no_phone": {
+      "title": "House Alarm erreicht kein Handy",
+      "description": "Diese Alarme bekommt kein Handy: {kinds}. In den Optionen von House Alarm unter *Push-Benachrichtigungen* Handys dafür oder für Rauchalarme wählen."
     }
   },
   "exceptions": {

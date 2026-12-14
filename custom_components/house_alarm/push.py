@@ -36,6 +36,8 @@ from .const import (
     CONF_FAULT_DELAY,
     CONF_LOCK,
     DOMAIN,
+    LATER_KINDS,
+    PHONES_INSTEAD,
     RECIPIENTS,
     SCRIPTS,
 )
@@ -172,13 +174,34 @@ class Pusher:
 
     # Recipients
 
+    def _phone_kind(self, kind: Kind) -> Kind:
+        """Return the kind whose phones are used.
+
+        Carbon monoxide, gas and heat came later: without phones of their own
+        they use the ones of smoke, else of break-ins. Such an alarm must not
+        go nowhere because nobody picked a phone yet or the phone is gone.
+        """
+        if kind not in LATER_KINDS:
+            return kind
+        options = self._alarm.entry.options
+        return next(
+            (
+                other
+                for other in (kind, *PHONES_INSTEAD)
+                if phones(self.hass, option(options, RECIPIENTS[other]))
+            ),
+            kind,
+        )
+
     def recipients(self, kind: Kind) -> list[Phone]:
         """Return the phones that get alarms of a kind."""
-        return phones(self.hass, option(self._alarm.entry.options, RECIPIENTS[kind]))
+        key = RECIPIENTS[self._phone_kind(kind)]
+        return phones(self.hass, option(self._alarm.entry.options, key))
 
     def acknowledgers(self, kind: Kind) -> list[Phone]:
         """Return the phones that may acknowledge alarms of a kind."""
         options = self._alarm.entry.options
+        kind = self._phone_kind(kind)
         allowed = option(options, ACKNOWLEDGERS[kind]) or option(options, RECIPIENTS[kind])
         return phones(self.hass, allowed)
 

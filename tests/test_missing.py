@@ -15,6 +15,7 @@ from custom_components.house_alarm.const import (
     CONF_INTRUSION_RECIPIENTS,
     CONF_INTRUSION_SCRIPT,
     CONF_LOCK,
+    CONF_OUTAGE_ALARM,
     CONF_PERIMETER_SENSORS,
     CONF_SIREN,
     CONF_SMOKE_RECIPIENTS,
@@ -461,3 +462,26 @@ async def test_missing_when_updating_from_a_version_that_did_not_tell(
     await later(hass, freezer, 61)
     # The name is not known, so it is the entity ID.
     assert _messages(phones["a"])[0].startswith(f"No longer in Home Assistant: {LOCK}.")
+
+
+@pytest.mark.parametrize("gone_before", [0, 120])
+async def test_deleted_sensor_with_outage_alarm_is_no_alarm(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    freezer: FrozenDateTimeFactory,
+    gone_before: int,
+) -> None:
+    options = _options(house, phones, **{CONF_OUTAGE_ALARM: [house[WINDOW_B]]})
+    entry = await setup_alarm(hass, options)
+    await arm_away(hass, freezer)
+    if gone_before:
+        # Stopped answering while armed, deleted before that raised the alarm.
+        await set_state(hass, WINDOW_B, "unavailable")
+        await later(hass, freezer, gone_before)
+    er.async_get(hass).async_remove(WINDOW_B)
+    hass.states.async_remove(WINDOW_B)
+    await later(hass, freezer, 61)
+    await later(hass, freezer, 900)
+    assert entry.runtime_data.engine.status is Status.ARMED_AWAY
+    assert len(phones["a"].calls) == len(_messages(phones["a"])) == 1

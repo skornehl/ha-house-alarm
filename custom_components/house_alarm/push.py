@@ -101,6 +101,19 @@ class Phone:
     user_id: str | None
 
 
+def _config_entry_ids(device: dr.DeviceEntry) -> set[str]:
+    """Return the config entries of a device.
+
+    Newer versions of Home Assistant know one per device. Only the ID of a
+    device that had several before the update still stands for all of them, and
+    the phone may be any of these.
+    """
+    entry_id: str | None = getattr(device, "config_entry_id", None)
+    if entry_id is None or getattr(device, "is_composite_device", False):
+        return device.config_entries
+    return {entry_id}
+
+
 def phones(hass: HomeAssistant, device_ids: Iterable[str]) -> list[Phone]:
     """Return the phones of mobile_app devices; others are left out."""
     devices = dr.async_get(hass)
@@ -109,7 +122,7 @@ def phones(hass: HomeAssistant, device_ids: Iterable[str]) -> list[Phone]:
         if (device := devices.async_get(device_id)) is None:
             _LOGGER.warning("Phone %s no longer exists", device_id)
             continue
-        for entry_id in device.config_entries:
+        for entry_id in _config_entry_ids(device):
             entry = hass.config_entries.async_get_entry(entry_id)
             if entry is None or entry.domain != MOBILE_APP:
                 continue

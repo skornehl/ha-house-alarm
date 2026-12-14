@@ -4,7 +4,7 @@ Nothing here is real: entity IDs, names and rooms are invented for the tests.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
@@ -64,6 +64,19 @@ REGISTERED: dict[str, tuple[str | None, str | None, str | None]] = {
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
     """Let Home Assistant load the integration from custom_components."""
+
+
+@pytest.fixture(autouse=True)
+def nothing_deprecated(caplog: pytest.LogCaptureFixture) -> Iterator[None]:
+    """Fail when Home Assistant reports that the integration uses something deprecated."""
+    yield
+    reports = {
+        record.getMessage()
+        for when in ("setup", "call")
+        for record in caplog.get_records(when)
+        if "custom integration 'house_alarm'" in record.getMessage()
+    }
+    assert not reports
 
 
 @pytest.fixture

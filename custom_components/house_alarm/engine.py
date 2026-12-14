@@ -177,6 +177,8 @@ class EngineConfig:
     groups: Mapping[str, str] = field(default_factory=dict)
     # Intrusion sensors that count in other modes than their role does.
     sensor_modes: Mapping[str, frozenset[Mode]] = field(default_factory=dict)
+    # Sensors that go off again on their own, like motion.
+    self_clearing: frozenset[str] = frozenset()
     home: ModeSettings = ModeSettings()
     away: ModeSettings = ModeSettings(
         exit_delay=timedelta(seconds=30), entry_delay=timedelta(seconds=30)
@@ -304,8 +306,8 @@ class AlarmEnded:
 class ArmingWarning:
     """Arming with open or unreachable sensors; the open ones are bypassed.
 
-    Also for doors and windows that are open when a switch of the mode makes
-    them count.
+    Also when a switch of the mode makes open sensors count, except those that
+    clear on their own, like motion.
     """
 
     open: tuple[str, ...]
@@ -608,6 +610,10 @@ class Engine:
             self.test_mode_until = now + duration
             self._deadlines[_TEST_MODE] = self.test_mode_until
 
+    def update_config(self, config: EngineConfig) -> None:
+        """Take over what is only known once Home Assistant has started."""
+        self._config = config
+
     def apply_sensor_modes(self, now: datetime) -> list[Effect]:
         """Treat sensors that count since a change of the options like a switch of the mode."""
         return self._switch_mode(self.mode, now) if self.mode is not None else []
@@ -665,8 +671,8 @@ class Engine:
         """Change the mode while arming, armed or in an alarm.
 
         Sensors that start to count are treated like at arming: what is open
-        stays out until it closes, and doors and windows are named. What no
-        longer counts is no fault.
+        stays out until it closes, and is named unless it clears on its own.
+        What no longer counts is no fault.
         """
         self.mode = mode
         if self.armed:
@@ -686,11 +692,11 @@ class Engine:
         if self.status is Status.ARMING:
             # Left out at the end of the exit delay.
             out = set(self.open_sensors(Kind.INTRUSION))
-        # Motion clears on its own; an open window has to be told.
+        # Motion clears on its own; whatever else is open has to be told.
         named = tuple(
             sensor
-            for sensor, role in self._config.sensors.items()
-            if sensor in added & (out - self._named) and role is not Role.INTERIOR
+            for sensor in self._config.sensors
+            if sensor in added & (out - self._named - self._config.self_clearing)
         )
         self._named.update(named)
         return [ArmingWarning(named, ())] if named else []

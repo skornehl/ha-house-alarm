@@ -27,7 +27,8 @@ from custom_components.house_alarm.engine import (
 )
 from custom_components.house_alarm.diagnostics import async_get_config_entry_diagnostics
 from custom_components.house_alarm.runtime import HouseAlarm, ISSUE_MISSING
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 
 from .conftest import (
@@ -141,6 +142,22 @@ async def test_lock_unavailable_at_start_does_not_arm_again(
     alarm = await _restart(hass, (LOCK, "unavailable"))
     await _set(hass, LOCK, "locked")
     assert alarm.engine.status is Status.DISARMED
+
+
+async def test_device_class_known_once_started(
+    hass: HomeAssistant, house: dict[str, str]
+) -> None:
+    # A template without a registry entry shows up after the setup of the entry.
+    hass.states.async_remove(MOTION)
+    hass.set_state(CoreState.starting)
+    entry = await setup_alarm(hass, make_options(house))
+    engine = entry.runtime_data.engine
+    assert engine.config.self_clearing == frozenset()
+    hass.states.async_set(MOTION, "off", {"device_class": "motion"})
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
+    assert engine.config.self_clearing == {MOTION}
 
 
 async def test_home_window_in_local_time(

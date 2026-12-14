@@ -82,7 +82,8 @@ windows count in every mode, motion only *away* and on *vacation*.
   not reported as a fault.
 - When the mode changes (the last person leaves with the door locked) and a
   sensor starts to count that is already open, it is left out until it closes.
-  A push names the doors and windows, like when arming.
+  A push names it, like when arming. Not for sensors that go off on their own:
+  device class motion, moving, occupancy, presence, sound or vibration.
 
 ### Home window (optional)
 
@@ -271,7 +272,7 @@ One device, **House Alarm**:
 | `house_alarm_triggered` | `incident`, `kind`, `mode`, `test`, `manual`, `entity_id`, `sensor`, `room`, `sensors`, `people`, `started` |
 | `house_alarm_acknowledged` | `incident`, `kind`, `by`, `user_id`, `device_id` |
 | `house_alarm_ended` | `incident`, `kind`, `reason` (`disarmed`, `cleared`, `timeout`), `still_active` |
-| `house_alarm_open_sensors` | `open`, `unavailable` (when arming, and when a change of the mode makes open doors or windows count) |
+| `house_alarm_open_sensors` | `open`, `unavailable` (when arming, and when a change of the mode makes open sensors count) |
 | `house_alarm_fault` | `entity_id`, `reason` (`unavailable`, `jammed`) |
 
 `mode` is `home`, `night`, `away` or `vacation` (break-in alarms only).

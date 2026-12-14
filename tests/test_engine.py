@@ -80,7 +80,13 @@ def at(seconds: float) -> datetime:
 
 def make(**changes: object) -> Engine:
     """Return an engine with every sensor closed and the door unlocked."""
-    config = EngineConfig(sensors=SENSORS, lock=LOCK, groups=GROUPS, kinds=KINDS)
+    config = EngineConfig(
+        sensors=SENSORS,
+        lock=LOCK,
+        groups=GROUPS,
+        self_clearing=frozenset({MOTION}),
+        kinds=KINDS,
+    )
     config = replace(config, **changes)  # type: ignore[arg-type]
     counter = itertools.count(1)
     engine = Engine(config, token_factory=lambda: f"t{next(counter)}")
@@ -1260,6 +1266,19 @@ def test_motion_that_is_on_when_the_last_one_leaves() -> None:
     assert engine.set_sensor(MOTION, OPEN, at(103)) == []
     engine.set_sensor(MOTION, CLOSED, at(110))
     assert raised(engine.set_sensor(MOTION, OPEN, at(120))).sensors == (MOTION,)
+
+
+def test_window_in_the_inside_list_is_named_when_the_last_one_leaves() -> None:
+    # Inside sensors do not count at home, but this one does not clear itself.
+    engine = make(sensors={**SENSORS, WIN_A: Role.INTERIOR})
+    engine.set_presence(True, T0)
+    engine.set_sensor(WIN_A, OPEN, T0)
+    engine.set_sensor(MOTION, OPEN, T0)
+    assert engine.set_lock(LockState.LOCKED, T0) == []
+    assert engine.status is Status.ARMED_HOME
+    assert engine.set_presence(False, at(300)) == [ArmingWarning((WIN_A,), ())]
+    assert engine.status is Status.ARMED_AWAY
+    assert engine.left_out() == {WIN_A, MOTION}
 
 
 def test_motion_of_an_entry_delay_that_stops_and_starts_to_count() -> None:

@@ -107,6 +107,8 @@ def house(hass: HomeAssistant) -> dict[str, str]:
     hass.states.async_set(WIFI, "other-wifi", {"friendly_name": "Phone Wi-Fi"})
     for sensor in (DOOR, WINDOW_A, WINDOW_B, MOTION, WATER, SMOKE):
         hass.states.async_set(sensor, "off", {"friendly_name": sensor.split(".")[1]})
+    motion = {"friendly_name": "test_motion", "device_class": "motion"}
+    hass.states.async_set(MOTION, "off", motion)
     return ids
 
 

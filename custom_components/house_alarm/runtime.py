@@ -197,6 +197,8 @@ class HouseAlarm:
         }
         self._update_missing_issue(missing)
 
+        # Entities without a registry entry have their device class only now.
+        self.engine.update_config(engine_config(self.hass, options))
         now = dt_util.utcnow()
         effects = self.engine.apply_sensor_modes(now)
         locked = lock_state(self.hass.states.get(self._lock)) if self._lock else None

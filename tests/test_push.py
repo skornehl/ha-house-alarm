@@ -23,6 +23,7 @@ from custom_components.house_alarm.const import (
     CONF_WATER_RECIPIENTS,
     EVENT_ACKNOWLEDGED,
     EVENT_FAULT,
+    EVENT_OPEN_SENSORS,
     EVENT_TRIGGERED,
     EVENT_UNCONFIRMED,
 )
@@ -47,6 +48,7 @@ from .conftest import (
     IN_HOUSE,
     DOOR,
     LOCK,
+    MOTION,
     PERSON_A,
     SIREN,
     SMOKE,
@@ -450,6 +452,33 @@ async def test_warnings_and_faults(
     assert len(b.calls) == calls_b
 
 
+async def test_window_opened_while_leaving(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    entry = await setup_alarm(hass, _options(house, phones))
+    events = async_capture_events(hass, EVENT_OPEN_SENSORS)
+    a = phones["a"]
+    await set_state(hass, WINDOW_A, "on")
+    await set_state(hass, LOCK, "locked")
+    await set_state(hass, WINDOW_B, "on")
+    await set_state(hass, MOTION, "on")
+    # The front door on the way out: closed again in time.
+    await set_state(hass, DOOR, "on")
+    await set_state(hass, DOOR, "off")
+    assert [call.data["message"] for call in a.calls] == ["Left out until closed: test_window_a."]
+    await later(hass, freezer, 31)
+    assert entry.runtime_data.engine.status is Status.ARMED_AWAY
+    # Only what was not named before, and no motion.
+    assert a.calls[-1].data["title"] == "⚠️ Armed with open sensors"
+    assert [call.data["message"] for call in a.calls[1:]] == [
+        "Left out until closed: Kitchen window."
+    ]
+    assert [event.data["open"] for event in events] == [[WINDOW_A], [WINDOW_B]]
+
+
 async def test_bedroom_window_open_at_home(
     hass: HomeAssistant,
     house: dict[str, str],
@@ -475,8 +504,18 @@ async def test_bedroom_window_open_at_home(
         "message": "Left out until closed: Kitchen window.",
     }
 
-    # Armed at home again, the option is taken back: it counts and is named.
+    # Not again while it stays open, also over a restart.
     await set_state(hass, PERSON_A, "home")
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    await set_state(hass, PERSON_A, "not_home")
+    await set_state(hass, PERSON_A, "home")
+    assert len(a.calls) == 1
+
+    # Locked again at home, then the option is taken back: it counts and is named.
+    await set_state(hass, LOCK, "unlocked")
+    await set_state(hass, LOCK, "locked")
+    assert len(a.calls) == 1
     hass.config_entries.async_update_entry(entry, options=_options(house, phones))
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()

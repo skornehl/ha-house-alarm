@@ -157,6 +157,64 @@ def test_sensors_ignored_during_exit_delay() -> None:
     assert engine.bypassed == set()
 
 
+def test_opened_during_the_exit_delay_is_named_at_its_end() -> None:
+    engine = make(self_clearing=frozenset({MOTION}))
+    engine.set_sensor(WIN_A, OPEN, T0)
+    assert engine.set_lock(LockState.LOCKED, T0) == [ArmingWarning((WIN_A,), ())]
+    # Nothing yet: it may close again on the way out, like the door.
+    for sensor in (DOOR, WIN_B, MOTION):
+        assert engine.set_sensor(sensor, OPEN, at(5)) == []
+    engine.set_sensor(DOOR, CLOSED, at(10))
+    assert engine.tick(at(30)) == [ArmingWarning((WIN_B,), ())]
+    assert engine.bypassed == {WIN_A, WIN_B, MOTION}
+    # Once: neither a change of the mode nor a restart names them again.
+    again = Engine.from_dict(engine.config, engine.as_dict())
+    assert again.arm(Mode.VACATION, at(40)) == []
+    assert again.arm(Mode.AWAY, at(50)) == []
+
+
+def test_named_again_when_it_was_closed_in_between() -> None:
+    engine = make()
+    engine.set_sensor(WIN_A, OPEN, T0)
+    assert engine.set_lock(LockState.LOCKED, T0) == [ArmingWarning((WIN_A,), ())]
+    engine.set_sensor(WIN_A, CLOSED, at(5))
+    engine.set_sensor(WIN_A, OPEN, at(10))
+    # Whoever closed it thinks it is closed.
+    assert engine.tick(at(30)) == [ArmingWarning((WIN_A,), ())]
+
+
+def test_restart_during_the_exit_delay_names_the_rest() -> None:
+    engine = make()
+    engine.set_sensor(WIN_A, OPEN, T0)
+    engine.set_lock(LockState.LOCKED, T0)
+    engine.set_sensor(WIN_B, OPEN, at(5))
+    again = Engine.from_dict(engine.config, engine.as_dict())
+    assert again.tick(at(30)) == [ArmingWarning((WIN_B,), ())]
+
+
+def test_state_without_what_was_named_counts_as_named() -> None:
+    engine = armed(Mode.AWAY)
+    engine.bypassed = {WIN_A}
+    engine.sensors[WIN_A] = OPEN
+    data = engine.as_dict()
+    del data["named"]
+    # Written by an older version: no push right after the update.
+    again = Engine.from_dict(engine.config, data)
+    assert again.arm(Mode.VACATION, at(100)) == []
+    assert again.bypassed == {WIN_A}
+
+
+def test_opened_before_an_alarm_by_hand_is_named_after_it() -> None:
+    engine = make()
+    engine.set_lock(LockState.LOCKED, T0)
+    engine.set_sensor(WIN_B, OPEN, at(5))
+    engine.trigger(at(10))
+    # The alarm by hand names nothing, so it is told when it is armed again.
+    effects = engine.acknowledge(None, None, at(20))
+    assert effects[1:] == [ArmingWarning((WIN_B,), ())]
+    assert engine.status is Status.ARMED_AWAY
+
+
 def test_unlock_during_exit_delay_disarms() -> None:
     engine = make()
     engine.set_lock(LockState.LOCKED, T0)

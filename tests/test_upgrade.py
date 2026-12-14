@@ -312,7 +312,7 @@ async def test_detection_before_the_update_is_confirmed_after_it(
 async def test_stores_the_same_as_before(
     hass: HomeAssistant, hass_storage: dict[str, Any], freezer: FrozenDateTimeFactory
 ) -> None:
-    # One partition: nothing an older version would not know.
+    # One partition: what an older version knows is the same, the rest it skips.
     freezer.move_to("2026-01-10T13:02:00+00:00")
     await set_state(hass, LOCK, "locked")
     await set_state(hass, WINDOW_B, "on")
@@ -322,4 +322,4 @@ async def test_stores_the_same_as_before(
     stored = hass_storage[f"{DOMAIN}.alarm"]["data"]
     before = old["stored"]["alarm"]
     assert stored.keys() == before.keys()
-    assert stored["engine"] == before["engine"]
+    assert stored["engine"] == {**before["engine"], "named": []}

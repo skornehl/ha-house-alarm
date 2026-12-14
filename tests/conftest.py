@@ -91,6 +91,7 @@ def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
 def pytest_configure(config: pytest.Config) -> None:
     """Tests that need the web server of Home Assistant."""
     config.addinivalue_line("markers", "real_http: without the stand-in for the frontend")
+    config.addinivalue_line("markers", "broken_part: something in House Alarm fails on purpose")
 
 
 @pytest.fixture(autouse=True)
@@ -170,6 +171,17 @@ def house(hass: HomeAssistant) -> dict[str, str]:
     motion = {"friendly_name": "test_motion", "device_class": "motion"}
     hass.states.async_set(MOTION, "off", motion)
     return ids
+
+
+@pytest.fixture(autouse=True)
+def nothing_fails(
+    caplog: pytest.LogCaptureFixture, request: pytest.FixtureRequest
+) -> Iterator[None]:
+    """Fail when a part of the alarm raised: House Alarm only logs that and goes on."""
+    yield
+    if not request.node.get_closest_marker("broken_part"):
+        messages = [r.getMessage() for when in ("setup", "call") for r in caplog.get_records(when)]
+        assert "Part of House Alarm failed, the rest goes on" not in messages
 
 
 def make_options(ids: Mapping[str, str], **changes: Any) -> dict[str, Any]:

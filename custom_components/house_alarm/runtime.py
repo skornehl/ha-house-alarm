@@ -7,6 +7,7 @@ whoever listens (entities now; push, siren and hooks build on this).
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -161,6 +162,9 @@ class HouseAlarm:
         self._presence: list[str] = []
         self._listeners: list[CALLBACK_TYPE] = []
         self._effect_listeners: list[Callable[[Effect], None]] = []
+        # Effects that still have to be told, and who caused them.
+        self._waiting: deque[tuple[list[Effect], AckSource | None]] = deque()
+        self._telling = False
         self._unsubs: list[CALLBACK_TYPE] = []
         self._timer: CALLBACK_TYPE | None = None
         self.push = Pusher(self)
@@ -169,7 +173,7 @@ class HouseAlarm:
         self.mqtt = MqttLink(self)
         self.outputs = Outputs(self)
         self.missing = MissingEntities(self)
-        # Set while an acknowledgement or disarming is handled (for the push and the events).
+        # Set while an acknowledgement or disarming is told (for the push and the events).
         self.ack_source: AckSource | None = None
         # Partition -> key of the user whose code armed or disarmed it last, and
         # what the partitions were when that was noted.
@@ -389,11 +393,11 @@ class HouseAlarm:
     @callback
     def disarm(self, partition: str = MAIN, user: User | None = None) -> None:
         """Disarm."""
-        self.ack_source = AckSource(user.name if user else None)
-        try:
-            self._handle(self.house.disarm(dt_util.utcnow(), partition), user)
-        finally:
-            self.ack_source = None
+        self._handle(
+            self.house.disarm(dt_util.utcnow(), partition),
+            user,
+            AckSource(user.name if user else None),
+        )
 
     @callback
     def trigger(self, partition: str = MAIN) -> None:
@@ -412,17 +416,14 @@ class HouseAlarm:
     ) -> None:
         """Acknowledge one alarm or all (of some partitions): siren off, push away, still armed."""
         now = dt_util.utcnow()
-        self.ack_source = AckSource(by, user_id, device_id)
-        try:
-            self._handle(
-                [
-                    effect
-                    for partition in ([None] if partitions is None else partitions)
-                    for effect in self.house.acknowledge(incident_id, by, now, partition)
-                ]
-            )
-        finally:
-            self.ack_source = None
+        self._handle(
+            [
+                effect
+                for partition in ([None] if partitions is None else partitions)
+                for effect in self.house.acknowledge(incident_id, by, now, partition)
+            ],
+            source=AckSource(by, user_id, device_id),
+        )
 
     @callback
     def test_alarm(
@@ -664,24 +665,64 @@ class HouseAlarm:
                 self._changed_by[partition] = user.key
 
     @callback
-    def _handle(self, effects: list[Effect], user: User | None = None) -> None:
+    def _handle(
+        self,
+        effects: list[Effect],
+        user: User | None = None,
+        source: AckSource | None = None,
+    ) -> None:
+        """Keep the new state, show it, then tell what happened.
+
+        An automation can react to that at once, in the middle of the telling,
+        and disarm. What follows from it waits its turn: otherwise the siren
+        would start for an alarm that is already over.
+        """
         self._note_changed_by(user)
+        self._store.async_delay_save(self._data, 1)
+        self._follow_deadline()
+        self._waiting.append((effects, source))
+        if self._telling:
+            return
+        self._telling = True
+        try:
+            while self._waiting:
+                self._tell(*self._waiting.popleft())
+        finally:
+            self._telling = False
+
+    def _tell(self, effects: list[Effect], source: AckSource | None) -> None:
+        """Update the entities, then send events and pushes and start siren and scripts.
+
+        In this order: a script or automation that starts with an alarm looks at
+        the entities at once, and would see no alarm yet.
+        """
+        for listener in list(self._listeners):
+            self._guarded(listener)
+        self._guarded(self.mqtt.async_update)
+        self.ack_source = source
         for effect in effects:
             _LOGGER.debug("Effect: %s", effect)
             for effect_listener in list(self._effect_listeners):
-                effect_listener(effect)
-        self.push.tell_arming()
+                self._guarded(effect_listener, effect)
+        self._guarded(self.push.tell_arming)
+        self.ack_source = None
         self._log_faults(effects)
-        self._store.async_delay_save(self._data, 1)
+        self._update_test_mode_issue()
+
+    @staticmethod
+    def _guarded[*Args](call: Callable[[*Args], None], *args: *Args) -> None:
+        """One thing that fails must not keep the rest of an alarm from working."""
+        try:
+            call(*args)
+        except Exception:
+            _LOGGER.exception("Part of House Alarm failed, the rest goes on")
+
+    def _follow_deadline(self) -> None:
         if self._timer is not None:
             self._timer()
             self._timer = None
         if (deadline := self.house.next_deadline()) is not None:
             self._timer = async_track_point_in_utc_time(self.hass, self._on_timer, deadline)
-        self._update_test_mode_issue()
-        self.mqtt.async_update()
-        for listener in list(self._listeners):
-            listener()
 
     def _log_faults(self, effects: list[Effect]) -> None:
         """Log a lock or sensor once when it fails and once when it is back."""

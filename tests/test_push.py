@@ -544,6 +544,8 @@ async def test_sensor_that_stops_answering(
         # A text of the user that says "open".
         "intrusion_home_message": "{sensor} is open!",
     }
+    # Not across a full minute: the texts name the time.
+    freezer.move_to("2026-01-10T13:00:00+00:00")
     entry = await setup_alarm(hass, _options(house, phones, **changes))
     triggered = async_capture_events(hass, EVENT_TRIGGERED)
     faults = async_capture_events(hass, EVENT_FAULT)

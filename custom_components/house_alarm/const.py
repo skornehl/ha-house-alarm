@@ -92,6 +92,12 @@ CONF_PARTITIONS: Final = "partitions"
 ALL_PARTITIONS: Final = "all"
 CONF_CODE_USER: Final = "code_user"
 CONF_CODE_ARM_REQUIRED: Final = "code_arm_required"
+# MQTT: both off by default. The topic is the one of the main partition; a
+# further partition adds its own level, set once so renaming keeps it.
+CONF_MQTT_STATE: Final = "mqtt_state"
+CONF_MQTT_COMMANDS: Final = "mqtt_commands"
+CONF_MQTT_TOPIC: Final = "mqtt_topic"
+CONF_MQTT_NAME: Final = "mqtt_name"
 
 # Always armed: everything but break-ins.
 HAZARDS: Final = tuple(kind for kind in Kind if kind is not Kind.INTRUSION)
@@ -160,6 +166,9 @@ DEFAULT_OPTIONS: Final[dict[str, Any]] = {
     CONF_SMOKE_ACKNOWLEDGERS: [],
     CONF_CONFIRMATION: False,
     CONF_CONFIRMATION_TIMEOUT: 60,
+    CONF_MQTT_STATE: False,
+    CONF_MQTT_COMMANDS: False,
+    CONF_MQTT_TOPIC: "house_alarm",
     CONF_INTRUSION_SIREN_DURATION: 180,
     CONF_WATER_SIREN_DURATION: 180,
     CONF_SMOKE_SIREN_DURATION: 900,

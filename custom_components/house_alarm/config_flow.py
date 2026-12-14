@@ -76,6 +76,10 @@ from .const import (
     CONF_HOME_WINDOW_START,
     CONF_INTERIOR_SENSORS,
     CONF_LOCK,
+    CONF_MQTT_COMMANDS,
+    CONF_MQTT_NAME,
+    CONF_MQTT_STATE,
+    CONF_MQTT_TOPIC,
     CONF_OUTAGE_ALARM,
     CONF_PARTITIONS,
     CONF_PERIMETER_SENSORS,
@@ -120,6 +124,7 @@ from .helpers import (
     stored_id,
     stored_ids,
 )
+from .mqtt_link import unique_name
 from .texts import text
 from .users import Right, async_copy_code, users
 
@@ -369,6 +374,34 @@ def _texts_schema(used: list[Kind]) -> vol.Schema:
 
 
 CODE_SCHEMA = vol.Schema({vol.Required(CONF_CODE_ARM_REQUIRED, default=False): BooleanSelector()})
+
+
+MQTT_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_MQTT_STATE): BooleanSelector(),
+        vol.Required(CONF_MQTT_COMMANDS): BooleanSelector(),
+        vol.Required(CONF_MQTT_TOPIC): TextSelector(),
+    }
+)
+PARTITION_MQTT_SCHEMA = vol.Schema({vol.Required(CONF_MQTT_NAME): TextSelector()})
+
+
+def _check_topic(value: str, *, level: bool = False) -> bool:
+    """Return whether a topic (or one level of it) can be published to."""
+    parts = value.split("/")
+    return (
+        bool(value)
+        and len(value) <= 200
+        and not any(char in value for char in "#+\0")
+        and all(parts)
+        and (len(parts) == 1 or not level)
+    )
+
+
+def _check_mqtt(user_input: Mapping[str, Any]) -> dict[str, str]:
+    if not _check_topic(user_input[CONF_MQTT_TOPIC]):
+        return {CONF_MQTT_TOPIC: "invalid_topic"}
+    return {}
 
 
 def _user_schema(hass: HomeAssistant, entry: ConfigEntry, *, new: bool) -> vol.Schema:
@@ -749,6 +782,7 @@ class HouseAlarmOptionsFlow(
                 "siren",
                 "texts",
                 "code",
+                "broker",
             ],
         )
 
@@ -830,6 +864,14 @@ class HouseAlarmOptionsFlow(
         """Whether arming needs a code; the codes belong to the users."""
         return self._step("code", CODE_SCHEMA, user_input)
 
+    async def async_step_broker(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """State and commands over MQTT."""
+        if user_input is not None:
+            user_input = {**user_input, CONF_MQTT_TOPIC: user_input[CONF_MQTT_TOPIC].strip()}
+        return self._step("broker", MQTT_SCHEMA, user_input, _check_mqtt)
+
     def _kinds(self) -> list[Kind]:
         return kinds(self.config_entry.options)
 
@@ -856,7 +898,10 @@ class PartitionFlow(
         errors = self._check(user_input)
         if user_input is not None and not errors:
             data = {**PARTITION_DEFAULTS, **_to_options(self.hass, user_input)}
-            return self.async_create_entry(title=data.pop(CONF_NAME).strip(), data=data)
+            title = data.pop(CONF_NAME).strip()
+            taken = {s.data.get(CONF_MQTT_NAME) for s in self._get_entry().subentries.values()}
+            data[CONF_MQTT_NAME] = unique_name(title, {name for name in taken if name})
+            return self.async_create_entry(title=title, data=data)
         return self._form("user", user_input or {}, user_input, errors)
 
     async def async_step_reconfigure(
@@ -865,7 +910,7 @@ class PartitionFlow(
         """Pick a section."""
         return self.async_show_menu(
             step_id="reconfigure",
-            menu_options=["sensors", "delays", "modes", "confirm", "push"],
+            menu_options=["sensors", "delays", "modes", "confirm", "push", "broker"],
         )
 
     async def async_step_sensors(
@@ -887,6 +932,34 @@ class PartitionFlow(
     ) -> SubentryFlowResult:
         """Exit and entry delays and what happens when a sensor stops answering."""
         return self._step("delays", _delays_schema(self._intrusion_entities()), user_input)
+
+    async def async_step_broker(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """The level of its MQTT topics below the one of the house."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            name = user_input[CONF_MQTT_NAME].strip()
+            taken = {
+                subentry.data.get(CONF_MQTT_NAME)
+                for key, subentry in self._get_entry().subentries.items()
+                if key != self._own_key
+            }
+            if not _check_topic(name, level=True):
+                errors = {CONF_MQTT_NAME: "invalid_topic"}
+            elif name in taken:
+                errors = {CONF_MQTT_NAME: "mqtt_name_taken"}
+            else:
+                return self._save(PARTITION_MQTT_SCHEMA, {CONF_MQTT_NAME: name})
+        base = option(self._get_entry().options, CONF_MQTT_TOPIC)
+        return self.async_show_form(
+            step_id="broker",
+            data_schema=self.add_suggested_values_to_schema(
+                PARTITION_MQTT_SCHEMA, user_input or self._settings
+            ),
+            errors=errors,
+            description_placeholders={"topic": base},
+        )
 
     async def async_step_push(
         self, user_input: dict[str, Any] | None = None

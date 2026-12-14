@@ -352,6 +352,41 @@ and the push button do not.
 The one code that older versions had becomes the first user, **House code**, by
 itself.
 
+### MQTT (optional)
+
+For keypads and other systems. Off by default; it needs the MQTT integration.
+Each partition has its topic: the one of the options for the main partition
+(default `house_alarm`), with a level of its own below it for every further
+partition. That level is set once from its name and stays when it is renamed.
+
+| Topic | What |
+|---|---|
+| `<topic>/state` | The state of the panel, retained: `disarmed`, `arming`, `armed_home`, `armed_night`, `armed_away`, `armed_vacation`, `pending`, `triggered` |
+| `<topic>/command` | `ARM_HOME`, `ARM_NIGHT`, `ARM_AWAY`, `ARM_VACATION`, `DISARM`, `ACKNOWLEDGE`, as text or as JSON: `{"command": "DISARM", "code": "1234"}` |
+| `<topic>/command/result` | The answer, for example `{"command": "DISARM", "result": "invalid_code"}`. Results: `ok`, `code_required`, `invalid_code`, `code_locked`, `not_allowed`, `no_codes`, `unknown_command` |
+
+- **Disarming and acknowledging always need a code** here, also without
+  *Arming on a panel needs a code*. Without users they are refused (`no_codes`).
+- Arming needs a code only if that option asks for one. Without it, anybody
+  who may send to the broker can arm.
+- **Another mode while armed counts as disarming:** home leaves the motion
+  sensors out. So `ARM_*` on a partition that is not disarmed needs a code that
+  may disarm.
+- The codes count for the same lock as on the panels.
+- **Never send a command retained.** A running House Alarm gets it like any
+  other and carries it out once, but the broker keeps it, code and all, for
+  everybody who subscribes to the topic. House Alarm clears the command topic
+  after every command, so it is gone afterwards; one that arrives later as
+  retained, for example at a connection, is ignored and cleared. An empty
+  message on the command topic is ignored.
+- Nothing sent names a person or repeats a code, also not a command that was
+  not understood.
+- After every connection, also after a restart of the broker, the states are
+  sent again. A topic that is no longer used, or the state when it is switched
+  off, is cleared. So is everything when House Alarm is removed.
+- ACKNOWLEDGE on a topic acknowledges the alarms of that partition. Water,
+  smoke and the other detectors belong to the main partition.
+
 ## Test mode
 
 Alarms in test mode do not use the siren, their pushes are marked as test and
@@ -530,6 +565,9 @@ lock, locking no longer arms and unlocking no longer disarms.
   Home Assistant. Against guessing on a panel there is the lock.
 - Names of users are visible to everybody who can open Home Assistant, on the
   panel and in events. They are not in logs, repair issues or diagnostics.
+- Codes sent over MQTT cross the network as they are: use a broker with a
+  password, and TLS if the keypad is not in your own network. With debug logging
+  switched on for MQTT, its log shows every message, codes included.
 - House Alarm never logs or stores a code as it is. But Home Assistant puts the
   data of every action on its event bus and into its database, for any alarm
   panel, with the code that was entered. To keep codes out of the database,
@@ -546,6 +584,8 @@ lock, locking no longer arms and unlocking no longer disarms.
 - Locks that do not report who unlocked cannot tell the inside knob from a key.
   Someone who gets in without a sensor (a window without a contact) can unlock
   from inside; *Unlocking needs someone at home* narrows this.
+- The retained state on the broker stays as it was while Home Assistant or
+  House Alarm is not running, and after going back to a version without MQTT.
 - Further partitions are for doors, windows and motion only, and only the main
   one has a door lock. There is no panel that arms all of them.
 - After going back to a version without partitions, **further partitions are
@@ -581,6 +621,9 @@ lock, locking no longer arms and unlocking no longer disarms.
 | "The code was wrong too often" with the right code | Every code is locked for a while after 3 wrong ones, see *Users and codes* |
 | "This code may not do that" | The user may not do it, or not in this partition |
 | Repair issue "A code of House Alarm opens nothing" | The partitions of a user were deleted: pick others, switch the user off, or delete it |
+| Repair issue "House Alarm misses MQTT" | MQTT is switched on in the options, but the MQTT integration is not set up |
+| A keypad gets `no_codes` | Disarming over MQTT needs a user with a code |
+| A command does nothing | Not retained, and on `<topic>/command` of the right partition; the answer is on `<topic>/command/result` |
 | "Already in another partition" | A sensor can be in one partition only: take it out of the other one first |
 | Anything else | Download the diagnostics (House Alarm → ⋮ → Download diagnostics). They leave out codes, the names of users and partitions, texts, Wi-Fi names, people and phones |
 

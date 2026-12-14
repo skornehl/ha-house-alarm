@@ -71,6 +71,7 @@ from .helpers import (
 )
 from .house import House
 from .missing import MissingEntities
+from .mqtt_link import MqttLink, async_clear_mqtt
 from .outputs import Outputs
 from .push import Pusher
 from .texts import render, text
@@ -112,8 +113,11 @@ def _store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
 
 
 async def async_remove_store(hass: HomeAssistant, entry_id: str) -> None:
-    """Delete the stored state of a removed entry."""
-    await _store(hass, entry_id).async_remove()
+    """Delete the stored state of a removed entry, and its retained MQTT states."""
+    store = _store(hass, entry_id)
+    data = await store.async_load() or {}
+    await async_clear_mqtt(hass, data.get("mqtt_topics", []))
+    await store.async_remove()
 
 
 def _minutes(time: timedelta) -> int:
@@ -160,6 +164,9 @@ class HouseAlarm:
         self._unsubs: list[CALLBACK_TYPE] = []
         self._timer: CALLBACK_TYPE | None = None
         self.push = Pusher(self)
+        # State topics of MQTT that hold a retained message of ours.
+        self.mqtt_topics: list[str] = []
+        self.mqtt = MqttLink(self)
         self.outputs = Outputs(self)
         self.missing = MissingEntities(self)
         # Set while an acknowledgement or disarming is handled (for the push and the events).
@@ -216,6 +223,7 @@ class HouseAlarm:
         self._known = dict(data.get("known", {}))
         self._names = dict(data.get("names", {}))
         self.missing.load(data.get("missing", {}))
+        self.mqtt_topics = list(data.get("mqtt_topics", []))
         code = data.get("code", {})
         self._code_failures = code.get("failures", 0)
         self._code_locks = code.get("locks", 0)
@@ -318,6 +326,7 @@ class HouseAlarm:
         self.missing.async_update(missing, now)
         self._update_no_phone_issue()
         self._update_user_issue()
+        self.mqtt.async_start()
 
     @callback
     def async_end_deleted(self) -> None:
@@ -339,6 +348,7 @@ class HouseAlarm:
             self._timer = None
         self.push.async_stop()
         self.outputs.async_stop()
+        self.mqtt.async_stop()
         self.missing.async_stop()
         # Nothing runs in test mode any more; shown again after a reload.
         ir.async_delete_issue(self.hass, DOMAIN, ISSUE_TEST_MODE)
@@ -669,6 +679,7 @@ class HouseAlarm:
         if (deadline := self.house.next_deadline()) is not None:
             self._timer = async_track_point_in_utc_time(self.hass, self._on_timer, deadline)
         self._update_test_mode_issue()
+        self.mqtt.async_update()
         for listener in list(self._listeners):
             listener()
 
@@ -705,6 +716,7 @@ class HouseAlarm:
             },
             # Keys, not names.
             **({"changed_by": self._changed_by} if self._changed_by else {}),
+            **({"mqtt_topics": self.mqtt_topics} if self.mqtt_topics else {}),
         }
 
     def _update_test_mode_issue(self) -> None:

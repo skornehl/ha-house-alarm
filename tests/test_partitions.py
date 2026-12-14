@@ -741,7 +741,9 @@ async def test_diagnostics_without_names(
     assert garage["state"]["status"] == "triggered"
     assert garage["state"]["sensors"] == {GATE: "closed"}
     text = json.dumps(diagnostics)
-    assert "Test Garage" not in text and "Test Cellar" not in text
+    # Also not as the level of its MQTT topics.
+    for name in ("Test Garage", "Test Cellar", '"test_garage"', '"test_cellar"'):
+        assert name not in text
     assert next(iter(entry.runtime_data.house.incidents.values())).token not in text
 
 

@@ -76,7 +76,8 @@
             "delays": "Verzögerungen und Ausfälle",
             "modes": "Melder je Modus",
             "confirm": "Bestätigung durch mehrere Melder",
-            "push": "Handys"
+            "push": "Handys",
+            "broker": "MQTT"
           }
         },
         "sensors": {
@@ -186,6 +187,16 @@
             "intrusion_recipients": "Bekommen auch offene Fenster beim Schärfen und Störungen der Melder dieses Alarmbereichs. Leer: die Handys des Hauses, und wer dort quittieren darf.",
             "intrusion_acknowledgers": "Leer: jedes Handy, das den Alarm bekommt."
           }
+        },
+        "broker": {
+          "title": "MQTT",
+          "description": "Die Topics dieses Alarmbereichs beginnen mit {topic}/ und dieser Ebene.",
+          "data": {
+            "mqtt_name": "Topic-Ebene"
+          },
+          "data_description": {
+            "mqtt_name": "Eine Ebene, ohne / # und +. Sie bleibt, wenn der Alarmbereich umbenannt wird."
+          }
         }
       },
       "error": {
@@ -196,7 +207,9 @@
         "sensor_elsewhere": "Schon in einem anderen Alarmbereich: {taken}. Ein Melder darf nur in einem stehen.",
         "acknowledger_not_recipient": "Quittieren können nur Handys, die den Alarm bekommen.",
         "confirm_duplicate": "Ein Melder darf nur in einer Gruppe stehen.",
-        "confirm_too_few": "Eine Gruppe braucht mindestens so viele Geräte, wie auslösen müssen. Zwei Melder eines Geräts zählen einmal."
+        "confirm_too_few": "Eine Gruppe braucht mindestens so viele Geräte, wie auslösen müssen. Zwei Melder eines Geräts zählen einmal.",
+        "invalid_topic": "Das kann kein Topic sein: kein # oder +, keine leere Ebene.",
+        "mqtt_name_taken": "Ein anderer Alarmbereich nutzt sie schon."
       },
       "abort": {
         "reconfigure_successful": "Der Alarmbereich wurde geändert."
@@ -272,7 +285,8 @@
           "push": "Push-Benachrichtigungen",
           "siren": "Sirene und Skripte",
           "texts": "Push-Texte",
-          "code": "Code"
+          "code": "Code",
+          "broker": "MQTT"
         }
       },
       "general": {
@@ -534,6 +548,20 @@
         "data_description": {
           "code_arm_required": "Dann können es nur Benutzer, die schärfen dürfen. Auch Automationen, die schärfen, brauchen einen Code, das Abschließen der Tür nicht. Ohne Benutzer wirkt es nicht."
         }
+      },
+      "broker": {
+        "title": "MQTT",
+        "description": "Für Tastenfelder und andere Systeme. Topics: [topic]/state, [topic]/command und [topic]/command/result; ein weiterer Alarmbereich hängt eine eigene Ebene an, einzustellen im Alarmbereich. Die MQTT-Integration muss eingerichtet sein.",
+        "data": {
+          "mqtt_state": "Zustand senden",
+          "mqtt_commands": "Befehle annehmen",
+          "mqtt_topic": "Topic"
+        },
+        "data_description": {
+          "mqtt_state": "Der Zustand jedes Panels, retained auf [topic]/state. Ausgeschaltet wird er gelöscht.",
+          "mqtt_commands": "ARM_HOME, ARM_NIGHT, ARM_AWAY, ARM_VACATION, DISARM und ACKNOWLEDGE auf [topic]/command, als Text oder als JSON mit den Schlüsseln command und code. Entschärfen und Quittieren brauchen immer einen Code; ohne Benutzer werden sie abgelehnt. Schärfen braucht nur einen, wenn die Option Code das verlangt, also kann jeder schärfen, der an deinen Broker senden darf. Nie retained senden: Der Broker behielte den Code; House Alarm leert das Befehls-Topic nach jedem Befehl.",
+          "mqtt_topic": "Des Hauptbereichs, etwa house_alarm. Ohne # und +."
+        }
       }
     },
     "error": {
@@ -544,7 +572,8 @@
       "home_window_empty": "Die beiden Uhrzeiten müssen sich unterscheiden.",
       "confirm_duplicate": "Ein Melder darf nur in einer Gruppe stehen.",
       "confirm_too_few": "Eine Gruppe braucht mindestens so viele Geräte, wie auslösen müssen. Zwei Melder eines Geräts zählen einmal.",
-      "sensor_elsewhere": "Schon in einem anderen Alarmbereich: {taken}. Ein Melder darf nur in einem stehen."
+      "sensor_elsewhere": "Schon in einem anderen Alarmbereich: {taken}. Ein Melder darf nur in einem stehen.",
+      "invalid_topic": "Das kann kein Topic sein: kein # oder +, keine leere Ebene."
     }
   },
   "selector": {
@@ -701,6 +730,10 @@
     "user_without_partition": {
       "title": "Ein Code von House Alarm bewirkt nichts",
       "description": "Ein Benutzer ist auf Alarmbereiche beschränkt, die gelöscht wurden, sein Code bewirkt also nichts mehr. Den Benutzer in House Alarm öffnen und Alarmbereiche wählen, ihn ausschalten oder löschen."
+    },
+    "mqtt_missing": {
+      "title": "House Alarm fehlt MQTT",
+      "description": "In den Optionen von House Alarm ist MQTT eingeschaltet, die MQTT-Integration ist aber nicht eingerichtet. Bis dahin wird nichts gesendet oder befolgt. MQTT einrichten oder in House Alarm ausschalten."
     }
   },
   "exceptions": {

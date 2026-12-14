@@ -12,34 +12,53 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit, urlunsplit
+
+import voluptuous as vol
 
 from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.lovelace.const import LOVELACE_DATA
 from homeassistant.components.lovelace.resources import ResourceStorageCollection
+from homeassistant.components.websocket_api import async_register_command
+from homeassistant.components.websocket_api.connection import ActiveConnection
+from homeassistant.components.websocket_api.decorators import async_response, websocket_command
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from .const import DOMAIN
+from .texts import async_card_texts
 
 _LOGGER = logging.getLogger(__name__)
 
 # Change it with every change of the card: browsers and the app keep a file by
 # its URL, whatever the server says about caching. A test compares it with the
 # file, and it has to match CARD_VERSION in the card.
-CARD_VERSION = "1"
+CARD_VERSION = "2"
 CARD_URL = f"/{DOMAIN}_static/house-alarm-card.js"
 CARD_FILE = Path(__file__).parent / "www" / "house-alarm-card.js"
 
 
 async def async_register_card(hass: HomeAssistant) -> None:
     """Serve the card and load it on every dashboard, once per run."""
+    async_register_command(hass, websocket_card_texts)
     await hass.http.async_register_static_paths(
         [StaticPathConfig(CARD_URL, str(CARD_FILE), cache_headers=False)]
     )
     add_extra_js_url(hass, f"{CARD_URL}?v={CARD_VERSION}")
     await _async_update_resource(hass)
+
+
+@websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/card_texts", vol.Required("language"): str}
+)
+@async_response
+async def websocket_card_texts(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Send the texts of the card in the language of the user."""
+    connection.send_result(msg["id"], await async_card_texts(hass, msg["language"]))
 
 
 async def _async_update_resource(hass: HomeAssistant) -> None:

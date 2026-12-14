@@ -15,10 +15,24 @@ function check(name, ok, detail) {
 }
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+// What House Alarm answers, some of it. The rest stays in English.
+const TEXTS = {
+  en: {},
+  de: {
+    arm_home: "Zu Hause", arm_night: "Nacht", arm_away: "Abwesend", arm_vacation: "Urlaub",
+    description: "Deutsche Beschreibung", show_partitions: "Alarmbereiche zeigen",
+    missing: "Kein Panel von House Alarm gefunden.",
+    disarm: "Entschärfen",
+  },
+  "pt-BR": { arm_home: "Em casa" },
+  nl: { description: "Nederlandse beschrijving" },
+};
+
 // What a dashboard shows of a house: entities of House Alarm with their devices.
 function makeHass({ language = "en", codeFormat = null, armCode = false, partitions = true,
                     names = {}, states = {}, fail = null } = {}) {
   const calls = [];
+  const asked = [];
   const entities = {};
   const devices = { house: { name: names.house || "House Alarm", via_device_id: null } };
   const hassStates = {};
@@ -51,6 +65,13 @@ function makeHass({ language = "en", codeFormat = null, armCode = false, partiti
   entities["alarm_control_panel.other"] = { entity_id: "alarm_control_panel.other", device_id: "x", platform: "other" };
   return {
     calls,
+    asked,
+    async callWS(message) {
+      asked.push(message);
+      await tick();
+      if (!TEXTS[message.language]) throw new Error("no answer");
+      return TEXTS[message.language];
+    },
     language,
     locale: { language },
     entities,
@@ -72,6 +93,7 @@ async function card(options = {}, config = { type: "custom:house-alarm-card" }) 
   const hass = makeHass(options);
   node.hass = hass;
   await tick();
+  await tick();
   return { node, hass, root: node.shadowRoot };
 }
 
@@ -84,6 +106,18 @@ function button(root, label) {
 }
 
 async function run() {
+  // The card picker has its texts before any card is on the page, and once Home
+  // Assistant knows the language.
+  {
+    const home = document.createElement("home-assistant");
+    document.body.append(home);
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    home.hass = makeHass({ language: "nl" });
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    const picker = window.customCards.find((c) => c.type === "house-alarm-card");
+    check("picker: ready without a card", picker.description === "Nederlandse beschrijving", picker.description);
+    home.remove();
+  }
   // One house, no partitions, no users.
   {
     const { root } = await card({ partitions: false });
@@ -269,9 +303,48 @@ async function run() {
     const one = await card({}, { show_partitions: false });
     check("partitions can be hidden", one.root.querySelectorAll(".tab").length === 0);
   }
+  // The texts come from House Alarm, for the exact language of the user.
+  {
+    const first = await card({ language: "pt-BR", partitions: false });
+    check("texts: the rest in English", texts(first.root, ".action").join() === "Em casa,Night,Away,Vacation", texts(first.root, ".action"));
+    check("texts: asked for the language with its region", JSON.stringify(first.hass.asked) === '[{"type":"house_alarm/card_texts","language":"pt-BR"}]', JSON.stringify(first.hass.asked));
+    const second = await card({ language: "pt-BR", partitions: false });
+    check("texts: asked once for all cards", second.hass.asked.length === 0);
+    const none = await card({ language: "xx", partitions: false });
+    await tick();
+    check("texts: English without an answer", texts(none.root, ".action").join() === "Home,Night,Away,Vacation", texts(none.root, ".action"));
+    const node = document.createElement("house-alarm-card");
+    document.body.append(node);
+    node.setConfig({});
+    let answer;
+    const slow = { ...makeHass({ language: "fr", partitions: false }), callWS: () => new Promise((resolve) => { answer = resolve; }) };
+    node.hass = slow;
+    await tick();
+    check("texts: nothing in the wrong language meanwhile", node.shadowRoot.textContent === "");
+    await new Promise((resolve) => setTimeout(resolve, 3100));
+    check("texts: English when it takes too long", texts(node.shadowRoot, ".action")[0] === "Home", texts(node.shadowRoot, ".action"));
+    answer({ arm_home: "Maison" });
+    await tick();
+    node.hass = { ...slow };
+    check("texts: the late answer counts", texts(node.shadowRoot, ".action")[0] === "Maison", texts(node.shadowRoot, ".action"));
+  }
   // The card picker and the editor.
   {
-    check("picker", window.customCards.some((c) => c.type === "house-alarm-card"));
+    const picker = window.customCards.find((c) => c.type === "house-alarm-card");
+    check("picker", picker && picker.name === "House Alarm" && picker.description.startsWith("Arm, disarm"), picker && picker.description);
+    const home = document.createElement("home-assistant");
+    home.hass = makeHass({ language: "de" });
+    document.body.append(home);
+    check("picker: in the language of the user", picker.description === "Deutsche Beschreibung", picker.description);
+    home.hass = makeHass({ language: "it" });
+    check("picker: never without a text", picker.description.startsWith("Arm, disarm"), picker.description);
+    const editor = document.createElement("house-alarm-card-editor");
+    document.body.append(editor);
+    editor.setConfig({});
+    editor.hass = makeHass({ language: "de" });
+    await tick();
+    const label = editor.querySelector("ha-form").computeLabel;
+    check("editor: labels in the language of the user", label({ name: "show_partitions" }) === "Alarmbereiche zeigen" && label({ name: "title" }) === "Title");
     const stub = customElements.get("house-alarm-card").getStubConfig(makeHass({}));
     check("stub: the panel of the house", stub.entity === "alarm_control_panel.house_alarm", JSON.stringify(stub));
   }

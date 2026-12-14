@@ -1,182 +1,190 @@
-"""Push texts in English and German.
+"""The texts of the pushes and the card, in the language of whoever reads them.
 
-The alarm texts can be changed in the options; the rest follows the language
-of Home Assistant. Placeholders that are not known stay as they are.
+Every language is one file, ``translations/<language>.json``; these texts are in
+its section ``common``, the ones of the card with ``card_`` in front. Nothing in
+the code knows which languages there are.
+
+A text is looked up in the language with its region (pt-BR), then without (pt),
+then in English, each on its own. Home Assistant itself skips the second step,
+so the files are read here. The English texts of the pushes are in the code, too:
+an alarm has to reach the phones whatever is wrong with a text.
+
+One thing cannot be helped here: at a start, Home Assistant does not load an
+integration at all when the file of its language is no valid JSON. The tests
+read every file.
 """
 from __future__ import annotations
 
 from collections.abc import Mapping
+import json
+import logging
+from pathlib import Path
+from string import Formatter
 from typing import Any
 
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EVENT_CORE_CONFIG_UPDATE
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.util.hass_dict import HassKey
 
-TEXTS: Mapping[str, Mapping[str, str]] = {
-    "en": {
-        "intrusion_home_title": "🕵️ Possible break-in: {room}",
-        "intrusion_home_message": (
-            "{sensor} opened at {time} while the door is locked. At home: {people}."
-        ),
-        "intrusion_home_unanswered": (
-            "{sensor} stopped answering while armed (alarm at {time}). At home: {people}."
-        ),
-        "intrusion_away_title": "🚔 BREAK-IN: {room}",
-        "intrusion_away_message": "{sensor} opened at {time}. Nobody at home, door locked.",
-        "intrusion_away_unanswered": (
-            "{sensor} stopped answering while armed (alarm at {time}). Nobody at home."
-        ),
-        "water_title": "🌊 Water detected: {room}",
-        "water_message": "{sensor} detects water ({time}).",
-        "smoke_title": "🧯 SMOKE ALARM: {room}",
-        "smoke_message": "{sensor} detects smoke ({time})!",
-        "carbon_monoxide_title": "☠️ CARBON MONOXIDE: {room}",
-        "carbon_monoxide_message": (
-            "{sensor} detects carbon monoxide ({time})! You cannot smell it. Everybody out into "
-            "fresh air now, then call the emergency services."
-        ),
-        "gas_title": "💥 GAS ALARM: {room}",
-        "gas_message": (
-            "{sensor} detects gas ({time})! No flames, do not touch switches or plugs, do not "
-            "ring. Everybody out, then call the emergency services from outside."
-        ),
-        "heat_title": "🔥 HEAT ALARM: {room}",
-        "heat_message": "{sensor} detects strong heat ({time}), there may be a fire!",
-        "kind_carbon_monoxide": "carbon monoxide",
-        "kind_gas": "gas",
-        "kind_heat": "heat",
-        "partition_message": "{sensor} opened at {time}. {partition} is armed. At home: {people}.",
-        "partition_unanswered": (
-            "{sensor} stopped answering while {partition} is armed (alarm at {time}). "
-            "At home: {people}."
-        ),
-        "partitions_title": "⚠️ Not everything is armed",
-        "partitions_off": "Still off: {partitions}.",
-        "kind_partition": "break-in: {partition}",
-        "first_user": "House code",
-        "all_partitions": "All, also later ones",
-        "test_prefix": "TEST – not a real alarm. ",
-        "manual": "Triggered by hand",
-        "unknown_room": "unknown",
-        "nobody": "nobody",
-        "someone": "someone",
-        "action_acknowledge": "🔕 Alarm off",
-        "unlocked": "The door was unlocked during the alarm.",
-        "cleared": "No sensor detects any more.",
-        "acknowledged_title": "🔕 Alarm acknowledged",
-        "acknowledged_message": "{by} acknowledged: {alarm}",
-        "ended_title": "✅ Alarm over",
-        "ended_disarmed": "Disarmed: {alarm}",
-        "ended_cleared": "No sensor detects any more: {alarm}",
-        "ended_timeout": "Ended after {minutes} min: {alarm}",
-        "still_active": "{sensors} still detects!",
-        "arming_title": "⚠️ Armed with open sensors",
-        "arming_open": "Left out until closed: {sensors}.",
-        "arming_unavailable": "Not answering: {sensors}.",
-        "fault_title": "⚠️ Fault: {sensor}",
-        "fault_unavailable": "{sensor} ({room}) has not answered for {minutes} min.",
-        "fault_jammed": "{sensor} is jammed.",
-        "missing_title": "⚠️ Missing in Home Assistant",
-        "missing_message": "No longer in Home Assistant: {names}.",
-        "missing_lock": (
-            "Without the lock, locking the door no longer arms and unlocking no longer "
-            "disarms the alarm, use the panel."
-        ),
-        "missing_sensors": "Missing sensors raise no alarm.",
-        "missing_fix": "Pick them again in the options of House Alarm.",
-        "code_title": "🔐 Wrong code",
-        "code_message": "The alarm code was wrong 3 times; it is locked for {minutes} min.",
-    },
-    "de": {
-        "intrusion_home_title": "🕵️ Potenzieller Einbruch: {room}",
-        "intrusion_home_message": (
-            "{sensor} wurde um {time} geöffnet, die Haustür ist abgeschlossen. "
-            "Zu Hause: {people}."
-        ),
-        "intrusion_home_unanswered": (
-            "{sensor} antwortet nicht mehr, obwohl die Anlage scharf ist (Alarm um {time}). "
-            "Zu Hause: {people}."
-        ),
-        "intrusion_away_unanswered": (
-            "{sensor} antwortet nicht mehr, obwohl die Anlage scharf ist (Alarm um {time}). "
-            "Niemand zu Hause."
-        ),
-        "intrusion_away_title": "🚔 EINBRUCH: {room}",
-        "intrusion_away_message": (
-            "{sensor} wurde um {time} geöffnet. Niemand zu Hause, Haustür abgeschlossen."
-        ),
-        "water_title": "🌊 Wasser erkannt: {room}",
-        "water_message": "{sensor} meldet Wasser ({time}).",
-        "smoke_title": "🧯 RAUCHALARM: {room}",
-        "smoke_message": "{sensor} meldet Rauch ({time})!",
-        "carbon_monoxide_title": "☠️ KOHLENMONOXID: {room}",
-        "carbon_monoxide_message": (
-            "{sensor} meldet Kohlenmonoxid ({time})! Man riecht es nicht. Alle sofort raus an "
-            "die frische Luft, dann 112 rufen."
-        ),
-        "gas_title": "💥 GASALARM: {room}",
-        "gas_message": (
-            "{sensor} meldet Gas ({time})! Kein Feuer, keine Schalter und Stecker anfassen, nicht "
-            "klingeln. Alle raus, dann von draußen 112 rufen."
-        ),
-        "heat_title": "🔥 HITZEALARM: {room}",
-        "heat_message": "{sensor} meldet starke Hitze ({time}), es kann brennen!",
-        "kind_carbon_monoxide": "Kohlenmonoxid",
-        "kind_gas": "Gas",
-        "kind_heat": "Hitze",
-        "partition_message": (
-            "{sensor} wurde um {time} geöffnet. {partition} ist scharf. Zu Hause: {people}."
-        ),
-        "partition_unanswered": (
-            "{sensor} antwortet nicht mehr, obwohl {partition} scharf ist (Alarm um {time}). "
-            "Zu Hause: {people}."
-        ),
-        "partitions_title": "⚠️ Nicht alles ist scharf",
-        "partitions_off": "Noch unscharf: {partitions}.",
-        "kind_partition": "Einbruch: {partition}",
-        "first_user": "Hauscode",
-        "all_partitions": "Alle, auch künftige",
-        "test_prefix": "TEST – kein echter Alarm. ",
-        "manual": "Von Hand ausgelöst",
-        "unknown_room": "unbekannt",
-        "nobody": "niemand",
-        "someone": "jemand",
-        "action_acknowledge": "🔕 Alarm aus",
-        "unlocked": "Die Haustür wurde während des Alarms aufgeschlossen.",
-        "cleared": "Kein Melder meldet mehr.",
-        "acknowledged_title": "🔕 Alarm quittiert",
-        "acknowledged_message": "{by} hat quittiert: {alarm}",
-        "ended_title": "✅ Alarm beendet",
-        "ended_disarmed": "Entschärft: {alarm}",
-        "ended_cleared": "Kein Melder meldet mehr: {alarm}",
-        "ended_timeout": "Nach {minutes} min beendet: {alarm}",
-        "still_active": "{sensors} meldet weiterhin!",
-        "arming_title": "⚠️ Scharf mit offenen Meldern",
-        "arming_open": "Bis zum Schließen ausgenommen: {sensors}.",
-        "arming_unavailable": "Antworten nicht: {sensors}.",
-        "fault_title": "⚠️ Störung: {sensor}",
-        "fault_unavailable": "{sensor} ({room}) antwortet seit {minutes} min nicht.",
-        "fault_jammed": "{sensor} ist blockiert.",
-        "missing_title": "⚠️ Fehlt in Home Assistant",
-        "missing_message": "Nicht mehr in Home Assistant: {names}.",
-        "missing_lock": (
-            "Ohne das Schloss schärft Abschließen nicht mehr und Aufschließen entschärft "
-            "nicht mehr, nutze das Panel."
-        ),
-        "missing_sensors": "Fehlende Melder lösen keinen Alarm aus.",
-        "missing_fix": "In den Optionen von House Alarm neu auswählen.",
-        "code_title": "🔐 Falscher Code",
-        "code_message": "Der Alarmcode war 3-mal falsch; er ist für {minutes} min gesperrt.",
-    },
+from .const import DOMAIN
+
+_LOGGER = logging.getLogger(__name__)
+
+TRANSLATIONS = Path(__file__).parent / "translations"
+SECTION = "common"
+CARD = "card_"
+
+# Pushes follow the language of Home Assistant: its texts, always complete.
+_CURRENT: HassKey[Mapping[str, str]] = HassKey(f"{DOMAIN}_texts")
+
+# The same as in translations/en.json, which a test checks.
+ENGLISH: Mapping[str, str] = {
+    "intrusion_home_title": "🕵️ Possible break-in: {room}",
+    "intrusion_home_message": (
+        "{sensor} opened at {time} while the door is locked. At home: {people}."
+    ),
+    "intrusion_home_unanswered": (
+        "{sensor} stopped answering while armed (alarm at {time}). At home: {people}."
+    ),
+    "intrusion_away_title": "🚔 BREAK-IN: {room}",
+    "intrusion_away_message": "{sensor} opened at {time}. Nobody at home, door locked.",
+    "intrusion_away_unanswered": (
+        "{sensor} stopped answering while armed (alarm at {time}). Nobody at home."
+    ),
+    "water_title": "🌊 Water detected: {room}",
+    "water_message": "{sensor} detects water ({time}).",
+    "smoke_title": "🧯 SMOKE ALARM: {room}",
+    "smoke_message": "{sensor} detects smoke ({time})!",
+    "carbon_monoxide_title": "☠️ CARBON MONOXIDE: {room}",
+    "carbon_monoxide_message": (
+        "{sensor} detects carbon monoxide ({time})! You cannot smell it. Everybody out into "
+        "fresh air now, then call the emergency services."
+    ),
+    "gas_title": "💥 GAS ALARM: {room}",
+    "gas_message": (
+        "{sensor} detects gas ({time})! No flames, do not touch switches or plugs, do not "
+        "ring. Everybody out, then call the emergency services from outside."
+    ),
+    "heat_title": "🔥 HEAT ALARM: {room}",
+    "heat_message": "{sensor} detects strong heat ({time}), there may be a fire!",
+    "kind_carbon_monoxide": "carbon monoxide",
+    "kind_gas": "gas",
+    "kind_heat": "heat",
+    "partition_message": "{sensor} opened at {time}. {partition} is armed. At home: {people}.",
+    "partition_unanswered": (
+        "{sensor} stopped answering while {partition} is armed (alarm at {time}). "
+        "At home: {people}."
+    ),
+    "partitions_title": "⚠️ Not everything is armed",
+    "partitions_off": "Still off: {partitions}.",
+    "kind_partition": "break-in: {partition}",
+    "first_user": "House code",
+    "all_partitions": "All, also later ones",
+    "test_prefix": "TEST – not a real alarm.",
+    "manual": "Triggered by hand",
+    "unknown_room": "unknown",
+    "nobody": "nobody",
+    "someone": "someone",
+    "action_acknowledge": "🔕 Alarm off",
+    "unlocked": "The door was unlocked during the alarm.",
+    "cleared": "No sensor detects any more.",
+    "acknowledged_title": "🔕 Alarm acknowledged",
+    "acknowledged_message": "{by} acknowledged: {alarm}",
+    "ended_title": "✅ Alarm over",
+    "ended_disarmed": "Disarmed: {alarm}",
+    "ended_cleared": "No sensor detects any more: {alarm}",
+    "ended_timeout": "Ended after {minutes} min: {alarm}",
+    "still_active": "{sensors} still detects!",
+    "arming_title": "⚠️ Armed with open sensors",
+    "arming_open": "Left out until closed: {sensors}.",
+    "arming_unavailable": "Not answering: {sensors}.",
+    "fault_title": "⚠️ Fault: {sensor}",
+    "fault_unavailable": "{sensor} ({room}) has not answered for {minutes} min.",
+    "fault_jammed": "{sensor} is jammed.",
+    "missing_title": "⚠️ Missing in Home Assistant",
+    "missing_message": "No longer in Home Assistant: {names}.",
+    "missing_lock": (
+        "Without the lock, locking the door no longer arms and unlocking no longer "
+        "disarms the alarm, use the panel."
+    ),
+    "missing_sensors": "Missing sensors raise no alarm.",
+    "missing_fix": "Pick them again in the options of House Alarm.",
+    "code_title": "🔐 Wrong code",
+    "code_message": "The alarm code was wrong 3 times; it is locked for {minutes} min.",
 }
 
 
-def language(hass: HomeAssistant) -> str:
-    """Return "de" for German, else "en"."""
-    return "de" if hass.config.language.split("-")[0] == "de" else "en"
+def placeholders(text: str) -> set[str]:
+    """Return the names in curly brackets; raises ValueError if they are broken."""
+    return {name for _, name, _, _ in Formatter().parse(text) if name is not None}
 
 
+def read_texts(language: str) -> dict[str, str]:
+    """Return every text in a language, with the next best one where it has none.
+
+    Reads files. Never raises: what cannot be used is logged and left out.
+    """
+    # By name, not by path: the language can come from a browser.
+    try:
+        files = {path.stem: path for path in TRANSLATIONS.glob("*.json")}
+    except OSError as err:
+        _LOGGER.error("Cannot read the languages, texts are in English: %s", err)
+        files = {}
+    texts = dict(ENGLISH)
+    for name in dict.fromkeys(("en", language.split("-")[0], language)):
+        if name in files:
+            texts.update(_read_file(files[name], texts))
+    return texts
+
+
+def _read_file(path: Path, english: Mapping[str, str]) -> dict[str, str]:
+    """Return the texts of a file that can be used."""
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))[SECTION].items()
+    except Exception as err:
+        _LOGGER.error("Cannot use %s, its texts are in another language: %r", path.name, err)
+        return {}
+    texts = {}
+    for key, text in found:
+        try:
+            usable = bool(text.strip()) and (
+                key not in english or placeholders(text) == placeholders(english[key])
+            )
+        except (AttributeError, ValueError):
+            usable = False
+        if usable:
+            texts[key] = text
+        else:
+            _LOGGER.error("Cannot use the text %s in %s", key, path.name)
+    return texts
+
+
+async def async_setup_texts(hass: HomeAssistant) -> None:
+    """Load the texts in the language of Home Assistant, and again when it changes."""
+
+    async def load(event: Event | None = None) -> None:
+        if event is not None and "language" not in event.data:
+            return
+        language = hass.config.language
+        texts = await hass.async_add_executor_job(read_texts, language)
+        if language == hass.config.language:
+            # Not changed again in the meantime.
+            hass.data[_CURRENT] = texts
+
+    hass.bus.async_listen(EVENT_CORE_CONFIG_UPDATE, load)
+    await load()
+
+
+async def async_card_texts(hass: HomeAssistant, language: str) -> dict[str, str]:
+    """Return the texts of the card in the language of a user."""
+    texts = await hass.async_add_executor_job(read_texts, language)
+    return {key.removeprefix(CARD): text for key, text in texts.items() if key.startswith(CARD)}
+
+
+@callback
 def text(hass: HomeAssistant, key: str) -> str:
     """Return a built-in text in the language of Home Assistant."""
-    return TEXTS[language(hass)][key]
+    return hass.data.get(_CURRENT, ENGLISH)[key]
 
 
 class _Keep(dict[str, Any]):

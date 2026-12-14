@@ -305,7 +305,7 @@ class Pusher:
         if incident.cleared:
             message = f"{message} {text(self.hass, 'cleared')}"
         if incident.test:
-            message = text(self.hass, "test_prefix") + message
+            message = f"{text(self.hass, 'test_prefix')} {message}"
         return title, message
 
     def quiet(self, incident: Incident | None = None) -> bool:

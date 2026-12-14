@@ -11,8 +11,6 @@ from typing import Any, NamedTuple
 import pytest
 import yaml
 
-from custom_components.house_alarm.texts import TEXTS
-
 ROOT = Path(__file__).parent.parent
 COMPONENT = ROOT / "custom_components" / "house_alarm"
 
@@ -22,6 +20,7 @@ HOME_ASSISTANT = {
     "Add card": "Karte hinzufügen",
     "Add integration": "Integration hinzufügen",
     "Add resource": "Ressource hinzufügen",
+    "By card": "Nach Karte",
     "Configuration error": "Konfigurationsfehler",
     "Configure": "Konfigurieren",
     "Dashboards": "Dashboards",
@@ -48,23 +47,11 @@ def _strings(data: dict[str, Any], path: str = "") -> Iterator[tuple[str, str]]:
             yield f"{path}{key}", value
 
 
-def _card(language: str) -> dict[str, str]:
-    card = (COMPONENT / "www" / "house-alarm-card.js").read_text(encoding="utf-8")
-    block = re.search(rf"^    {language}: {{\n(.*?)^    }},", card, re.DOTALL | re.MULTILINE)
-    assert block
-    return dict(re.findall(r'^ +(\w+): "(.*)",$', block[1], re.MULTILINE))
-
-
 def _pairs() -> Iterator[tuple[str, str]]:
     """English text and its German one: forms and entities, card, pushes, Home Assistant."""
     files = (COMPONENT / "translations" / f"{language}.json" for language in ("en", "de"))
     english, german = (dict(_strings(json.loads(f.read_text(encoding="utf-8")))) for f in files)
-    for first, second in (
-        (english, german),
-        (_card("en"), _card("de")),
-        (TEXTS["en"], TEXTS["de"]),
-    ):
-        yield from ((text, second[key]) for key, text in first.items())
+    yield from ((text, german[key]) for key, text in english.items())
     yield from HOME_ASSISTANT.items()
     yield from ((name, name) for name in NAMES)
 

@@ -37,7 +37,10 @@ from .conftest import (
 
 # Every version of the card with its file. A change of the card needs a new
 # version, or browsers and the app keep the old one.
-VERSIONS = {"1": "e775231090ddd72302c007cd05e6f3a7df395e5989c058c8f0d9e1540953b4f1"}
+VERSIONS = {
+    "1": "e775231090ddd72302c007cd05e6f3a7df395e5989c058c8f0d9e1540953b4f1",
+    "2": "a978f00fc4376832577420ab580fea2d2dbc905a9e7ba0f659145c7da5fe3d62",
+}
 TEST_PAGE = Path(__file__).parent / "card" / "card.test.html"
 
 

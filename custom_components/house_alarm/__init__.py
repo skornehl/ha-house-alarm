@@ -22,6 +22,7 @@ from .mqtt_link import async_name_partition_topics
 from .push import async_update_phone_ids
 from .runtime import HouseAlarm, async_remove_store
 from .services import async_setup_services
+from .texts import async_setup_texts
 from .users import async_copy_code, async_take_over_code
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -43,6 +44,7 @@ PLATFORMS = [
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register the actions (they work once the entry is loaded) and the card."""
     async_setup_services(hass)
+    await async_setup_texts(hass)
     if "frontend" in hass.config.components:
         try:
             await async_register_card(hass)

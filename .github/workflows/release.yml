@@ -35,3 +35,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$TAG" "$RUNNER_TEMP/house_alarm.zip" --clobber
+
+      # The README's support badges at the end of the notes, however the
+      # release was made. A missing badge must not fail the release.
+      - name: Add the support badges to the notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes=$(gh release view "$TAG" --json body --jq .body)
+          badges=""
+          case "$notes" in
+            *buymeacoffee.com*) ;;
+            *) badges+="$(grep -m1 '^\[!\[Buy Me a Coffee\]' README.md || true) " ;;
+          esac
+          case "$notes" in
+            *paypal.me*) ;;
+            *) badges+="$(grep -m1 '^\[!\[PayPal\]' README.md || true)" ;;
+          esac
+          if [ -z "${badges// /}" ]; then exit 0; fi
+          printf '%s\n\n%s\n' "$notes" "$badges" | gh release edit "$TAG" --notes-file -

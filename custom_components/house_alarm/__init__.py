@@ -15,6 +15,7 @@ from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN
+from .push import async_update_phone_ids
 from .runtime import HouseAlarm, async_remove_store
 from .services import async_setup_services
 
@@ -40,6 +41,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: HouseAlarmConfigEntry) -> bool:
     """Set up House Alarm from a config entry."""
+    async_update_phone_ids(hass, entry)
     alarm = HouseAlarm(hass, entry)
     await alarm.async_load()
     entry.runtime_data = alarm

@@ -537,10 +537,8 @@ Automation, die etwas schaltet, muss Gas auslassen (siehe *Beispiele*).
 ### Hook-Skripte
 
 Das Skript zur Art des Alarms startet mit den Daten von `house_alarm_triggered`
-als Variablen. Es sollte aufhören, wenn der Binärsensor des Alarms ausgeht.
-Dieser geht erst kurz nach dem Start des Skripts an. Tu also zuerst etwas und
-prüf ihn danach, wie unten. Nimm für Gasalarme ein eigenes Skript, das nichts
-schaltet.
+als Variablen. Es sollte aufhören, wenn der Binärsensor des Alarms ausgeht. Nimm
+für Gasalarme ein eigenes Skript, das nichts schaltet.
 
 ## Beispiele
 

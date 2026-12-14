@@ -510,9 +510,8 @@ that switches something has to leave gas out (see *Examples*).
 
 The script of the alarm's kind is started with the data of
 `house_alarm_triggered` as variables. It should stop when the alarm's binary
-sensor turns off. That sensor turns on a moment after the script starts, so do
-something first and check it then, as below. Use a script of its own for gas
-alarms, one that switches nothing.
+sensor turns off. Use a script of its own for gas alarms, one that switches
+nothing.
 
 ## Examples
 

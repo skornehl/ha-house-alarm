@@ -19,6 +19,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.components.siren.const import ATTR_AVAILABLE_TONES
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.data_entry_flow import section
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.selector import (
     BooleanSelector,
@@ -48,6 +49,8 @@ from .const import (
     CONF_CODE_HASH,
     CONF_CONFIRMATION,
     CONF_CONFIRMATION_TIMEOUT,
+    CONF_CONFIRM_GROUPS,
+    CONF_COUNT,
     CONF_ENTRY_SENSORS,
     CONF_FAULT_DELAY,
     CONF_HOME_ENTRY_DELAY,
@@ -57,10 +60,12 @@ from .const import (
     CONF_HOME_WINDOW_START,
     CONF_INTERIOR_SENSORS,
     CONF_LOCK,
+    CONF_OUTAGE_ALARM,
     CONF_PERIMETER_SENSORS,
     CONF_PERSONS,
     CONF_PRESENCE_SOURCES,
     CONF_SENSOR_MODES,
+    CONF_SENSORS,
     CONF_SMOKE_END,
     CONF_SMOKE_MAX_DURATION,
     CONF_SIREN,
@@ -74,8 +79,10 @@ from .const import (
     CONF_WATER_MAX_DURATION,
     CONF_WATER_SENSORS,
     CONF_WATER_SIREN,
+    CONF_WINDOW,
     DEFAULT_OPTIONS,
     DOMAIN,
+    MAX_CONFIRM_GROUPS,
     NOT_ARMED,
     RECIPIENTS,
     ROLE_OPTIONS,
@@ -90,7 +97,12 @@ from .texts import text
 
 # Options that hold one entity or a list of them.
 SINGLE_ENTITY = (CONF_LOCK, CONF_SIREN, *SCRIPTS.values())
-ENTITY_LISTS = (CONF_PERSONS, CONF_PRESENCE_SOURCES, *ROLE_OPTIONS.values())
+ENTITY_LISTS = (
+    CONF_PERSONS,
+    CONF_PRESENCE_SOURCES,
+    CONF_OUTAGE_ALARM,
+    *ROLE_OPTIONS.values(),
+)
 NUMBERS = (
     CONF_HOME_EXIT_DELAY,
     CONF_HOME_ENTRY_DELAY,
@@ -107,6 +119,7 @@ NUMBERS = (
 TEXT_OPTIONS = tuple(f"{key}_{part}" for key in TEXT_KEYS for part in ("title", "message"))
 CONF_CODE = "code"
 CONF_REMOVE_CODE = "remove_code"
+GROUP_KEYS = tuple(f"group_{number}" for number in range(1, MAX_CONFIRM_GROUPS + 1))
 
 
 def _entities(domain: str | list[str], device_class: list[str] | None = None) -> EntitySelector:
@@ -193,16 +206,74 @@ def _intrusion_sensors(options: Mapping[str, Any]) -> dict[str, Role]:
     }
 
 
-def _without_stale_modes(options: dict[str, Any]) -> dict[str, Any]:
-    """Forget the modes of sensors that are no longer picked."""
+def _without_removed_sensors(options: dict[str, Any]) -> dict[str, Any]:
+    """Forget the settings of sensors that are no longer picked."""
+    sensors = _intrusion_sensors(options)
     if CONF_SENSOR_MODES in options:
-        sensors = _intrusion_sensors(options)
         options[CONF_SENSOR_MODES] = {
             stored: modes
             for stored, modes in options[CONF_SENSOR_MODES].items()
             if stored in sensors
         }
+    if CONF_OUTAGE_ALARM in options:
+        options[CONF_OUTAGE_ALARM] = [s for s in options[CONF_OUTAGE_ALARM] if s in sensors]
+    if CONF_CONFIRM_GROUPS in options:
+        groups = [
+            {**group, CONF_SENSORS: [s for s in group[CONF_SENSORS] if s in sensors]}
+            for group in options[CONF_CONFIRM_GROUPS]
+        ]
+        # A sensor that is left alone has nobody to confirm it.
+        options[CONF_CONFIRM_GROUPS] = [g for g in groups if len(g[CONF_SENSORS]) > 1]
     return options
+
+
+def _pick(entity_ids: list[str]) -> EntitySelector:
+    """Pick some of these entities."""
+    return EntitySelector(EntitySelectorConfig(include_entities=entity_ids, multiple=True))
+
+
+def _alarms_schema(intrusion: list[str]) -> vol.Schema:
+    return vol.Schema(
+        {
+            vol.Required(CONF_WATER_END): _end_policy(),
+            vol.Required(CONF_WATER_MAX_DURATION): _number(240, "min", 1),
+            vol.Required(CONF_SMOKE_END): _end_policy(),
+            vol.Required(CONF_SMOKE_MAX_DURATION): _number(240, "min", 1),
+            vol.Required(CONF_FAULT_DELAY): _number(60, "min", 1),
+            vol.Optional(CONF_OUTAGE_ALARM, default=[]): _pick(intrusion),
+            vol.Required(CONF_TEST_MODE_DURATION): _number(480, "min"),
+        }
+    )
+
+
+def _confirm_schema(intrusion: list[str]) -> vol.Schema:
+    group = vol.Schema(
+        {
+            vol.Optional(CONF_SENSORS, default=[]): _pick(intrusion),
+            vol.Required(CONF_COUNT, default=2): _number(10, "", 2),
+            vol.Required(CONF_WINDOW, default=60): _number(3600, "s", 1),
+        }
+    )
+    return vol.Schema({vol.Required(key): section(group) for key in GROUP_KEYS})
+
+
+def _check_groups(
+    registry: er.EntityRegistry, groups: list[dict[str, Any]]
+) -> dict[str, str]:
+    """A sensor is in one group only, and a group has enough devices."""
+    seen: set[str] = set()
+    for group in groups:
+        picked = set(group[CONF_SENSORS])
+        if picked & seen:
+            return {"base": "confirm_duplicate"}
+        seen |= picked
+        devices = {
+            (entry := registry.async_get(entity_id)) and entry.device_id or entity_id
+            for entity_id in picked
+        }
+        if len(devices) < group[CONF_COUNT]:
+            return {"base": "confirm_too_few"}
+    return {}
 
 
 PHONES = DeviceSelector(DeviceSelectorConfig(integration="mobile_app", multiple=True))
@@ -268,18 +339,6 @@ def _tones(hass: HomeAssistant, siren: str | None) -> list[SelectOptionDict] | N
     if isinstance(tones, list):
         return [SelectOptionDict(value=str(tone), label=str(tone)) for tone in tones]
     return None
-
-
-ALARMS_SCHEMA = vol.Schema(
-    {
-        vol.Required(CONF_WATER_END): _end_policy(),
-        vol.Required(CONF_WATER_MAX_DURATION): _number(240, "min", 1),
-        vol.Required(CONF_SMOKE_END): _end_policy(),
-        vol.Required(CONF_SMOKE_MAX_DURATION): _number(240, "min", 1),
-        vol.Required(CONF_FAULT_DELAY): _number(60, "min", 1),
-        vol.Required(CONF_TEST_MODE_DURATION): _number(480, "min"),
-    }
-)
 
 
 def _check_sensors(user_input: Mapping[str, Any]) -> dict[str, str]:
@@ -389,7 +448,7 @@ class HouseAlarmConfigFlow(ConfigFlow, domain=DOMAIN):
             if not errors:
                 options = {**entry.options, **_to_options(self.hass, user_input)}
                 return self.async_update_reload_and_abort(
-                    entry, options=_without_stale_modes(options)
+                    entry, options=_without_removed_sensors(options)
                 )
         return self.async_show_form(
             step_id="reconfigure",
@@ -411,6 +470,7 @@ class HouseAlarmOptionsFlow(OptionsFlowWithReload):
                 "general",
                 "sensors",
                 "modes",
+                "confirm",
                 "alarms",
                 "push",
                 "siren",
@@ -457,9 +517,7 @@ class HouseAlarmOptionsFlow(OptionsFlowWithReload):
             return self.async_create_entry(data=options)
         schema = vol.Schema(
             {
-                vol.Optional(key, default=[]): EntitySelector(
-                    EntitySelectorConfig(include_entities=list(sensors), multiple=True)
-                )
+                vol.Optional(key, default=[]): _pick(list(sensors))
                 for key in NOT_ARMED.values()
             }
         )
@@ -476,11 +534,45 @@ class HouseAlarmOptionsFlow(OptionsFlowWithReload):
             data_schema=self.add_suggested_values_to_schema(schema, suggested),
         )
 
+    async def async_step_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Groups of sensors that only raise an alarm together."""
+        registry = er.async_get(self.hass)
+        options = dict(self.config_entry.options)
+        errors: dict[str, str] = {}
+        suggested: dict[str, Any] = {}
+        if user_input is not None:
+            groups = [group for group in user_input.values() if group[CONF_SENSORS]]
+            errors = _check_groups(registry, groups)
+            if not errors:
+                options[CONF_CONFIRM_GROUPS] = [
+                    {
+                        CONF_SENSORS: stored_ids(registry, group[CONF_SENSORS]),
+                        CONF_COUNT: int(group[CONF_COUNT]),
+                        CONF_WINDOW: int(group[CONF_WINDOW]),
+                    }
+                    for group in groups
+                ]
+                return self.async_create_entry(data=options)
+            suggested = user_input
+        else:
+            for key, group in zip(GROUP_KEYS, options.get(CONF_CONFIRM_GROUPS, []), strict=False):
+                sensors = (resolve(registry, stored) for stored in group[CONF_SENSORS])
+                suggested[key] = {**group, CONF_SENSORS: [s for s in sensors if s]}
+        return self.async_show_form(
+            step_id="confirm",
+            data_schema=self.add_suggested_values_to_schema(
+                _confirm_schema(self._intrusion_entities()), suggested
+            ),
+            errors=errors,
+        )
+
     async def async_step_alarms(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """How water and smoke alarms end, fault and test mode times."""
-        return self._step("alarms", ALARMS_SCHEMA, user_input)
+        """How water and smoke alarms end, faults and test mode."""
+        return self._step("alarms", _alarms_schema(self._intrusion_entities()), user_input)
 
     async def async_step_push(
         self, user_input: dict[str, Any] | None = None
@@ -556,6 +648,11 @@ class HouseAlarmOptionsFlow(OptionsFlowWithReload):
             description_placeholders={"min_length": str(MIN_LENGTH)},
         )
 
+    def _intrusion_entities(self) -> list[str]:
+        registry = er.async_get(self.hass)
+        resolved = (resolve(registry, s) for s in _intrusion_sensors(self.config_entry.options))
+        return [entity_id for entity_id in resolved if entity_id]
+
     def _step(
         self,
         step_id: str,
@@ -588,4 +685,4 @@ class HouseAlarmOptionsFlow(OptionsFlowWithReload):
             if key not in {str(field) for field in schema.schema}
         }
         options |= _to_options(self.hass, user_input)
-        return self.async_create_entry(data=_without_stale_modes(options))
+        return self.async_create_entry(data=_without_removed_sensors(options))

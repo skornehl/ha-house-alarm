@@ -21,6 +21,14 @@ CONF_WATER_SENSORS: Final = "water_sensors"
 CONF_SMOKE_SENSORS: Final = "smoke_sensors"
 # Intrusion sensor -> modes it counts in; only those that differ from their role.
 CONF_SENSOR_MODES: Final = "sensor_modes"
+# Intrusion sensors that raise an alarm when they stop answering while armed.
+CONF_OUTAGE_ALARM: Final = "outage_alarm_sensors"
+# Confirmation groups: [{"sensors": [...], "count": 2, "window": 60 (seconds)}].
+CONF_CONFIRM_GROUPS: Final = "confirm_groups"
+CONF_SENSORS: Final = "sensors"
+CONF_COUNT: Final = "count"
+CONF_WINDOW: Final = "window"
+MAX_CONFIRM_GROUPS: Final = 3
 # Seconds.
 CONF_HOME_EXIT_DELAY: Final = "home_exit_delay"
 CONF_HOME_ENTRY_DELAY: Final = "home_entry_delay"
@@ -109,6 +117,7 @@ DEFAULT_OPTIONS: Final[dict[str, Any]] = {
     CONF_INTERIOR_SENSORS: [],
     CONF_WATER_SENSORS: [],
     CONF_SMOKE_SENSORS: [],
+    CONF_OUTAGE_ALARM: [],
     CONF_HOME_EXIT_DELAY: 0,
     CONF_HOME_ENTRY_DELAY: 0,
     CONF_AWAY_EXIT_DELAY: 30,
@@ -141,6 +150,7 @@ EVENT_ACKNOWLEDGED: Final = f"{DOMAIN}_acknowledged"
 EVENT_ENDED: Final = f"{DOMAIN}_ended"
 EVENT_OPEN_SENSORS: Final = f"{DOMAIN}_open_sensors"
 EVENT_FAULT: Final = f"{DOMAIN}_fault"
+EVENT_UNCONFIRMED: Final = f"{DOMAIN}_unconfirmed"
 
 # Panel states plus "acknowledged" (armed again after an alarm) and "standby"
 # (door locked, someone at home outside the home window).

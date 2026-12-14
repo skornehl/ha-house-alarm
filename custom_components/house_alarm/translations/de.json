@@ -50,6 +50,7 @@
           "general": "Schloss, Anwesenheit und Verzögerungen",
           "sensors": "Melder",
           "modes": "Melder je Modus",
+          "confirm": "Bestätigung durch mehrere Melder",
           "alarms": "Wasser, Rauch, Störungen und Testmodus",
           "push": "Push-Benachrichtigungen",
           "siren": "Sirene und Skripte",
@@ -120,6 +121,36 @@
           "not_armed_vacation": "Verzögerungen, Sirenenschalter und Texte wie abwesend. Kommt jemand heim, ändert das den Modus nicht."
         }
       },
+      "confirm": {
+        "title": "Bestätigung durch mehrere Melder",
+        "description": "Die Melder einer Gruppe lösen erst dann Einbruchalarm aus, wenn mehrere in kurzer Zeit auslösen, etwa zwei Bewegungsmelder. Einer allein gibt keinen Alarm und keinen Push; er steht im Logbuch und bleibt ausgenommen, bis er schließt. Zwei Melder desselben Geräts zählen einmal. Können zu wenige Melder einer Gruppe auslösen (im Modus nicht scharf, beim Schärfen offen, ohne Antwort), reichen die übrigen. Eine leere Gruppe wird nicht benutzt.",
+        "sections": {
+          "group_1": {
+            "name": "Gruppe 1",
+            "data": {
+              "sensors": "Melder",
+              "count": "So viele müssen auslösen",
+              "window": "Innerhalb von"
+            }
+          },
+          "group_2": {
+            "name": "Gruppe 2",
+            "data": {
+              "sensors": "Melder",
+              "count": "So viele müssen auslösen",
+              "window": "Innerhalb von"
+            }
+          },
+          "group_3": {
+            "name": "Gruppe 3",
+            "data": {
+              "sensors": "Melder",
+              "count": "So viele müssen auslösen",
+              "window": "Innerhalb von"
+            }
+          }
+        }
+      },
       "alarms": {
         "title": "Wasser, Rauch, Störungen und Testmodus",
         "data": {
@@ -128,12 +159,14 @@
           "smoke_end": "Rauchalarm endet",
           "smoke_max_duration": "Rauchalarm dauert höchstens",
           "fault_delay": "Melder ohne Antwort melden nach",
+          "outage_alarm_sensors": "Alarm, wenn sie nicht mehr antworten",
           "test_mode_duration": "Testmodus schaltet sich ab nach"
         },
         "data_description": {
           "water_max_duration": "Nur, wenn er auch von selbst endet.",
           "smoke_max_duration": "Nur, wenn er auch von selbst endet.",
           "fault_delay": "Kurze Aussetzer, etwa bei einem Neustart, werden nicht gemeldet.",
+          "outage_alarm_sensors": "Türen, Fenster und Bewegungsmelder, die Einbruchalarm statt einer Störungsmeldung auslösen, wenn sie scharf nicht mehr antworten, nach der Zeit oben. Nicht nach einem Neustart und nicht, wenn sie beim Schärfen schon weg waren. Fällt eine Zentrale aus, antworten alle ihre Melder nicht mehr.",
           "test_mode_duration": "0 = bleibt an, bis du ihn ausschaltest, etwa während House Alarm neben bestehenden Automationen läuft. Sonst schaltet er sich ab, damit er nicht vergessen wird."
         }
       },
@@ -211,7 +244,9 @@
       "unknown_tone": "Diesen Ton kennt die Sirene nicht.",
       "code_too_short": "Der Code ist zu kurz.",
       "home_window_incomplete": "Beide Uhrzeiten setzen oder keine.",
-      "home_window_empty": "Die beiden Uhrzeiten müssen sich unterscheiden."
+      "home_window_empty": "Die beiden Uhrzeiten müssen sich unterscheiden.",
+      "confirm_duplicate": "Ein Melder darf nur in einer Gruppe stehen.",
+      "confirm_too_few": "Eine Gruppe braucht mindestens so viele Geräte, wie auslösen müssen. Zwei Melder eines Geräts zählen einmal."
     }
   },
   "selector": {
@@ -262,6 +297,7 @@
               "intrusion": "Einbruch",
               "water": "Wasser",
               "smoke": "Rauch",
+              "unconfirmed": "Nicht bestätigt",
               "test": "Test",
               "acknowledged": "Quittiert",
               "ended": "Beendet"

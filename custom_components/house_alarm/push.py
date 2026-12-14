@@ -192,9 +192,17 @@ class Pusher:
             key = f"{key}_{(incident.mode or Mode.AWAY).base.value}"
         options = self._alarm.entry.options
         title = render(options.get(f"{key}_title") or text(self.hass, f"{key}_title"), **values)
-        message = render(
-            options.get(f"{key}_message") or text(self.hass, f"{key}_message"), **values
-        )
+        template = options.get(f"{key}_message") or text(self.hass, f"{key}_message")
+        opened = [s for s in incident.sensors if s not in incident.unanswered]
+        if incident.unanswered and not opened:
+            # "Opened" would be wrong, also in a text of the user.
+            template = text(self.hass, f"{key}_unanswered")
+        elif incident.unanswered:
+            values["sensor"] = self._names(opened)
+        message = render(template, **values)
+        if incident.unanswered and opened:
+            silent = self._names(incident.unanswered)
+            message += " " + render(text(self.hass, "arming_unavailable"), sensors=silent)
         if incident.unlocked:
             message = f"{message} {text(self.hass, 'unlocked')}"
         if incident.cleared:

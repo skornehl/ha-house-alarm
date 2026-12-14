@@ -8,13 +8,13 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import HouseAlarmConfigEntry
-from .engine import AlarmAcknowledged, AlarmEnded, AlarmRaised, Effect
+from .engine import AlarmAcknowledged, AlarmEnded, AlarmRaised, Effect, SensorUnconfirmed
 from .entity import HouseAlarmEntity
 from .runtime import HouseAlarm
 
 PARALLEL_UPDATES = 0
 
-EVENT_TYPES = ["intrusion", "water", "smoke", "test", "acknowledged", "ended"]
+EVENT_TYPES = ["intrusion", "water", "smoke", "unconfirmed", "test", "acknowledged", "ended"]
 
 
 async def async_setup_entry(
@@ -27,7 +27,10 @@ async def async_setup_entry(
 
 
 class AlarmEvent(HouseAlarmEntity, EventEntity):
-    """Fires when an alarm starts, is acknowledged or ends."""
+    """Fires when an alarm starts, is acknowledged or ends.
+
+    Also when a sensor of a confirmation group detects alone.
+    """
 
     _attr_event_types = EVENT_TYPES
 
@@ -60,6 +63,9 @@ class AlarmEvent(HouseAlarmEntity, EventEntity):
                 "kind": effect.incident.kind.value,
                 "reason": effect.reason.value,
             }
+        elif isinstance(effect, SensorUnconfirmed):
+            event_type = "unconfirmed"
+            attributes = self._alarm.unconfirmed_values(effect)
         else:
             return
         self._trigger_event(event_type, attributes)

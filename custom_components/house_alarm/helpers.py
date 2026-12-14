@@ -9,6 +9,7 @@ from typing import Any
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.const import (
     ATTR_DEVICE_CLASS,
+    ATTR_RESTORED,
     STATE_HOME,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -25,13 +26,17 @@ from homeassistant.util import dt as dt_util
 from .const import (
     CONF_AWAY_ENTRY_DELAY,
     CONF_AWAY_EXIT_DELAY,
+    CONF_CONFIRM_GROUPS,
+    CONF_COUNT,
     CONF_FAULT_DELAY,
     CONF_HOME_ENTRY_DELAY,
     CONF_HOME_EXIT_DELAY,
     CONF_HOME_WINDOW_END,
     CONF_HOME_WINDOW_START,
     CONF_LOCK,
+    CONF_OUTAGE_ALARM,
     CONF_SENSOR_MODES,
+    CONF_SENSORS,
     CONF_SMOKE_END,
     CONF_SMOKE_MAX_DURATION,
     CONF_SMOKE_SIREN,
@@ -40,10 +45,12 @@ from .const import (
     CONF_WATER_END,
     CONF_WATER_MAX_DURATION,
     CONF_WATER_SIREN,
+    CONF_WINDOW,
     DEFAULT_OPTIONS,
     ROLE_OPTIONS,
 )
 from .engine import (
+    ConfirmGroup,
     EndPolicy,
     EngineConfig,
     Kind,
@@ -111,6 +118,15 @@ def sensor_state(state: State | None) -> SensorState:
     if state is None or state.state not in ("on", "off"):
         return SensorState.UNAVAILABLE
     return SensorState.OPEN if state.state == STATE_ON else SensorState.CLOSED
+
+
+def is_unloaded(state: State | None) -> bool:
+    """Return whether a sensor is gone because its integration is not loaded.
+
+    Home Assistant marks the states it writes at the start and while an
+    integration reloads as restored.
+    """
+    return state is None or bool(state.attributes.get(ATTR_RESTORED))
 
 
 def is_present(state: State | None, home_ssids: Iterable[str]) -> bool:
@@ -185,6 +201,15 @@ def engine_config(hass: HomeAssistant, options: Mapping[str, Any]) -> EngineConf
         groups=groups,
         sensor_modes=sensor_modes(options),
         self_clearing=frozenset(self_clearing),
+        outage_alarm=frozenset(option(options, CONF_OUTAGE_ALARM)),
+        confirm_groups=tuple(
+            ConfirmGroup(
+                frozenset(group[CONF_SENSORS]),
+                group[CONF_COUNT],
+                timedelta(seconds=group[CONF_WINDOW]),
+            )
+            for group in options.get(CONF_CONFIRM_GROUPS, [])
+        ),
         home=ModeSettings(
             exit_delay=timedelta(seconds=option(options, CONF_HOME_EXIT_DELAY)),
             entry_delay=timedelta(seconds=option(options, CONF_HOME_ENTRY_DELAY)),

@@ -21,6 +21,7 @@ from custom_components.house_alarm.engine import AlarmRaised, ArmingWarning, Eff
 from custom_components.house_alarm.push import ACK_PREFIX, EVENT_ACTION
 from custom_components.house_alarm.runtime import HouseAlarm
 from homeassistant.core import EventOrigin, HomeAssistant, ServiceCall
+from homeassistant.helpers import entity_registry as er
 
 from .conftest import (
     DOOR,
@@ -206,3 +207,28 @@ async def test_while_armed_home(
     await set_state(hass, PERSON_A, "not_home")
     await set_state(hass, LOCK, "locked")
     assert effects == [ArmingWarning((WINDOW_A,), ())]
+
+
+async def test_saving_old_options_unchanged_changes_nothing(
+    hass: HomeAssistant, hass_storage: dict[str, Any], freezer: FrozenDateTimeFactory
+) -> None:
+    freezer.move_to("2026-01-10T13:05:00+00:00")
+    await set_state(hass, PERSON_A, "home")
+    await set_state(hass, LOCK, "locked")
+    alarm, effects = await _update(hass, hass_storage, "standby")
+    flow = hass.config_entries.options
+    result = await flow.async_init(alarm.entry.entry_id)
+    result = await flow.async_configure(result["flow_id"], {"next_step_id": "sensors"})
+    shown = {
+        str(key): key.description["suggested_value"] for key in result["data_schema"].schema
+    }
+    await flow.async_configure(result["flow_id"], shown)
+    await hass.async_block_till_done()
+    # The made-up sensors are in the registry here and stored by its ID now.
+    registry = er.async_get(hass)
+    sensors = {
+        key: [er.async_resolve_entity_id(registry, stored) for stored in alarm.entry.options[key]]
+        for key in shown
+    }
+    assert {**alarm.entry.options, **sensors} == OLD["options"]
+    assert effects == []

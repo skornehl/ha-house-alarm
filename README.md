@@ -8,6 +8,8 @@
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-yellow?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/skornehl)
 [![PayPal](https://img.shields.io/badge/PayPal-support-blue?style=for-the-badge&logo=paypal&logoColor=white)](https://paypal.me/Kornehl)
 
+**English** | [Deutsch](README.de.md)
+
 An alarm system for Home Assistant that is armed by the door lock.
 
 - **Lock the door** and it arms; **unlock it** and it disarms.
@@ -94,9 +96,9 @@ windows count in every mode, motion only *away* and on *vacation*.
 The sensors of a group only raise a break-in alarm when several of them detect
 within a time, for example two motion sensors within a minute.
 
-- One alone raises no alarm and sends no push. It is in the logbook (event
-  entity, type `unconfirmed`), fires `house_alarm_unconfirmed` and stays out
-  until it closes. Nothing on the phone tells that.
+- One alone raises no alarm and sends no push. It is listed under *Activity*
+  (event entity, type `unconfirmed`), fires `house_alarm_unconfirmed` and stays
+  out until it closes. Nothing on the phone tells that.
 - Detections further apart than the time never confirm each other, also when
   both windows are still open.
 - Devices count, not entities: two contacts of one window count once.
@@ -123,9 +125,9 @@ after the same time, when they go away while armed.
 
 ### Home window (optional)
 
-With **Armed at home from / until** set, for example 22:00 to 06:00, the house
-is only armed *home* within that time. Nobody at home: the lock alone decides,
-at any time.
+With **Armed at home from** and **Armed at home until** set, for example 22:00
+to 06:00, the house is only armed *home* within that time. Nobody at home: the
+lock alone decides, at any time.
 
 | Event | Result |
 |---|---|
@@ -454,7 +456,7 @@ The device **House Alarm**:
 
 | Entity | What it does |
 |---|---|
-| Alarm control panel | Attributes: `changed_by`, the user whose code armed or disarmed it last, nobody for the door; `delay` (`exit` or `entry`) and `delay_ends` while a delay runs; `alarms`, the kinds of alarm in this partition. `disarmed`, `arming`, `armed_home`, `armed_night`, `armed_away`, `armed_vacation`, `pending`, `triggered`; arm home/night/away/vacation, disarm, trigger |
+| Alarm control panel | `disarmed`, `arming`, `armed_home`, `armed_night`, `armed_away`, `armed_vacation`, `pending`, `triggered`; arm home/night/away/vacation, disarm, trigger. Attributes: `changed_by`, the user whose code armed or disarmed it last, nobody for the door; `delay` (`exit` or `entry`) and `delay_ends` while a delay runs; `alarms`, the kinds of alarm in this partition |
 | Status | Like the panel plus `acknowledged` (armed again after **Alarm off**) and `standby` (door locked, someone at home outside the home window) |
 | Last trigger, Last alarm | Room and name of the sensor, and when |
 | Alarm, Intrusion alarm, Water alarm, Smoke alarm | On while such an alarm is active (test alarms included) |
@@ -469,6 +471,11 @@ Every further partition is a device of its own with a panel, *Status*, *Last
 trigger*, *Last alarm*, *Intrusion alarm*, *Open doors and windows* and the two
 siren switches. *Alarm* and *Intrusion alarm* of **House Alarm** are on for an
 alarm in any partition, its other entities show the main partition.
+
+Home Assistant forms entity IDs from the names in its own language when the
+entities are created: the smoke alarm is `binary_sensor.house_alarm_smoke_alarm`
+in English and `binary_sensor.house_alarm_rauchalarm` in German. This README
+names the English ones; yours are on the page of the device.
 
 ## Actions
 
@@ -503,10 +510,14 @@ that switches something has to leave gas out (see *Examples*).
 
 The script of the alarm's kind is started with the data of
 `house_alarm_triggered` as variables. It should stop when the alarm's binary
-sensor turns off. Use a script of its own for gas alarms, one that switches
-nothing.
+sensor turns off. That sensor turns on a moment after the script starts, so do
+something first and check it then, as below. Use a script of its own for gas
+alarms, one that switches nothing.
 
 ## Examples
+
+Both ask the panel which alarms are on. Put in the entity ID of your panel if it
+differs (see *Entities*).
 
 A smoke hook that announces until the alarm is over:
 
@@ -516,10 +527,6 @@ script:
     mode: single
     sequence:
       - repeat:
-          while:
-            - condition: state
-              entity_id: binary_sensor.house_alarm_smoke_alarm
-              state: "on"
           sequence:
             - action: tts.speak
               target:
@@ -528,6 +535,10 @@ script:
                 media_player_entity_id: media_player.example
                 message: "Smoke in {{ room or 'the house' }}! Please leave the house."
             - delay: 30
+          until:
+            - condition: template
+              value_template: >-
+                {{ 'smoke' not in (state_attr('alarm_control_panel.house_alarm', 'alarms') or []) }}
 ```
 
 Turn on the lights on any real alarm, but never when gas leaks: a light switch
@@ -546,7 +557,7 @@ automation:
       - condition: template
         value_template: >-
           {{ trigger.event.data.kind != 'gas'
-             and not is_state('binary_sensor.house_alarm_gas_alarm', 'on') }}
+             and 'gas' not in state_attr('alarm_control_panel.house_alarm', 'alarms') }}
     actions:
       - action: light.turn_on
         target:
@@ -607,7 +618,7 @@ lock, locking no longer arms and unlocking no longer disarms.
   data of every action on its event bus and into its database, for any alarm
   panel, with the code that was entered. To keep codes out of the database,
   exclude `call_service` under `event_types` in the settings of the recorder.
-  The logbook then no longer shows which action was behind a change.
+  *Activity* then no longer shows which action was behind a change.
 - A **default code** in the panel's entity settings would let anyone disarm
   without a code. House Alarm raises a repair issue when one is set.
 
@@ -682,7 +693,8 @@ presence, test mode and siren for everything in it) have no Home Assistant
 imports and are tested on their own. Tests use made-up entities only. The card
 (`www/house-alarm-card.js`) has no build step; its tests in `tests/card` run in
 headless Chromium or Chrome and are skipped without one. Every change of it
-needs a new `CARD_VERSION`, which a test checks.
+needs a new `CARD_VERSION`, which a test checks. Changes to this README belong
+in both languages, `README.md` and `README.de.md`; a test compares them.
 
 ## License
 

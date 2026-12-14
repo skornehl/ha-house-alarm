@@ -1,0 +1,743 @@
+# House Alarm
+
+[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5?style=for-the-badge&logo=homeassistantcommunitystore&logoColor=white)](https://hacs.xyz/docs/faq/custom_repositories/)
+[![Release](https://img.shields.io/github/v/release/skornehl/ha-house-alarm?style=for-the-badge&color=6366F1)](https://github.com/skornehl/ha-house-alarm/releases)
+[![Home Assistant 2026.1+](https://img.shields.io/badge/Home%20Assistant-2026.1%2B-18BCF2?style=for-the-badge&logo=homeassistant&logoColor=white)](https://www.home-assistant.io/)
+[![Checks](https://img.shields.io/github/actions/workflow/status/skornehl/ha-house-alarm/validate.yml?branch=main&style=for-the-badge&label=checks)](https://github.com/skornehl/ha-house-alarm/actions/workflows/validate.yml)
+[![License](https://img.shields.io/github/license/skornehl/ha-house-alarm?style=for-the-badge&color=9333EA)](LICENSE)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-yellow?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/skornehl)
+[![PayPal](https://img.shields.io/badge/PayPal-support-blue?style=for-the-badge&logo=paypal&logoColor=white)](https://paypal.me/Kornehl)
+
+[English](README.md) | **Deutsch**
+
+Eine Alarmanlage für Home Assistant, die du mit dem Türschloss scharf schaltest.
+
+- **Tür abschließen** schaltet scharf, **aufschließen** schaltet unscharf.
+- **Jemand ist zu Hause**: stiller Alarm (nur Push). **Niemand ist zu Hause**:
+  lauter Alarm (Push und Sirene).
+- **Wasser, Rauch, Kohlenmonoxid, Gas und Hitze** sind immer scharf. Push,
+  Sirene und Quittieren funktionieren bei ihnen genauso.
+- Der Alarm-Push bleibt auf dem Handy und kommt wieder, wenn du ihn wegwischst.
+  Der Knopf **Alarm aus** quittiert den Alarm (Sirene aus, Push weg), schaltet
+  das Haus aber nie unscharf.
+
+House Alarm nutzt Entitäten, die du schon hast: ein Schloss, Personen, Tür- und
+Fensterkontakte, Wasser-, Rauch- und andere Melder, eine Sirene und Handys mit
+der Companion App. Eigene Hardware bringt es nicht mit.
+
+## Anwendungsfälle
+
+- Die Haustür schließt sowieso jeder ab. Niemand muss an ein Panel oder einen
+  Code denken.
+- Geht nachts ein Fenster auf, während oben jemand schläft, soll ein Push
+  kommen und keine Sirene. Ist niemand zu Hause, soll die Sirene losgehen.
+- Ein Wasser- oder Rauchalarm soll die richtigen Handys erreichen, wiederkommen,
+  bis jemand etwas tut, und ein Skript starten (Durchsagen, Licht).
+- All das lässt sich testen, ohne die Nachbarn zu erschrecken: mit Testmodus und
+  Probealarm.
+
+## So entscheidet House Alarm
+
+| Ereignis | Ergebnis |
+|---|---|
+| Tür abgeschlossen | Ausgangsverzögerung, dann je nach Anwesenheit scharf *zu Hause* oder *abwesend* |
+| Anwesenheit ändert sich, während scharf ist | Wechselt zwischen *zu Hause* und *abwesend* |
+| Eingangsweg (Haustür) geht auf | Eingangsverzögerung; wer in dieser Zeit aufschließt, schaltet unscharf |
+| Tür oder Fenster geht auf | Alarm |
+| Bewegung innen | Alarm, nur scharf *abwesend* oder im *Urlaub* (siehe *Melder je Modus*) |
+| Tür während eines Alarms aufgeschlossen | Der Alarm bleibt an; der Push sagt, dass aufgeschlossen wurde |
+| **Alarm aus** im Push | Quittiert: Sirene aus, Push weg, weiter scharf |
+| Wasser, Rauch, Kohlenmonoxid, Gas oder Hitze erkannt | Alarm, ob scharf oder nicht |
+
+- Türen und Fenster, die beim Abschließen offen sind, nennt ein Push. Sie
+  bleiben ausgenommen, bis sie schließen. Geht eines während der
+  Ausgangsverzögerung auf und ist am Ende noch offen, wird es dann genannt.
+  Ebenso ein Melder, der bei scharfer Anlage dazukommt und offen ist.
+- Anwesenheit: Jemand ist zu Hause, wenn eine der gewählten Personen `home` ist
+  oder eine weitere Anwesenheitsquelle das sagt. `unknown` und `unavailable`
+  zählen als abwesend. Im Zweifel ist der Alarm also laut.
+- Nach **Alarm aus** bleibt das Haus scharf. Was noch offen ist, bleibt
+  ausgenommen, bis es schließt. Ein Push nennt es, falls das noch keiner getan
+  hat. Alles andere löst neu aus.
+- Ein Gerät löst einen Alarm nur einmal aus: Zwei Melder desselben
+  Wassersensors zählen einmal.
+- Ist das Schloss kurz nicht erreichbar oder blockiert, wird weder scharf noch
+  unscharf geschaltet. Nur ein Wechsel zwischen abgeschlossen und aufgeschlossen
+  zählt.
+
+### Nacht und Urlaub
+
+Schloss und Anwesenheit wählen nur zwischen *zu Hause* und *abwesend*. *Nacht*
+und *Urlaub* schärfst du am Panel oder per Automation mit den Aktionen
+`alarm_control_panel.alarm_arm_night` und `alarm_arm_vacation`.
+
+| Modus | Wie | Unterschied |
+|---|---|---|
+| Nacht | *zu Hause*: Verzögerungen, Sirenen-Schalter, Texte | Eigene Auswahl der Melder |
+| Urlaub | *abwesend*: Verzögerungen, Sirenen-Schalter, Texte, *Aufschließen braucht jemanden zu Hause* | Eigene Auswahl der Melder |
+
+- Beide bleiben, bis die Tür aufgeschlossen oder am Panel entschärft wird.
+  Anwesenheit und das Zeitfenster zu Hause ändern sie nicht. Schließt du die
+  Tür neu ab, wird *zu Hause* oder *abwesend* scharf.
+
+### Melder je Modus
+
+Jede Tür, jedes Fenster und jeden Bewegungsmelder kannst du in einzelnen Modi
+auslassen, zum Beispiel das Schlafzimmerfenster zu Hause und nachts. Stellst du
+nichts ein, zählen Türen und Fenster in jedem Modus, Bewegung nur *abwesend*
+und im *Urlaub*.
+
+- Ein Melder, der nicht zählt, löst keinen Alarm aus, wird beim Schärfen nicht
+  genannt und nicht als gestört gemeldet.
+- Wechselt der Modus (die letzte Person geht, während die Tür abgeschlossen
+  ist) und zählt dadurch ein Melder, der schon offen ist, bleibt er
+  ausgenommen, bis er schließt. Ein Push nennt ihn, wie beim Schärfen. Das gilt
+  nicht für Melder, die von selbst zurückgehen: Geräteklasse motion, moving,
+  occupancy, presence, sound oder vibration.
+
+### Bestätigung durch mehrere Melder (optional)
+
+Die Melder einer Gruppe lösen erst dann Einbruchalarm aus, wenn mehrere von
+ihnen innerhalb einer bestimmten Zeit auslösen, zum Beispiel zwei
+Bewegungsmelder innerhalb einer Minute.
+
+- Einer allein gibt keinen Alarm und keinen Push. Er steht unter *Aktivität*
+  (Event-Entität, Typ `unconfirmed`), löst das Event `house_alarm_unconfirmed`
+  aus und bleibt ausgenommen, bis er schließt. Auf dem Handy erfährst du davon
+  nichts.
+- Liegt mehr Zeit dazwischen, bestätigen sich zwei Melder nie, auch wenn beide
+  Fenster noch offen sind.
+- Geräte zählen, nicht Entitäten: Zwei Kontakte eines Fensters zählen einmal.
+- Können zu wenige Melder einer Gruppe auslösen, reichen die übrigen. Nicht
+  bestätigen kann ein Melder, der im Modus nicht zählt, beim Schärfen offen war
+  (der Push nennt ihn) oder nicht antwortet.
+- Eingangsweg und Bewegung bestätigen sich mit der Eingangsverzögerung. Ist
+  eine Tür oder ein Fenster dabei, geht der Alarm sofort los.
+- Läuft schon ein Alarm, kommen Melder einer Gruppe ohne Bestätigung dazu.
+- Nur für Türen, Fenster und Bewegung, nie für Wasser, Rauch und die anderen
+  Melder.
+
+### Melder, die nicht mehr antworten (optional)
+
+Antwortet ein Melder nicht, ist das normalerweise eine Störung: ein Push, kein
+Alarm. Melder, die du unter **Alarm, wenn sie nicht mehr antworten** wählst,
+lösen stattdessen nach derselben Zeit Einbruchalarm aus, wenn sie bei scharfer
+Anlage wegfallen.
+
+- Der Push sagt, dass der Melder nicht mehr antwortet. Dieser Text ist
+  eingebaut, auch wenn du den Einbruchstext geändert hast.
+- Es bleibt bei einer Störung nach einem Neustart oder Neuladen von Home
+  Assistant, House Alarm oder der Integration des Melders, wenn der Melder beim
+  Schärfen schon weg oder offen war, und wenn in einer Gruppe zur Bestätigung
+  kein zweiter dazukommt.
+
+### Zeitfenster zu Hause (optional)
+
+Mit **Zu Hause scharf ab** und **Zu Hause scharf bis**, zum Beispiel 22:00 bis
+06:00, wird das Haus nur in dieser Zeit *zu Hause* scharf. Ist niemand zu Hause,
+entscheidet allein das Schloss, zu jeder Zeit.
+
+| Ereignis | Ergebnis |
+|---|---|
+| Tür abgeschlossen, jemand zu Hause, außerhalb des Zeitfensters | Nicht scharf: *Bereitschaft* (Sensor Status), das Panel zeigt unscharf |
+| Zeitfenster beginnt, Tür abgeschlossen, jemand zu Hause | Ausgangsverzögerung für zu Hause, dann scharf *zu Hause* |
+| Zeitfenster endet | Scharf *zu Hause* wird ohne Push unscharf. Nicht, wenn am Panel oder per Aktion geschärft wurde, und nicht während eines Alarms |
+| Bereitschaft und niemand mehr zu Hause (von außen abgeschlossen, das Handy war noch im WLAN) | Ausgangsverzögerung für abwesend, dann scharf *abwesend* |
+| Scharf *abwesend*, jemand kommt heim, außerhalb des Zeitfensters | Bereitschaft. Mit **Aufschließen braucht jemanden zu Hause** schaltet Anwesenheit allein nicht unscharf: scharf *zu Hause* bis zum Aufschließen, wie ohne Zeitfenster |
+| Neustart über Beginn oder Ende des Zeitfensters | Wird beim Start nachgeholt, wie die Verzögerungen |
+
+Es gelten Ortszeiten, auch bei Sommer- und Winterzeit. Quittierst du einen
+Alarm, nachdem das Zeitfenster geendet hat, geht das Haus in Bereitschaft. Auf
+den Testmodus wirkt das Zeitfenster nicht.
+
+### Alarmbereiche (optional)
+
+Ein Teil des Grundstücks mit eigenem Panel, zum Beispiel die Garage, ein
+Schuppen oder eine Einliegerwohnung. Ohne weiteren Alarmbereich ändert sich
+nichts: House Alarm ist dann der **Hauptbereich** mit Türschloss, Anwesenheit
+und allen Meldern.
+
+Jeder weitere Alarmbereich hat eigene Türen, Fenster und Bewegungsmelder und
+wird auf eine von zwei Arten geschärft:
+
+| Schärfen | Was passiert |
+|---|---|
+| Zusammen mit dem Haus | Abschließen, das Hauptpanel, Anwesenheit und das Zeitfenster zu Hause schärfen und entschärfen ihn mit, mit seinen eigenen Verzögerungen. Am eigenen Panel lässt er sich trotzdem einzeln schärfen und entschärfen |
+| Nur von Hand oder per Automation | Nur das eigene Panel. Tür, Anwesenheit und Zeitfenster haben keinen Einfluss |
+
+- **Einbruchalarme gelten je Alarmbereich**: Ein Alarm in der Garage hat seinen
+  eigenen Push, und **Alarm aus** dort lässt einen im Haus in Ruhe. Andere
+  Alarmbereiche bleiben scharf, wie sie sind.
+- **Wasser, Rauch und die anderen Melder, die Sirene, die Skripte, der
+  Testmodus und der Code gehören zum ganzen Haus.** Die Sirene verstummt, sobald
+  kein Alarmbereich sie mehr braucht.
+- Wird das Haus *abwesend* scharf, nennt der Push jeden Alarmbereich, den du von
+  Hand schärfst und der noch unscharf ist. Er wird nicht mitgeschärft.
+- **Aufschließen braucht jemanden zu Hause** gilt nur für den Hauptbereich: Nur
+  er hat die Eingangsverzögerung und den Alarm für die Tür. Ein Alarmbereich,
+  der mitläuft, bleibt scharf, bis jemand zu Hause ist oder das Hauptpanel
+  entschärft wird.
+- Was beim Schärfen zu sagen ist, kommt in einem Push je Handy, auch bei
+  mehreren Alarmbereichen.
+
+## Unterstützte Geräte
+
+Alles, was Home Assistant als eines davon zeigt:
+
+| Aufgabe | Entitäten |
+|---|---|
+| Türschloss | `lock` (`locked`, `unlocked`, `open`, `jammed`) |
+| Anwesenheit | `person`; weitere Quellen: `device_tracker`, `binary_sensor`, der WLAN-Sensor der Companion App |
+| Türen, Fenster, Bewegung | `binary_sensor` |
+| Wasser | `binary_sensor` mit Geräteklasse `moisture` oder `safety` |
+| Rauch | `binary_sensor` mit Geräteklasse `smoke` |
+| Kohlenmonoxid, Gas, Hitze | `binary_sensor` mit Geräteklasse `carbon_monoxide`, `gas`, `heat` |
+| Sirene | `siren` (Ton, Dauer und Lautstärke, wenn sie das kann) |
+| Handys | Geräte der Integration **Mobile-App** (Companion App von Home Assistant, Android oder iOS) |
+
+## Installation
+
+1. In HACS `https://github.com/skornehl/ha-house-alarm` als benutzerdefiniertes
+   Repository hinzufügen (Kategorie *Integration*).
+2. **House Alarm** installieren und Home Assistant neu starten.
+3. **Einstellungen → Geräte & Dienste → Integration hinzufügen → House Alarm.**
+
+Home Assistant 2026.1 oder neuer. Ein House Alarm je Home Assistant.
+
+### Einrichtung
+
+| Feld | Bedeutung |
+|---|---|
+| Türschloss | Abgeschlossen heißt scharf, aufgeschlossen unscharf |
+| Personen | Ist eine davon zu Hause, ist der Alarm still |
+| Eingangsweg | Meist die Haustür; Öffnen startet die Eingangsverzögerung |
+| Türen und Fenster | Lösen sofort aus |
+
+Alles Weitere steht in den Optionen. Diese vier änderst du später über
+**⋮ → Neu konfigurieren** oder in den Optionen.
+
+## Konfiguration
+
+**Einstellungen → Geräte & Dienste → House Alarm → Konfigurieren.** Beim
+Speichern lädt die Integration neu; ihr Zustand bleibt erhalten.
+
+### Schloss, Anwesenheit und Verzögerungen
+
+| Option | Standard | Bedeutung |
+|---|---|---|
+| Türschloss, Personen | – | Wie bei der Einrichtung |
+| Weitere Anwesenheitsquellen | – | Zählen ebenfalls als jemand zu Hause: ein Device-Tracker mit `home`, ein Binärsensor, der `on` ist, oder ein WLAN-Sensor der Companion App in einem der Heim-WLANs. Ein Router-Tracker an einer Person geht auch ohne das |
+| Heim-WLAN-Namen | – | Für WLAN-Sensoren unter den Anwesenheitsquellen |
+| Ausgangsverzögerung (jemand / niemand zu Hause) | 0 s / 30 s | Nach dem Abschließen, bis die Anlage scharf ist |
+| Eingangsverzögerung (jemand / niemand zu Hause) | 0 s / 30 s | Wie lange der Eingangsweg offen sein darf |
+| Aufschließen braucht jemanden zu Hause | aus | Ist niemand zu Hause, startet Aufschließen nur die Eingangsverzögerung. Unscharf wird es erst, wenn jemand zu Hause ist, oder mit dem Code. Das schützt davor, dass nach einem Einbruch von innen aufgeschlossen wird. Dafür gibt es einen Alarm, wenn jemand heimkommt, dessen Handy nicht erkannt wird |
+| Zu Hause scharf ab / bis | – | Das Zeitfenster zu Hause, siehe *So entscheidet House Alarm*. Beide oder keine; leer schärft wie bisher bei jedem Abschließen |
+
+### Melder
+
+Eingangsweg, Türen und Fenster, Innen (Bewegung), Wasser, Rauch, Kohlenmonoxid,
+Gas und Hitze. Ein Melder darf nur in einer Liste stehen.
+
+### Melder je Modus
+
+Vier Listen mit den Meldern, die zu Hause, nachts, abwesend und im Urlaub
+**nicht** zählen. Ein Melder, der später dazukommt, zählt wie in seiner Liste
+üblich (*Innen* nur abwesend und im Urlaub).
+
+### Bestätigung durch mehrere Melder
+
+Bis zu drei Gruppen: die Melder, wie viele Geräte auslösen müssen (2 oder mehr)
+und innerhalb von wie vielen Sekunden. Ein Melder darf nur in einer Gruppe
+stehen.
+
+### Kohlenmonoxid, Gas und Hitze
+
+Jedes ist eine eigene Art, weil jeweils etwas anderes zu tun ist: Bei
+Kohlenmonoxid raus an die frische Luft, bei Gas kein Feuer und keine Schalter,
+bei Hitze kann es brennen. Darum hat jede Art ihren eigenen Text, ihr Skript,
+ihre Handys, ihre Sirene und ihr Ende.
+
+- Ihre Einstellungen und der Binärsensor erscheinen erst, wenn ein Melder
+  gewählt ist.
+- **Keine Handys gewählt**: Dann gelten die Handys für Rauchalarme, und wer dort
+  quittieren darf; gibt es die nicht, die für Einbruchalarme. Ebenso, wenn es
+  die gewählten Handys nicht mehr gibt. Bleibt gar keines übrig, sagt das eine
+  Reparatur.
+- Nur der Knopf beendet sie, außer die Optionen sagen etwas anderes. Sirene an,
+  900 s.
+- Ein Skript für Gasalarme sollte nichts schalten, auch kein Licht.
+- Ist kein Melder einer Art mehr gewählt, verschwindet ihr Binärsensor. Ihre
+  Einstellungen bleiben für den nächsten.
+
+### Alarme, Störungen und Testmodus
+
+| Option | Standard | Bedeutung |
+|---|---|---|
+| Wasseralarm endet | nur per Knopf | Oder auch von selbst, wenn kein Melder mehr auslöst |
+| Rauchalarm endet | auch von selbst | Oder nur per Knopf |
+| Kohlenmonoxid-Alarm, Gasalarm, Hitzealarm endet | nur per Knopf | Oder auch von selbst |
+| Dauert höchstens | 15 min | Für Alarme, die auch von selbst enden |
+| Melder ohne Antwort melden nach | 5 min | Kurze Aussetzer werden nicht gemeldet |
+| Alarm, wenn sie nicht mehr antworten | – | Türen, Fenster und Bewegungsmelder, die dann Alarm statt einer Störung auslösen (siehe *So entscheidet House Alarm*) |
+| Testmodus schaltet sich ab nach | 60 min | 0 lässt ihn an, bis du ihn ausschaltest (siehe *Testmodus*) |
+
+### Push-Benachrichtigungen
+
+| Option | Standard | Bedeutung |
+|---|---|---|
+| Handys je Art | – | Wer Einbruch-, Wasser-, Rauch- und die anderen Alarme bekommt |
+| Dürfen quittieren, je Art | jedes Handy, das den Alarm bekommt | Wer **Alarm aus** drücken darf |
+| Empfangsbestätigung (Android) | aus | Ein Push ohne Bestätigung wird erneut gesendet, höchstens zweimal |
+| Ohne Bestätigung erneut senden nach | 60 s | |
+
+### Sirene und Skripte
+
+| Option | Standard | Bedeutung |
+|---|---|---|
+| Sirene, Ton, Lautstärke | – | Ton und Lautstärke nur, wenn die Sirene das kann |
+| Sirenendauer je Art | 180 s bei Einbruch und Wasser, 900 s bei den anderen | Eine Sirene ohne eigene Dauer schaltet House Alarm aus, auch nach einem Neustart |
+| Sirene je Art | an | Bei Einbruchalarmen entscheiden die Sirenen-Schalter je Modus |
+| Skript je Art | – | Startet, wenn der Alarm losgeht (siehe *Hook-Skripte*) |
+
+Bei mehreren Alarmen läuft die Sirene, bis die Zeit des letzten um ist. Ein
+Probealarm lässt eine Sirene in Ruhe, die für einen echten Alarm läuft.
+
+### Alarmbereiche
+
+**Einstellungen → Geräte & Dienste → House Alarm → Alarmbereich hinzufügen**,
+danach **⋮ → Alarmbereich ändern** für den Rest. Dort kannst du ihn auch
+umbenennen und löschen.
+
+| Abschnitt | Bedeutung |
+|---|---|
+| Name, Schärfen und Melder | Eingangsweg, Türen und Fenster, Innen (Bewegung). Mindestens einer; ein Melder darf nur in einem Alarmbereich stehen |
+| Verzögerungen und Ausfälle | Wie beim Haus. Ab wann ein Melder als „antwortet nicht“ zählt, stellst du beim Haus ein |
+| Melder je Modus, Bestätigung durch mehrere Melder | Wie beim Haus, mit den Meldern des Alarmbereichs |
+| Handys | Wer seine Einbruchalarme bekommt und quittieren darf. Leer, oder wenn es keines davon mehr gibt: die des Hauses |
+
+- Um einen Melder zu verschieben, nimm ihn zuerst aus seinem Alarmbereich
+  heraus. Das Verschieben löst keinen Alarm aus, ob scharf oder nicht. Ist der
+  Melder offen, bleibt er ausgenommen, bis er schließt, und ein Push nennt ihn.
+  Eine Eingangsverzögerung, die er schon gestartet hat, läuft weiter: vorher
+  entschärfen.
+- Ein neuer Alarmbereich, der mitläuft, wird sofort scharf, wenn das Haus scharf
+  ist.
+- Löschst du einen Alarmbereich, endet sein Alarm, und sein Gerät, seine
+  Entitäten und sein Zustand verschwinden. Das übrige Haus läuft weiter.
+
+### Push-Texte
+
+Titel und Text je Art (Einbruch, jemand / niemand zu Hause, Wasser, Rauch und
+die anderen Melder). Platzhalter: `{room}`, `{sensor}`, `{time}`, `{people}`,
+`{partition}`. Ein unveränderter Text folgt dem eingebauten, auf Deutsch oder
+Englisch. Ein geänderter Einbruchstext gilt in jedem Alarmbereich; der
+eingebaute erwähnt in weiteren Alarmbereichen die Haustür nicht.
+
+`{room}` ist der Bereich des Melders in Home Assistant, sonst der seines Geräts.
+`{sensor}` ist der Name des Geräts, sonst der der Entität.
+
+### Benutzer und Codes
+
+Optional. Jeder kann einen eigenen Code haben: **Einstellungen → Geräte &
+Dienste → House Alarm → Benutzer hinzufügen.** Gibt es mindestens einen
+Benutzer, brauchen das Entschärfen am Panel und die Aktion Quittieren einen
+Code. Die Tür und der Knopf im Push brauchen keinen.
+
+| Feld | Standard | Bedeutung |
+|---|---|---|
+| Name | – | Steht am Panel (`changed_by`) und in Events (`by`) |
+| Code | – | Mindestens 4 Zeichen. Zwei Benutzer können nicht denselben haben. Die Panels zeigen ein Ziffernfeld, wenn alle Codes aus Ziffern bestehen |
+| Code gilt | an | Aus: Der Code gilt als falsch, der Benutzer bleibt |
+| Darf | alles | Schärfen, entschärfen, Alarme quittieren |
+| In diesen Alarmbereichen | alle | Wer den Hauptbereich entschärfen darf, entschärft die mitlaufenden Alarmbereiche mit. Wasser, Rauch und die anderen Melder gehören zum Hauptbereich |
+
+| Option (*Konfigurieren → Code*) | Standard | Bedeutung |
+|---|---|---|
+| Schärfen am Panel braucht einen Code | aus | Dann können es nur Benutzer, die schärfen dürfen, auch bei Automationen. Das Abschließen der Tür braucht keinen |
+
+- **Nach 3 falschen Codes ist jeder Code gesperrt**, eine Minute lang, an allen
+  Panels und für die Aktion. Die Handys für Einbruchalarme bekommen einen Push.
+  Jede weitere Sperre in Folge verdoppelt die Zeit, bis zu einer Stunde. Nach
+  einem Tag ohne Sperre beginnt es wieder bei einer Minute. Die Sperre übersteht
+  Neustarts.
+- **Nur der Code eines Benutzers ohne Einschränkung setzt den Zähler auf null.**
+  Sonst könnte jemand mit eingeschränktem Code ihn zwischendurch eingeben und
+  die anderen endlos erraten. Bis dahin zählen falsche Eingaben also zusammen,
+  über Tage und von allen.
+- Sind alle Benutzer ausgeschaltet, wird weiter ein Code verlangt und keiner
+  gilt: Nimm die Tür oder schalte einen ein. Erst wenn du den letzten Benutzer
+  löschst, ist kein Code mehr nötig.
+- Ein Benutzer, der auf einen gelöschten Alarmbereich beschränkt ist, kann
+  nichts mehr. Eine Reparatur sagt das.
+- Codes werden als gesalzene PBKDF2-Hashes gespeichert, nie im Klartext.
+
+Der eine Code älterer Versionen wird von selbst zum ersten Benutzer,
+**Hauscode**.
+
+### MQTT (optional)
+
+Für Tastenfelder und andere Systeme. Standardmäßig aus; es braucht die
+MQTT-Integration. Jeder Alarmbereich hat sein Topic: der Hauptbereich das aus
+den Optionen (Standard `house_alarm`), jeder weitere eine eigene Ebene darunter.
+Diese Ebene entsteht einmal aus seinem Namen und bleibt, wenn du ihn umbenennst.
+
+| Topic | Was |
+|---|---|
+| `<topic>/state` | Der Zustand des Panels, retained: `disarmed`, `arming`, `armed_home`, `armed_night`, `armed_away`, `armed_vacation`, `pending`, `triggered` |
+| `<topic>/command` | `ARM_HOME`, `ARM_NIGHT`, `ARM_AWAY`, `ARM_VACATION`, `DISARM`, `ACKNOWLEDGE`, als Text oder als JSON: `{"command": "DISARM", "code": "1234"}` |
+| `<topic>/command/result` | Die Antwort, zum Beispiel `{"command": "DISARM", "result": "invalid_code"}`. Ergebnisse: `ok`, `code_required`, `invalid_code`, `code_locked`, `not_allowed`, `no_codes`, `unknown_command` |
+
+- **Entschärfen und Quittieren brauchen hier immer einen Code**, auch ohne
+  *Schärfen am Panel braucht einen Code*. Ohne Benutzer werden sie abgelehnt
+  (`no_codes`).
+- Schärfen braucht nur dann einen Code, wenn diese Option es verlangt. Ohne sie
+  kann jeder schärfen, der an den Broker senden darf.
+- **Ein anderer Modus bei scharfer Anlage zählt wie Entschärfen:** Zu Hause
+  lässt die Bewegungsmelder aus. `ARM_*` für einen Alarmbereich, der nicht
+  unscharf ist, braucht also einen Code, der entschärfen darf.
+- Falsche Codes zählen für dieselbe Sperre wie an den Panels.
+- **Sende einen Befehl nie retained.** Ein laufendes House Alarm bekommt ihn wie
+  jeden anderen und führt ihn einmal aus. Der Broker behält ihn aber samt Code,
+  für jeden, der das Topic abonniert. House Alarm leert das Befehls-Topic nach
+  jedem Befehl, danach ist er also weg. Kommt einer später als retained an, etwa
+  beim Verbinden, wird er ignoriert und gelöscht. Eine leere Nachricht auf dem
+  Befehls-Topic wird ignoriert.
+- Nichts Gesendetes nennt eine Person oder wiederholt einen Code, auch nicht ein
+  Befehl, den House Alarm nicht verstanden hat.
+- Nach jeder Verbindung, auch nach einem Neustart des Brokers, werden die
+  Zustände neu gesendet. Ein Topic, das nicht mehr benutzt wird, wird gelöscht,
+  ebenso der Zustand, wenn du ihn ausschaltest, und alles, wenn du House Alarm
+  entfernst.
+- ACKNOWLEDGE auf einem Topic quittiert die Alarme dieses Alarmbereichs. Wasser,
+  Rauch und die anderen Melder gehören zum Hauptbereich.
+
+## Testmodus
+
+Im Testmodus nutzen Alarme keine Sirene, ihre Pushes sind als Test markiert, und
+`house_alarm_triggered` hat `test: true`. Hook-Skripte laufen trotzdem. Eine
+Reparatur zeigt, dass der Testmodus an ist.
+
+Solange der Testmodus an ist, ist jeder Push von House Alarm leise: kein Ton und
+keine Vibration, auf Android über einen eigenen Kanal (**House Alarm Test**,
+niedrige Wichtigkeit), auf iOS als passiver Push ohne Ton. Die Pushes bleiben
+mit ihrem Knopf **Alarm aus** auf dem Handy. Echte Alarme behalten den lauten
+Alarmkanal. Ohne Testmodus ist auch ein **Probealarm** laut, so lässt sich der
+echte Weg ausprobieren.
+
+Er schaltet sich nach der eingestellten Zeit ab. Steht **Testmodus schaltet sich
+ab nach** auf 0, bleibt er an, auch über Neustarts hinweg, bis du ihn
+ausschaltest. Änderst du die Dauer, während er an ist: 0 lässt ihn an, eine Zeit
+beendet ihn so lange nach der Änderung.
+
+So läuft House Alarm eine Weile neben bestehenden Alarm-Automationen:
+
+1. Stell die Dauer auf 0 und schalte **Testmodus** ein.
+2. Wähle für jede Art nur dein eigenes Handy und lass die Skripte leer.
+3. Vergleiche die Pushes mit denen der alten Automationen; probiere
+   **Probealarm** aus.
+4. Passt alles, schalte die alten Automationen aus, wähle Handys, Sirene und
+   Skripte und schalte den Testmodus aus.
+
+## Dashboard-Karte
+
+House Alarm bringt eine eigene Karte mit. Im Browser lädt sie von selbst:
+Dashboard bearbeiten, **Karte hinzufügen → House Alarm**. Sie zeigt
+
+- den Status, wer geschärft oder entschärft hat, und während einer Verzögerung
+  die restliche Zeit,
+- die offenen Türen und Fenster,
+- Knöpfe zum Schärfen und Entschärfen und **Alarm aus**, solange ein Alarm läuft
+  (kein Schärfen während eines Einbruchalarms),
+- jeden Alarmbereich als Reiter, sobald es einen gibt. Der Alarm steht dort, wo
+  er ist.
+
+Hat ein Benutzer einen Code, fragt die Karte danach: mit einem Ziffernfeld, wenn
+alle Codes aus Ziffern bestehen, sonst mit einem Textfeld. Sie zeigt nur, dass
+ein Code eingegeben wurde, nie den Code oder seine Länge. Sie vergisst ihn nach
+jedem Versuch, beim Verlassen der Seite und nach 30 Sekunden.
+
+| Option | Standard | Bedeutung |
+|---|---|---|
+| Panel des Hauses | wird von selbst gefunden | Welcher Alarmbereich zuerst kommt |
+| Titel | der Name des Geräts | |
+| Alarmbereiche zeigen | an | Aus: nur der, der zuerst kommt |
+| Offene Türen und Fenster zeigen | an | |
+
+### Die Karte in der Companion App
+
+Die App lädt die Karte nicht von selbst, sondern zeigt „Konfigurationsfehler“.
+Füge sie einmal als Dashboard-Ressource hinzu:
+
+1. **Einstellungen → Dashboards → ⋮ → Ressourcen → Ressource hinzufügen**
+2. URL `/house_alarm_static/house-alarm-card.js`, Typ **JavaScript-Modul**.
+
+Bei jedem Start hängt House Alarm die aktuelle Version der Karte an diese URL
+(`?v=...`), damit die App keine alte Karte behält. Ressourcen in YAML bleiben,
+wie sie sind: Ändere die Nummer dort nach einem Update selbst.
+
+## Entitäten
+
+Das Gerät **House Alarm**:
+
+| Entität | Was sie tut |
+|---|---|
+| Panel (Alarmzentrale) | `disarmed`, `arming`, `armed_home`, `armed_night`, `armed_away`, `armed_vacation`, `pending`, `triggered`; schärfen (zu Hause, Nacht, abwesend, Urlaub), entschärfen, auslösen. Attribute: `changed_by`, der Benutzer, dessen Code zuletzt geschärft oder entschärft hat, bei der Tür niemand; `delay` (`exit` oder `entry`) und `delay_ends`, solange eine Verzögerung läuft; `alarms`, die Arten von Alarm in diesem Alarmbereich |
+| Status | Wie das Panel, dazu `acknowledged` (nach **Alarm aus** wieder scharf) und `standby` (Tür abgeschlossen, jemand zu Hause, außerhalb des Zeitfensters) |
+| Letzter Auslöser, Letzter Alarm | Raum und Name des Melders, und wann |
+| Alarm, Einbruchalarm, Wasseralarm, Rauchalarm | An, solange so ein Alarm läuft (auch ein Probealarm) |
+| Kohlenmonoxid-Alarm, Gasalarm, Hitzealarm | Ebenso, nur wenn so ein Melder gewählt ist |
+| Offene Türen und Fenster | An, solange etwas offen ist; Attribut `sensors` |
+| Sirene, wenn jemand / niemand zu Hause ist | Ob ein Einbruchalarm in diesem Modus die Sirene nutzt (Standard aus / an); gilt auch für Nacht / Urlaub |
+| Testmodus | Keine Sirene, Pushes als Test markiert; schaltet sich ab, außer die Dauer ist 0 |
+| Probealarm | Ein Einbruchalarm zur Probe, ohne Sirene |
+| Alarm (Event) | `intrusion`, `water`, `smoke`, `carbon_monoxide`, `gas`, `heat`, `unconfirmed`, `test`, `acknowledged`, `ended` |
+
+Jeder weitere Alarmbereich ist ein eigenes Gerät mit einem Panel, *Status*,
+*Letzter Auslöser*, *Letzter Alarm*, *Einbruchalarm*, *Offene Türen und Fenster*
+und den beiden Sirenen-Schaltern. *Alarm* und *Einbruchalarm* von
+**House Alarm** sind bei einem Alarm in jedem Alarmbereich an, seine übrigen
+Entitäten zeigen den Hauptbereich.
+
+Home Assistant bildet die Entitäts-IDs beim Anlegen aus den Namen in seiner
+eigenen Sprache: Der Rauchalarm heißt auf Englisch
+`binary_sensor.house_alarm_smoke_alarm` und auf Deutsch
+`binary_sensor.house_alarm_rauchalarm`. Diese Anleitung nennt die englischen;
+deine stehen auf der Seite des Geräts.
+
+## Aktionen
+
+| Aktion | Felder | Was sie tut |
+|---|---|---|
+| `house_alarm.acknowledge` | `code` (wenn es Benutzer gibt), `panel` | Quittiert jeden laufenden Alarm, den der Code quittieren darf, oder mit dem `panel` eines Alarmbereichs nur dessen Alarme |
+| `house_alarm.test_alarm` | `kind`: `intrusion_home`, `intrusion_away`, `water`, `smoke`, `carbon_monoxide`, `gas`, `heat`; `siren` (Standard aus); `panel` | Ein Probealarm (ein Einbruch im Alarmbereich von `panel`): Push als Test markiert, Hook-Skript und mit `siren` 15 s Sirene. Der Zustand der Anlage ändert sich nicht |
+
+## Events
+
+| Event | Daten |
+|---|---|
+| `house_alarm_triggered` | `incident`, `kind`, `mode`, `test`, `manual`, `entity_id`, `sensor`, `room`, `sensors`, `unavailable` (die aus `sensors`, die nicht mehr antworten), `people`, `started` |
+| `house_alarm_acknowledged` | `incident`, `kind`, `by`, `user_id`, `device_id` |
+| `house_alarm_ended` | `incident`, `kind`, `reason` (`disarmed`, `cleared`, `timeout`), `by` (der Benutzer, dessen Code entschärft hat), `still_active` |
+| `house_alarm_open_sensors` | `open`, `unavailable` (beim Schärfen, am Ende der Ausgangsverzögerung mit dem, was seitdem aufging, und wenn durch einen Moduswechsel offene Melder zählen) |
+| `house_alarm_fault` | `entity_id`, `reason` (`unavailable`, `jammed`) |
+| `house_alarm_unconfirmed` | `entity_id`, `sensor`, `room`, `mode`, `reason` (`open`, `unavailable`) |
+
+Jedes Event und jedes Hook-Skript hat außerdem `partition_id` (`main` oder einen
+festen Schlüssel für einen weiteren Alarmbereich) und `partition` (dessen
+Namen).
+
+`mode` ist `home`, `night`, `away` oder `vacation` (nur bei Einbruchalarmen).
+`house_alarm_fault` kennt auch den `reason` `missing`, siehe *Wenn eine Entität
+gelöscht wird*.
+
+`house_alarm_triggered` kommt bei jeder Art, **auch bei Gas**. Tritt Gas aus,
+sollte nichts geschaltet werden, auch kein Licht: Ein Funke reicht. Eine
+Automation, die etwas schaltet, muss Gas auslassen (siehe *Beispiele*).
+
+### Hook-Skripte
+
+Das Skript zur Art des Alarms startet mit den Daten von `house_alarm_triggered`
+als Variablen. Es sollte aufhören, wenn der Binärsensor des Alarms ausgeht.
+Dieser geht erst kurz nach dem Start des Skripts an. Tu also zuerst etwas und
+prüf ihn danach, wie unten. Nimm für Gasalarme ein eigenes Skript, das nichts
+schaltet.
+
+## Beispiele
+
+Beide fragen das Panel, welche Alarme laufen. Trag die Entitäts-ID deines Panels
+ein, falls sie anders ist (siehe *Entitäten*).
+
+Ein Skript für Rauchalarme, das eine Durchsage wiederholt, bis der Alarm vorbei
+ist:
+
+```yaml
+script:
+  smoke_hook:
+    mode: single
+    sequence:
+      - repeat:
+          sequence:
+            - action: tts.speak
+              target:
+                entity_id: tts.example
+              data:
+                media_player_entity_id: media_player.example
+                message: "Rauch: {{ room or 'im Haus' }}! Bitte alle das Haus verlassen."
+            - delay: 30
+          until:
+            - condition: template
+              value_template: >-
+                {{ 'smoke' not in (state_attr('alarm_control_panel.house_alarm', 'alarms') or []) }}
+```
+
+Licht an bei jedem echten Alarm, aber nie, wenn Gas austritt: Ein Lichtschalter
+kann den Funken geben, der es entzündet. Die Bedingung lässt den Gasalarm aus
+und jeden anderen Alarm, solange ein Gasalarm läuft.
+
+```yaml
+automation:
+  - alias: Licht an bei einem Alarm
+    triggers:
+      - trigger: event
+        event_type: house_alarm_triggered
+        event_data:
+          test: false
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ trigger.event.data.kind != 'gas'
+             and 'gas' not in state_attr('alarm_control_panel.house_alarm', 'alarms') }}
+    actions:
+      - action: light.turn_on
+        target:
+          entity_id: all
+```
+
+## So bleiben die Daten aktuell
+
+House Alarm fragt nichts regelmäßig ab. Es folgt den Zustandsänderungen der
+gewählten Entitäten, sobald Home Assistant gestartet ist, und weckt sich für
+seine Verzögerungen selbst. Sein Zustand (scharf, laufende Alarme) übersteht
+Neustarts. Was sich geändert hat, während Home Assistant aus war, wird in der
+milderen Reihenfolge übernommen: Aufschließen und Heimkommen vor den Meldern,
+Abschließen und Weggehen danach. Wer durch die Tür heimkommt, löst also keinen
+Alarm aus, und Fenster, die beim Abschließen offen waren, bleiben wie üblich
+ausgenommen.
+
+Entitäten darfst du umbenennen: Sie sind mit ihrer Registry-ID gespeichert.
+Handys sind mit ihrer Geräte-ID gespeichert. Neuere Versionen von Home Assistant
+trennen Geräte, die sich mehrere Integrationen teilen. So ein Handy bekommt
+dabei eine andere ID; House Alarm übernimmt sie beim nächsten Start.
+
+### Wenn eine Entität gelöscht wird
+
+Löschst du ein Gerät oder ziehst es in eine andere Integration um, verschwinden
+seine Entitäten aus Home Assistant, und House Alarm kann ihnen nicht mehr
+folgen. Ohne das Schloss schaltet Abschließen nicht mehr scharf und Aufschließen
+nicht mehr unscharf.
+
+- Eine Reparatur nennt, was fehlt, bis du es in den Optionen neu wählst.
+- Ein Push kommt, eine Minute nach dem letzten Löschen: für Wasser, Rauch und
+  die anderen Melder an die Handys ihrer Art, für Schloss, übrige Melder,
+  Personen, Anwesenheitsquellen und Sirene an die für Einbruchalarme. Er kommt
+  nur wieder, wenn etwas Neues fehlt, und nennt dann alles. Ein fehlendes Skript
+  steht nur in der Reparatur und im Log.
+- Bis dahin zählt eine fehlende Person als abwesend und ein fehlender Melder als
+  einer, der nicht antwortet: Er löst keinen Alarm aus und wird beim Schärfen
+  genannt.
+- `house_alarm_fault` mit dem Grund `missing` und eine Warnung im Log.
+- Eine neue Entität mit der alten Entitäts-ID ist nicht dieselbe: Wähle sie neu.
+  Kommt dieselbe Entität zurück, folgt House Alarm ihr von selbst wieder.
+- Entitäten ohne Registry-Eintrag können nach einem Start spät dran sein. Sie
+  bekommen die Zeit aus *Melder ohne Antwort melden nach*.
+
+## Hinweise zur Sicherheit
+
+- **Alarm aus quittiert nur.** Mit einem verlorenen oder entsperrten Handy lässt
+  sich die Sirene stoppen, aber nicht das Haus entschärfen. Der nächste Melder
+  löst neu aus.
+- Der Knopf trägt ein Token des laufenden Alarms. Alte Knöpfe tun nichts, und
+  nur Handys, die für diese Art erlaubt sind, können ihn nutzen (geprüft über
+  das Gerät, sonst über den Benutzer der App).
+- Wegwischen ist nicht quittieren: Der Push kommt wieder.
+- Ein kurzer Code aus Ziffern bremst jemanden, der die Dateien von Home
+  Assistant lesen kann, nur etwas. Gegen Raten am Panel hilft die Sperre.
+- Namen von Benutzern sieht jeder, der Home Assistant öffnen kann, am Panel und
+  in Events. In Logs, Reparaturen und Diagnosedaten stehen sie nicht.
+- Codes per MQTT gehen im Klartext durchs Netz: Nimm einen Broker mit Passwort,
+  und TLS, wenn das Tastenfeld nicht in deinem eigenen Netz hängt. Ist für MQTT
+  das Debug-Protokoll an, zeigt es jede Nachricht, auch die Codes.
+- House Alarm schreibt einen Code nie im Klartext ins Log oder auf die Platte.
+  Home Assistant aber gibt die Daten jeder Aktion auf seinen Event-Bus und in
+  seine Datenbank, bei jeder Alarmzentrale, samt dem eingegebenen Code. Damit
+  Codes nicht in der Datenbank landen, schließe in den Einstellungen des
+  Recorders `call_service` unter `event_types` aus. *Aktivität* zeigt dann nicht
+  mehr, welche Aktion hinter einer Änderung stand.
+- Mit einem **Standardcode** in den Entitätseinstellungen des Panels könnte
+  jeder ohne Code entschärfen. Ist einer gesetzt, meldet House Alarm eine
+  Reparatur.
+
+## Bekannte Einschränkungen
+
+- Empfangsbestätigungen gibt es nur auf Android; iPhones senden keine.
+- Home Assistant schreibt fehlgeschlagene Cloud-Pushes (Zeitüberschreitung,
+  Mengenbegrenzung) nur ins Log. House Alarm bemerkt sie nur mit
+  Empfangsbestätigung.
+- Ein Schloss, das nicht meldet, wer aufgeschlossen hat, kann den Knauf innen
+  nicht vom Schlüssel unterscheiden. Wer ohne Melder hereinkommt (ein Fenster
+  ohne Kontakt), kann von innen aufschließen; *Aufschließen braucht jemanden zu
+  Hause* verringert das.
+- Der retained Zustand auf dem Broker bleibt stehen, solange Home Assistant oder
+  House Alarm nicht läuft, und nach der Rückkehr zu einer Version ohne MQTT.
+- Weitere Alarmbereiche sind nur für Türen, Fenster und Bewegung, und nur der
+  Hauptbereich hat ein Türschloss. Ein Panel, das alle schärft, gibt es nicht.
+- Nach der Rückkehr zu einer Version ohne Alarmbereiche werden **weitere
+  Alarmbereiche nicht mehr überwacht, und nichts weist darauf hin**. Das Haus
+  selbst läuft weiter. Mit dieser Version sind sie wieder da.
+- Ältere Versionen kennen nur einen Code. Nach der Rückkehr zu einer davon
+  öffnet dort der Code eines Benutzers alles: der von einem ohne Einschränkung,
+  sonst der des ersten, der entschärfen darf, sonst der des ersten. Das kann
+  ein eingeschränkter Benutzer sein oder, wenn alle ausgeschaltet sind, ein
+  ausgeschalteter: Sonst bräuchte es dort gar keinen Code. Mit dieser Version
+  ist wieder alles wie vorher.
+- Nacht und Urlaub haben keine eigenen Verzögerungen, Texte oder
+  Sirenen-Schalter.
+- House Alarm kann einen gestörten oder gestohlenen Melder nicht von einer
+  Zentrale unterscheiden, die ausfällt: Mit **Alarm, wenn sie nicht mehr
+  antworten** löst ein Ausfall der Zentrale Alarm aus, wenn er länger dauert als
+  die Zeit für Störungen. Ein Ausfall, der vor einem Neustart begann, ist nur
+  eine Störung.
+- House Alarm gibt weiter, was Melder melden. Es ersetzt nicht ihre eigene
+  Sirene: Ohne Strom, Netz oder Home Assistant bleibt nur die.
+- Ein Melder für Rauch und Hitze in einem Gerät löst zwei Alarme aus, wenn du
+  beide wählst: Nimm nur Rauch. Rauch und Kohlenmonoxid sind absichtlich zwei
+  Alarme.
+- Eine Sirene. Ein House Alarm je Home Assistant.
+- Push-Texte folgen der Sprache von Home Assistant, Deutsch oder Englisch.
+
+## Fehlerbehebung
+
+| Problem | Prüfen |
+|---|---|
+| Kein Push | Das Handy ist ein Gerät der Mobile-App und für diese Art gewählt. Seine Aktion `notify.mobile_app_<name>` muss es geben. Fehlgeschlagene Aufrufe stehen im Log |
+| **Alarm aus** tut nichts | Das Log sagt, warum: ein Alarm, der vorbei ist, ein Handy, das diese Art nicht quittieren darf, oder ein Event, das nicht von einem Handy kam |
+| Ein Melder oder das Schloss antwortet nicht | Nach der Zeit für Störungen (ein blockiertes Schloss sofort): eine Warnung im Log, ein Push und `house_alarm_fault`; eine Info-Zeile, wenn es wieder da ist. Die Anlage arbeitet weiter |
+| Push „Fehlt in Home Assistant“, Reparatur „fehlen Entitäten“ | Die Entität in den Optionen neu wählen, etwa nach dem Umzug eines Geräts in eine andere Integration (siehe *Wenn eine Entität gelöscht wird*) |
+| Sirene bleibt still | Testmodus aus und der Sirenen-Schalter des Modus an? Einen Ton, den die Sirene ablehnt, lässt House Alarm weg (siehe Log) |
+| Reparatur „erreicht kein Handy“ | Handys für Kohlenmonoxid, Gas oder Hitze wählen, oder für Rauch; bei einem Alarmbereich Handys für Einbruchalarme |
+| „Der Code war zu oft falsch“ beim richtigen Code | Nach 3 falschen Codes ist jeder Code eine Weile gesperrt, siehe *Benutzer und Codes* |
+| „Dieser Code darf das nicht“ | Der Benutzer darf es nicht oder nicht in diesem Alarmbereich |
+| Reparatur „Ein Code von House Alarm bewirkt nichts“ | Die Alarmbereiche eines Benutzers wurden gelöscht: andere wählen, den Benutzer ausschalten oder löschen |
+| Die Karte zeigt in der App „Konfigurationsfehler“ | Als Dashboard-Ressource hinzufügen, siehe *Die Karte in der Companion App* |
+| Reparatur „House Alarm fehlt MQTT“ | MQTT ist in den Optionen eingeschaltet, die MQTT-Integration aber nicht eingerichtet |
+| Ein Tastenfeld bekommt `no_codes` | Entschärfen per MQTT braucht einen Benutzer mit Code |
+| Ein Befehl tut nichts | Nicht retained senden, und auf `<topic>/command` des richtigen Alarmbereichs; die Antwort steht auf `<topic>/command/result` |
+| „Schon in einem anderen Alarmbereich“ | Ein Melder darf nur in einem Alarmbereich stehen: zuerst aus dem anderen herausnehmen |
+| Alles andere | Die Diagnosedaten herunterladen (House Alarm → ⋮ → Diagnosedaten herunterladen). Codes, Namen von Benutzern und Alarmbereichen, Texte, WLAN-Namen, Personen und Handys stehen nicht darin |
+
+## Entfernen
+
+**Einstellungen → Geräte & Dienste → House Alarm → ⋮ → Löschen.** Der
+gespeicherte Zustand wird mitgelöscht. Entferne es danach in HACS. Skripte und
+Automationen, die seine Entitäten oder Events nutzen, musst du von Hand ändern.
+
+## Entwicklung
+
+```bash
+pip install "pytest-homeassistant-custom-component==0.13.308" mypy==2.4.1
+pytest tests --cov=custom_components.house_alarm
+mypy
+```
+
+Die Zustandsmaschine (`engine.py`) und das Haus darüber (`house.py`: Schloss,
+Anwesenheit, Testmodus und Sirene für alles darin) importieren nichts aus Home
+Assistant und werden für sich getestet. Die Tests benutzen nur erfundene
+Entitäten. Die Karte (`www/house-alarm-card.js`) braucht keinen Build-Schritt.
+Ihre Tests in `tests/card` laufen in Chromium oder Chrome ohne Fenster und
+werden ohne Browser übersprungen. Jede Änderung an ihr braucht eine neue
+`CARD_VERSION`, ein Test prüft das. Änderungen an dieser Anleitung gehören in
+beide Sprachen, `README.md` und `README.de.md`; ein Test vergleicht sie.
+
+## Lizenz
+
+MIT

@@ -252,7 +252,8 @@ class Incident:
 
     id: str
     # Secret part of the push button, so old or guessed buttons do nothing.
-    token: str
+    # Not in the text form, which the debug log shows.
+    token: str = field(repr=False)
     kind: Kind
     started: datetime
     sensors: tuple[str, ...] = ()
@@ -468,6 +469,8 @@ class Engine:
         self._outages: set[str] = set()
         # Sensors of confirmation groups that detected since arming.
         self._hits: dict[str, _Hit] = {}
+        # What of the stored state could not be read, for the log.
+        self.unread: list[str] = []
         # Locked while someone is at home outside the home window: disarmed,
         # armed when the window starts or away when everybody has left.
         self.held = False
@@ -1289,31 +1292,49 @@ class Engine:
         token_factory: Callable[[], str] = _new_token,
         test_mode_of: Callable[[datetime], bool] | None = None,
     ) -> Engine:
-        """Restore the state; sensors that left the options are dropped."""
+        """Restore the state; sensors that left the options are dropped.
+
+        A newer version may have stored something this one does not know, like
+        another kind of alarm. Only that is dropped then: a house that is not
+        watched at all would be worse.
+        """
         engine = cls(config, token_factory=token_factory, test_mode_of=test_mode_of)
+
+        def read[T](build: Callable[[Any], T], value: Any, what: str) -> T | None:
+            try:
+                return build(value)
+            except (KeyError, TypeError, ValueError):
+                engine.unread.append(what)
+                return None
+
         known = set(config.sensors) | {config.lock}
-        engine.status = Status(data["status"])
-        engine.mode = Mode(data["mode"]) if data.get("mode") else None
+        stored_mode = data.get("mode")
+        status = read(Status, data.get("status"), f"status {data.get('status')}")
+        mode = read(Mode, stored_mode, f"mode {stored_mode}") if stored_mode else None
         engine.forced = data.get("forced", False)
         engine.acknowledged = data.get("acknowledged", False)
-        engine.lock = LockState(data["lock"]) if data.get("lock") else None
+        if lock := data.get("lock"):
+            engine.lock = read(LockState, lock, f"lock state {lock}")
         if position := data.get("lock_position"):
-            engine.lock_position = LockState(position)
+            engine.lock_position = read(LockState, position, f"lock state {position}")
         elif engine.lock in (LockState.LOCKED, LockState.UNLOCKED):
             # Stored before the position was kept separately.
             engine.lock_position = engine.lock
         engine.anyone_home = data.get("anyone_home", False)
         engine.sensors = {
-            s: SensorState(v) for s, v in data.get("sensors", {}).items() if s in known
+            s: state
+            for s, v in data.get("sensors", {}).items()
+            if s in known and (state := read(SensorState, v, f"sensor state {v}"))
         }
         engine.bypassed = {s for s in data.get("bypassed", ()) if s in known}
         for item in data.get("incidents", ()):
-            incident = Incident.from_dict(item)
-            engine.incidents[incident.id] = incident
+            if incident := read(Incident.from_dict, item, "an active alarm"):
+                engine.incidents[incident.id] = incident
         if last := data.get("last"):
-            engine.last = Incident.from_dict(last)
-        for mode, enabled in data.get("siren_enabled", {}).items():
-            engine.siren_enabled[Mode(mode)] = enabled
+            engine.last = read(Incident.from_dict, last, "the last alarm")
+        for key, enabled in data.get("siren_enabled", {}).items():
+            if switch := read(Mode, key, f"siren switch {key}"):
+                engine.siren_enabled[switch] = enabled
         if until := data.get("test_mode_until"):
             engine.test_mode_until = datetime.fromisoformat(until)
         # Stored before test mode could stay on: on whenever it had an end.
@@ -1341,4 +1362,23 @@ class Engine:
             for s, (when, unanswered) in data.get("hits", {}).items()
             if s in known
         }
+        alarm = engine.active(Kind.INTRUSION)
+        unclear = status is None or (stored_mode and mode is None)
+        if alarm is not None and unclear:
+            status, mode = Status.TRIGGERED, alarm.mode
+        elif unclear or (status is Status.TRIGGERED and alarm is None):
+            engine._start_over()
+            return engine
+        assert status is not None
+        engine.status = status
+        engine.mode = mode
         return engine
+
+    def _start_over(self) -> None:
+        """Forget whether it was armed, so the lock and presence decide anew.
+
+        Without a known position of the lock, the state it reports at the start
+        counts as locking or unlocking.
+        """
+        self._disarm()
+        self.lock = self.lock_position = None

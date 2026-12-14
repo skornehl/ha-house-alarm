@@ -8,6 +8,7 @@ from types import MappingProxyType
 from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
+import pytest
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 from pytest_homeassistant_custom_component.typing import WebSocketGenerator
 
@@ -76,6 +77,39 @@ async def test_unknown_storage_format_starts_fresh(
     }
     entry = await setup_alarm(hass, make_options(house))
     assert entry.runtime_data.engine.status is Status.DISARMED
+
+
+async def test_state_of_a_newer_version_still_watches_the_house(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    entry = await setup_alarm(hass, make_options(house))
+    entry.runtime_data.trigger()
+    hass.states.async_set(LOCK, "locked")
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    engine = hass_storage[STORE_KEY]["data"]["engine"]
+    token = engine["incidents"][0]["token"]
+    for incident in (*engine["incidents"], engine["last"]):
+        incident["mode"] = "office"
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert "an active alarm, the last alarm" in caplog.text
+    # The log must not give away the secret of a push button.
+    assert token not in "".join(
+        record.message for record in caplog.records if record.name.startswith("custom_components")
+    )
+    # The door is locked, so it arms.
+    assert entry.runtime_data.engine.status is Status.ARMING
+    freezer.tick(31)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.engine.status is Status.ARMED_AWAY
 
 
 async def test_removing_the_entry_deletes_the_state(

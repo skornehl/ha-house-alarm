@@ -464,6 +464,9 @@ the door does not raise an alarm, and windows left open when locking are left
 out as usual.
 
 Renaming an entity is fine: entities are stored by their registry ID.
+Phones are stored by their device ID. Newer versions of Home Assistant split up
+devices that several integrations share, which gives such a phone another ID;
+House Alarm takes it over at the next start.
 
 ### When an entity is deleted
 

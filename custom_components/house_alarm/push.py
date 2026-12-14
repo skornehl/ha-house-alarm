@@ -22,6 +22,7 @@ from functools import partial
 import logging
 from typing import TYPE_CHECKING, Any
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_DEVICE_ID
 from homeassistant.core import CALLBACK_TYPE, Event, EventOrigin, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
@@ -71,6 +72,7 @@ EVENT_CLEARED = "mobile_app_notification_cleared"
 EVENT_RECEIVED = "mobile_app_notification_received"
 ACK_PREFIX = "HOUSE_ALARM_ACK_"
 TAG_PREFIX = f"{DOMAIN}_"
+PHONE_OPTIONS = {*RECIPIENTS.values(), *ACKNOWLEDGERS.values()}
 # After a failed notify call.
 RETRY_DELAYS = (30, 120)
 # Without a delivery receipt.
@@ -114,6 +116,50 @@ def _config_entry_ids(device: dr.DeviceEntry) -> set[str]:
     if entry_id is None or getattr(device, "is_composite_device", False):
         return device.config_entries
     return {entry_id}
+
+
+def _current_phone_id(hass: HomeAssistant, device_id: str) -> str:
+    """Return the ID a phone has now, or the same one when that is not certain.
+
+    Newer versions of Home Assistant split a device of several integrations into
+    one for each. The ID from before still finds all of them, for a while, but
+    the phone itself only knows its new one.
+    """
+    devices = dr.async_get(hass)
+    device = devices.async_get(device_id)
+    if device is not None and not getattr(device, "is_composite_device", False):
+        return device_id
+    found = [
+        part.id
+        for entry in hass.config_entries.async_entries(MOBILE_APP)
+        for part in dr.async_entries_for_config_entry(devices, entry.entry_id)
+        if getattr(part, "composite_device_id", None) == device_id
+    ]
+    return found[0] if len(found) == 1 else device_id
+
+
+def _with_current_phones(hass: HomeAssistant, options: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the options with the current ID of every phone."""
+    return {
+        key: list(dict.fromkeys(_current_phone_id(hass, device_id) for device_id in value))
+        if key in PHONE_OPTIONS
+        else value
+        for key, value in options.items()
+    }
+
+
+@callback
+def async_update_phone_ids(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Store the current IDs of the phones, before anything follows the entry."""
+    options = _with_current_phones(hass, entry.options)
+    if options != entry.options:
+        _LOGGER.info("Stored the phones by their current device IDs")
+        hass.config_entries.async_update_entry(entry, options=options)
+    # Further partitions keep theirs in sub-entries.
+    for subentry in entry.subentries.values():
+        data = _with_current_phones(hass, subentry.data)
+        if data != subentry.data:
+            hass.config_entries.async_update_subentry(entry, subentry, data=data)
 
 
 def phones(hass: HomeAssistant, device_ids: Iterable[str]) -> list[Phone]:

@@ -17,6 +17,8 @@ from .const import (
     ACKNOWLEDGERS,
     CONF_CODE_HASH,
     CONF_HOME_SSIDS,
+    CONF_MQTT_NAME,
+    CONF_MQTT_TOPIC,
     CONF_PERSONS,
     CONF_PRESENCE_SOURCES,
     RECIPIENTS,
@@ -30,6 +32,9 @@ COUNTED = {CONF_PERSONS, CONF_PRESENCE_SOURCES, *RECIPIENTS.values(), *ACKNOWLED
 TO_REDACT = {
     CONF_CODE_HASH,
     CONF_HOME_SSIDS,
+    # Made of names.
+    CONF_MQTT_NAME,
+    CONF_MQTT_TOPIC,
     *(
         f"{key}_{part}"
         for keys in TEXT_KEYS.values()

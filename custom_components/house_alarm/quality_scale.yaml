@@ -17,7 +17,7 @@ rules:
       Base entity in entity.py, actions in services.py, the state machine in
       engine.py with the house above it in house.py, its connection to Home
       Assistant in runtime.py, entities that were deleted in missing.py, users
-      and their codes in users.py and code.py.
+      and their codes in users.py and code.py, and MQTT in mqtt_link.py.
   config-flow:
     status: done
     comment: >-
@@ -32,7 +32,9 @@ rules:
       when adding and changing a partition or a user.
   dependency-transparency:
     status: exempt
-    comment: No requirements.
+    comment: >-
+      No requirements. MQTT is used only through the MQTT integration of Home
+      Assistant, and only when it is set up.
   docs-actions: done
   docs-conditions:
     status: exempt
@@ -142,7 +144,8 @@ rules:
     status: done
     comment: >-
       Missing entities, alarms that reach no phone, test mode, a default code
-      that would bypass the codes, and a user whose partitions were deleted.
+      that would bypass the codes, a user whose partitions were deleted, and MQTT
+      switched on without the MQTT integration.
   stale-devices:
     status: done
     comment: Deleting a partition removes its device, entities and state.

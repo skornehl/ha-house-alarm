@@ -76,7 +76,8 @@
             "delays": "Delays and outages",
             "modes": "Sensors per mode",
             "confirm": "Confirmation by several sensors",
-            "push": "Phones"
+            "push": "Phones",
+            "broker": "MQTT"
           }
         },
         "sensors": {
@@ -186,6 +187,16 @@
             "intrusion_recipients": "They also get open windows when arming and faults of the sensors of this partition. Empty: the phones of the house, and who may acknowledge there.",
             "intrusion_acknowledgers": "Empty: every phone that gets the alarm."
           }
+        },
+        "broker": {
+          "title": "MQTT",
+          "description": "The topics of this partition start with {topic}/ and this level.",
+          "data": {
+            "mqtt_name": "Topic level"
+          },
+          "data_description": {
+            "mqtt_name": "One level, without / # or +. It stays when the partition is renamed."
+          }
         }
       },
       "error": {
@@ -196,7 +207,9 @@
         "sensor_elsewhere": "Already in another partition: {taken}. A sensor can only be in one.",
         "acknowledger_not_recipient": "Only phones that get an alarm can acknowledge it.",
         "confirm_duplicate": "A sensor can only be in one group.",
-        "confirm_too_few": "A group needs at least as many devices as have to detect. Two sensors of one device count once."
+        "confirm_too_few": "A group needs at least as many devices as have to detect. Two sensors of one device count once.",
+        "invalid_topic": "This cannot be a topic: no # or +, and no empty level.",
+        "mqtt_name_taken": "Another partition already uses it."
       },
       "abort": {
         "reconfigure_successful": "The partition has been changed."
@@ -272,7 +285,8 @@
           "push": "Push notifications",
           "siren": "Siren and scripts",
           "texts": "Push texts",
-          "code": "Code"
+          "code": "Code",
+          "broker": "MQTT"
         }
       },
       "general": {
@@ -534,6 +548,20 @@
         "data_description": {
           "code_arm_required": "Only users who may arm can then do it. Automations that arm need a code too; locking the door does not. Without a user it has no effect."
         }
+      },
+      "broker": {
+        "title": "MQTT",
+        "description": "For keypads and other systems. Topics: [topic]/state, [topic]/command and [topic]/command/result; a further partition adds a level of its own, set in the partition. The MQTT integration has to be set up.",
+        "data": {
+          "mqtt_state": "Send the state",
+          "mqtt_commands": "Take commands",
+          "mqtt_topic": "Topic"
+        },
+        "data_description": {
+          "mqtt_state": "The state of each panel, retained on [topic]/state. Switched off, it is cleared.",
+          "mqtt_commands": "ARM_HOME, ARM_NIGHT, ARM_AWAY, ARM_VACATION, DISARM and ACKNOWLEDGE on [topic]/command, as plain text or as JSON with the keys command and code. Disarming and acknowledging always need a code; without users they are refused. Arming needs one only if the option Code asks for it, so anybody who may send to your broker can arm. Retained commands are ignored.",
+          "mqtt_topic": "Of the main partition, for example house_alarm. No # or +."
+        }
       }
     },
     "error": {
@@ -544,7 +572,8 @@
       "home_window_empty": "The two times have to differ.",
       "confirm_duplicate": "A sensor can only be in one group.",
       "confirm_too_few": "A group needs at least as many devices as have to detect. Two sensors of one device count once.",
-      "sensor_elsewhere": "Already in another partition: {taken}. A sensor can only be in one."
+      "sensor_elsewhere": "Already in another partition: {taken}. A sensor can only be in one.",
+      "invalid_topic": "This cannot be a topic: no # or +, and no empty level."
     }
   },
   "selector": {
@@ -701,6 +730,10 @@
     "user_without_partition": {
       "title": "A code of House Alarm opens nothing",
       "description": "A user is limited to partitions that were deleted, so the code does nothing any more. Open the user in House Alarm and pick partitions, switch it off, or delete it."
+    },
+    "mqtt_missing": {
+      "title": "House Alarm misses MQTT",
+      "description": "MQTT is switched on in the options of House Alarm, but the MQTT integration is not set up. Until it is, nothing is sent or followed. Set up MQTT, or switch it off in House Alarm."
     }
   },
   "exceptions": {

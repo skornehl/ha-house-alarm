@@ -215,6 +215,7 @@ async def _open(hass: HomeAssistant, entry: MockConfigEntry, step: str) -> Any:
         "siren",
         "texts",
         "code",
+        "broker",
     ]
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"next_step_id": step}

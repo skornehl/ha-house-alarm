@@ -22,7 +22,7 @@ from custom_components.house_alarm.mqtt_link import MqttLink
 from homeassistant.components import mqtt
 from homeassistant.components.mqtt.models import DATA_MQTT
 from homeassistant.const import ATTR_ENTITY_ID, CONF_NAME
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import issue_registry as ir
@@ -135,6 +135,27 @@ async def command(
         payload = json.dumps(payload)
     async_fire_mqtt_message(hass, f"{topic}/command", payload, **kw)
     await hass.async_block_till_done()
+
+
+async def test_the_state_goes_out_before_the_events(
+    hass: HomeAssistant, house: dict[str, str], mqtt_mock: MagicMock
+) -> None:
+    """Whoever gets an event or the answer to a command finds the new state on the broker."""
+    entry = await setup_mqtt_house(hass, house, make_user("anna", "2468"))
+    states: list[str] = []
+
+    @callback
+    def look(_event: Event) -> None:
+        states.append([p for t, p, _ in sent(mqtt_mock) if t == "house_alarm/state"][-1])
+
+    for name in ("triggered", "ended"):
+        hass.bus.async_listen(f"house_alarm_{name}", look)
+    entry.runtime_data.trigger()
+    await hass.async_block_till_done()
+    await command(hass, {"command": "DISARM", "code": "2468"})
+    assert states == ["triggered", "disarmed"]
+    topics = [topic for topic, payload, _ in sent(mqtt_mock) if payload]
+    assert topics[-2:] == ["house_alarm/state", "house_alarm/command/result"]
 
 
 async def test_off_by_default(

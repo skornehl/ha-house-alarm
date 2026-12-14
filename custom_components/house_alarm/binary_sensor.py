@@ -72,7 +72,7 @@ class AlarmActiveSensor(HouseAlarmEntity, BinarySensorEntity):
         """Return whether a matching alarm is active."""
         return any(
             self._kind is None or incident.kind is self._kind
-            for incident in self._alarm.engine.incidents.values()
+            for incident in self._alarm.house.incidents.values()
         )
 
 

@@ -65,7 +65,7 @@ class TestModeSwitch(HouseAlarmEntity, SwitchEntity):
     @property
     def is_on(self) -> bool:
         """Return whether test mode is on."""
-        return self._alarm.engine.test_mode(dt_util.utcnow())
+        return self._alarm.house.test_mode(dt_util.utcnow())
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:

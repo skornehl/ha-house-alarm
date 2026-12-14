@@ -76,8 +76,7 @@ class Outputs:
         which is gone after a restart: set it again for the rest of the time,
         or turn the siren off if that time is over.
         """
-        engine = self._alarm.engine
-        if not any(incident.siren for incident in engine.incidents.values()):
+        if not any(incident.siren for incident in self._alarm.house.incidents.values()):
             return
         if sounding := self._sounding(dt_util.utcnow()):
             self._set_siren_timer(max(self._siren_end(incident) for incident in sounding))
@@ -162,7 +161,7 @@ class Outputs:
         """Return the active alarms whose siren time is not over."""
         return [
             incident
-            for incident in self._alarm.engine.incidents.values()
+            for incident in self._alarm.house.incidents.values()
             if incident.siren and self._siren_end(incident) > now
         ]
 

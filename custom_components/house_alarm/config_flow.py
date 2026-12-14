@@ -15,7 +15,7 @@ from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
-    OptionsFlowWithReload,
+    OptionsFlow,
 )
 from homeassistant.components.siren.const import ATTR_AVAILABLE_TONES
 from homeassistant.core import HomeAssistant, callback
@@ -457,7 +457,7 @@ class HouseAlarmConfigFlow(ConfigFlow, domain=DOMAIN):
             errors = _check_sensors({**shown, **user_input})
             if not errors:
                 options = {**entry.options, **_to_options(self.hass, user_input)}
-                return self.async_update_reload_and_abort(
+                return self.async_update_and_abort(
                     entry, options=_without_removed_sensors(options)
                 )
         return self.async_show_form(
@@ -467,8 +467,8 @@ class HouseAlarmConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
 
-class HouseAlarmOptionsFlow(OptionsFlowWithReload):
-    """Change everything; saving reloads the entry."""
+class HouseAlarmOptionsFlow(OptionsFlow):
+    """Change everything; the update listener reloads the entry."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None

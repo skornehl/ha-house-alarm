@@ -473,8 +473,9 @@ pytest tests --cov=custom_components.house_alarm
 mypy
 ```
 
-The state machine (`engine.py`) has no Home Assistant imports and is tested on
-its own. Tests use made-up entities only.
+The state machine (`engine.py`) and the house above it (`house.py`: lock,
+presence, test mode and siren for everything in it) have no Home Assistant
+imports and are tested on their own. Tests use made-up entities only.
 
 ## License
 

@@ -4,15 +4,19 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.components.binary_sensor import (
+    DOMAIN as BINARY_SENSOR_DOMAIN,
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import HouseAlarmConfigEntry
+from .const import DOMAIN
 from .engine import Kind
 from .entity import HouseAlarmEntity
+from .helpers import kinds
 from .runtime import HouseAlarm
 
 PARALLEL_UPDATES = 0
@@ -22,6 +26,9 @@ DEVICE_CLASSES = {
     Kind.INTRUSION: BinarySensorDeviceClass.SAFETY,
     Kind.WATER: BinarySensorDeviceClass.MOISTURE,
     Kind.SMOKE: BinarySensorDeviceClass.SMOKE,
+    Kind.CARBON_MONOXIDE: BinarySensorDeviceClass.CO,
+    Kind.GAS: BinarySensorDeviceClass.GAS,
+    Kind.HEAT: BinarySensorDeviceClass.HEAT,
 }
 
 
@@ -32,15 +39,20 @@ async def async_setup_entry(
 ) -> None:
     """Add the binary sensors."""
     alarm = entry.runtime_data
+    used = kinds(entry.options)
     async_add_entities(
         [
             AlarmActiveSensor(alarm, None),
-            AlarmActiveSensor(alarm, Kind.INTRUSION),
-            AlarmActiveSensor(alarm, Kind.WATER),
-            AlarmActiveSensor(alarm, Kind.SMOKE),
+            *(AlarmActiveSensor(alarm, kind) for kind in used),
             OpenSensorsSensor(alarm),
         ]
     )
+    # The last sensor of a kind was taken out of the options.
+    registry = er.async_get(hass)
+    for kind in set(Kind) - set(used):
+        unique_id = f"{entry.entry_id}_{kind.value}_alarm"
+        if entity_id := registry.async_get_entity_id(BINARY_SENSOR_DOMAIN, DOMAIN, unique_id):
+            registry.async_remove(entity_id)
 
 
 class AlarmActiveSensor(HouseAlarmEntity, BinarySensorEntity):

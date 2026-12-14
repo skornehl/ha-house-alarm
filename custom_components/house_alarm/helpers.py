@@ -37,19 +37,19 @@ from .const import (
     CONF_OUTAGE_ALARM,
     CONF_SENSOR_MODES,
     CONF_SENSORS,
-    CONF_SMOKE_END,
-    CONF_SMOKE_MAX_DURATION,
-    CONF_SMOKE_SIREN,
     CONF_STRICT_UNLOCK,
     CONF_TEST_MODE_DURATION,
-    CONF_WATER_END,
-    CONF_WATER_MAX_DURATION,
-    CONF_WATER_SIREN,
     CONF_WINDOW,
     DEFAULT_OPTIONS,
+    ENDS,
+    HAZARDS,
+    LATER_KINDS,
+    MAX_DURATIONS,
     ROLE_OPTIONS,
+    SIRENS,
 )
 from .engine import (
+    ROLE_KIND,
     ConfirmGroup,
     EndPolicy,
     EngineConfig,
@@ -88,6 +88,16 @@ SELF_CLEARING = {
 def option(options: Mapping[str, Any], key: str) -> Any:
     """Return an option or its default."""
     return options.get(key, DEFAULT_OPTIONS.get(key))
+
+
+def kinds(options: Mapping[str, Any]) -> list[Kind]:
+    """Return the kinds that have settings and entities.
+
+    The ones that came later only once a sensor is picked, so an update adds
+    nothing to a house without them.
+    """
+    picked = {ROLE_KIND[role] for role, key in ROLE_OPTIONS.items() if option(options, key)}
+    return [kind for kind in Kind if kind not in LATER_KINDS or kind in picked]
 
 
 def stored_id(registry: er.EntityRegistry, entity_id: str) -> str:
@@ -219,16 +229,12 @@ def engine_config(hass: HomeAssistant, options: Mapping[str, Any]) -> EngineConf
             entry_delay=timedelta(seconds=option(options, CONF_AWAY_ENTRY_DELAY)),
         ),
         kinds={
-            Kind.WATER: KindSettings(
-                end_policy=EndPolicy(option(options, CONF_WATER_END)),
-                max_duration=timedelta(minutes=option(options, CONF_WATER_MAX_DURATION)),
-                siren=option(options, CONF_WATER_SIREN),
-            ),
-            Kind.SMOKE: KindSettings(
-                end_policy=EndPolicy(option(options, CONF_SMOKE_END)),
-                max_duration=timedelta(minutes=option(options, CONF_SMOKE_MAX_DURATION)),
-                siren=option(options, CONF_SMOKE_SIREN),
-            ),
+            kind: KindSettings(
+                end_policy=EndPolicy(option(options, ENDS[kind])),
+                max_duration=timedelta(minutes=option(options, MAX_DURATIONS[kind])),
+                siren=option(options, SIRENS[kind]),
+            )
+            for kind in HAZARDS
         },
         strict_unlock=option(options, CONF_STRICT_UNLOCK),
         fault_delay=timedelta(minutes=option(options, CONF_FAULT_DELAY)),

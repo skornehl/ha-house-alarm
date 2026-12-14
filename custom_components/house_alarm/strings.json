@@ -51,7 +51,7 @@
           "sensors": "Sensors",
           "modes": "Sensors per mode",
           "confirm": "Confirmation by several sensors",
-          "alarms": "Water, smoke, faults and test mode",
+          "alarms": "Alarms, faults and test mode",
           "push": "Push notifications",
           "siren": "Siren and scripts",
           "texts": "Push texts",
@@ -89,20 +89,26 @@
       },
       "sensors": {
         "title": "Sensors",
-        "description": "Pick which sensors raise an alarm. A sensor can only be in one list. Water and smoke are always armed.",
+        "description": "Pick which sensors raise an alarm. A sensor can only be in one list. All but doors, windows and motion are always armed. The settings for carbon monoxide, gas and heat show up in the other sections once a sensor is picked.",
         "data": {
           "entry_sensors": "Entry route",
           "perimeter_sensors": "Doors and windows",
           "interior_sensors": "Inside (motion)",
           "water_sensors": "Water",
-          "smoke_sensors": "Smoke"
+          "smoke_sensors": "Smoke",
+          "carbon_monoxide_sensors": "Carbon monoxide",
+          "gas_sensors": "Gas",
+          "heat_sensors": "Heat"
         },
         "data_description": {
           "entry_sensors": "Usually the front door. Opening it starts the entry delay instead of an alarm.",
           "perimeter_sensors": "Raise an alarm at once.",
           "interior_sensors": "Only when nobody is at home, unless set otherwise under Sensors per mode.",
           "water_sensors": "Pick one sensor per device; several sensors of one device count once per alarm.",
-          "smoke_sensors": "Smoke detectors."
+          "smoke_sensors": "Smoke detectors.",
+          "carbon_monoxide_sensors": "Carbon monoxide detectors.",
+          "gas_sensors": "Gas detectors.",
+          "heat_sensors": "Heat detectors, for example in the kitchen. For a detector with smoke and heat, pick smoke only, else both raise an alarm."
         }
       },
       "modes": {
@@ -152,7 +158,7 @@
         }
       },
       "alarms": {
-        "title": "Water, smoke, faults and test mode",
+        "title": "Alarms, faults and test mode",
         "data": {
           "water_end": "Water alarm ends",
           "water_max_duration": "Water alarm lasts at most",
@@ -160,14 +166,23 @@
           "smoke_max_duration": "Smoke alarm lasts at most",
           "fault_delay": "Report a sensor that does not answer after",
           "outage_alarm_sensors": "Alarm when they stop answering",
-          "test_mode_duration": "Test mode switches itself off after"
+          "test_mode_duration": "Test mode switches itself off after",
+          "carbon_monoxide_end": "Carbon monoxide alarm ends",
+          "carbon_monoxide_max_duration": "Carbon monoxide alarm lasts at most",
+          "gas_end": "Gas alarm ends",
+          "gas_max_duration": "Gas alarm lasts at most",
+          "heat_end": "Heat alarm ends",
+          "heat_max_duration": "Heat alarm lasts at most"
         },
         "data_description": {
           "water_max_duration": "Only when it also ends on its own.",
           "smoke_max_duration": "Only when it also ends on its own.",
           "fault_delay": "Short outages, for example during a restart, are not reported.",
           "outage_alarm_sensors": "Doors, windows and motion sensors that raise a break-in alarm instead of a fault push when they stop answering while armed, after the time above. Not after a restart, and not when they were already gone when arming. If a hub fails, all its sensors stop answering.",
-          "test_mode_duration": "0 keeps it on until you switch it off, for example while trying House Alarm next to existing automations. Otherwise it switches itself off so it is not forgotten."
+          "test_mode_duration": "0 keeps it on until you switch it off, for example while trying House Alarm next to existing automations. Otherwise it switches itself off so it is not forgotten.",
+          "carbon_monoxide_max_duration": "Only when it also ends on its own.",
+          "gas_max_duration": "Only when it also ends on its own.",
+          "heat_max_duration": "Only when it also ends on its own."
         }
       },
       "push": {
@@ -181,13 +196,25 @@
           "smoke_recipients": "Phones for smoke alarms",
           "smoke_acknowledgers": "May acknowledge smoke alarms",
           "confirmation": "Ask Android phones for a delivery receipt",
-          "confirmation_timeout": "Send again without a receipt after"
+          "confirmation_timeout": "Send again without a receipt after",
+          "carbon_monoxide_recipients": "Phones for carbon monoxide alarms",
+          "carbon_monoxide_acknowledgers": "May acknowledge carbon monoxide alarms",
+          "gas_recipients": "Phones for gas alarms",
+          "gas_acknowledgers": "May acknowledge gas alarms",
+          "heat_recipients": "Phones for heat alarms",
+          "heat_acknowledgers": "May acknowledge heat alarms"
         },
         "data_description": {
           "intrusion_acknowledgers": "Empty: every phone that gets the alarm.",
           "water_acknowledgers": "Empty: every phone that gets the alarm.",
           "smoke_acknowledgers": "Empty: every phone that gets the alarm.",
-          "confirmation": "An alarm push without a receipt is sent again, at most twice. iPhones send no receipts and are left out."
+          "confirmation": "An alarm push without a receipt is sent again, at most twice. iPhones send no receipts and are left out.",
+          "carbon_monoxide_recipients": "Empty: the phones for smoke alarms, else the ones for break-in alarms, and who may acknowledge there.",
+          "carbon_monoxide_acknowledgers": "Empty: every phone that gets the alarm.",
+          "gas_recipients": "Empty: the phones for smoke alarms, else the ones for break-in alarms, and who may acknowledge there.",
+          "gas_acknowledgers": "Empty: every phone that gets the alarm.",
+          "heat_recipients": "Empty: the phones for smoke alarms, else the ones for break-in alarms, and who may acknowledge there.",
+          "heat_acknowledgers": "Empty: every phone that gets the alarm."
         }
       },
       "siren": {
@@ -203,13 +230,23 @@
           "smoke_siren": "Siren for smoke alarms",
           "intrusion_script": "Script for break-in alarms",
           "water_script": "Script for water alarms",
-          "smoke_script": "Script for smoke alarms"
+          "smoke_script": "Script for smoke alarms",
+          "carbon_monoxide_siren_duration": "Siren duration for carbon monoxide",
+          "carbon_monoxide_siren": "Siren for carbon monoxide alarms",
+          "carbon_monoxide_script": "Script for carbon monoxide alarms",
+          "gas_siren_duration": "Siren duration for gas",
+          "gas_siren": "Siren for gas alarms",
+          "gas_script": "Script for gas alarms",
+          "heat_siren_duration": "Siren duration for heat",
+          "heat_siren": "Siren for heat alarms",
+          "heat_script": "Script for heat alarms"
         },
         "data_description": {
           "siren_tone": "Only if the siren has tones.",
           "siren_volume": "Only if the siren can set its volume.",
           "intrusion_siren_duration": "Whether break-in alarms use the siren is switched per mode with the siren switches. A test alarm with siren runs for 15 seconds.",
-          "intrusion_script": "Started when the alarm goes off, with the alarm's data as variables (incident, kind, mode, test, entity_id, sensor, room, sensors, people, started). It can stop when the alarm binary sensor turns off."
+          "intrusion_script": "Started when the alarm goes off, with the alarm's data as variables (incident, kind, mode, test, entity_id, sensor, room, sensors, people, started). It can stop when the alarm binary sensor turns off.",
+          "gas_script": "Nothing should be switched when gas leaks, not even a light: a spark is enough."
         }
       },
       "texts": {
@@ -223,7 +260,13 @@
           "water_title": "Water: title",
           "water_message": "Water: text",
           "smoke_title": "Smoke: title",
-          "smoke_message": "Smoke: text"
+          "smoke_message": "Smoke: text",
+          "carbon_monoxide_title": "Carbon monoxide: title",
+          "carbon_monoxide_message": "Carbon monoxide: text",
+          "gas_title": "Gas: title",
+          "gas_message": "Gas: text",
+          "heat_title": "Heat: title",
+          "heat_message": "Heat: text"
         }
       },
       "code": {
@@ -261,7 +304,10 @@
         "intrusion_home": "Break-in, someone at home",
         "intrusion_away": "Break-in, nobody at home",
         "water": "Water",
-        "smoke": "Smoke"
+        "smoke": "Smoke",
+        "carbon_monoxide": "Carbon monoxide",
+        "gas": "Gas",
+        "heat": "Heat"
       }
     }
   },
@@ -286,6 +332,15 @@
             "name": "Sensors"
           }
         }
+      },
+      "carbon_monoxide_alarm": {
+        "name": "Carbon monoxide alarm"
+      },
+      "gas_alarm": {
+        "name": "Gas alarm"
+      },
+      "heat_alarm": {
+        "name": "Heat alarm"
       }
     },
     "event": {
@@ -297,6 +352,9 @@
               "intrusion": "Intrusion",
               "water": "Water",
               "smoke": "Smoke",
+              "carbon_monoxide": "Carbon monoxide",
+              "gas": "Gas",
+              "heat": "Heat",
               "unconfirmed": "Not confirmed",
               "test": "Test",
               "acknowledged": "Acknowledged",
@@ -367,6 +425,10 @@
     "default_code": {
       "title": "A default code bypasses the House Alarm code",
       "description": "{entity_id} has a default code in its entity settings. Home Assistant fills it in whenever disarming comes without a code, so anyone can disarm without knowing the code. Remove the default code in the entity settings of the panel."
+    },
+    "no_phone": {
+      "title": "House Alarm reaches no phone",
+      "description": "No phone gets these alarms: {kinds}. Open the House Alarm options, *Push notifications*, and pick phones for them or for smoke alarms."
     }
   },
   "exceptions": {

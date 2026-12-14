@@ -18,6 +18,7 @@ from .const import DOMAIN
 from .missing import ISSUE_MISSING
 from .runtime import (
     ISSUE_DEFAULT_CODE,
+    ISSUE_NO_PHONE,
     ISSUE_TEST_MODE,
     HouseAlarm,
     async_remove_store,
@@ -67,5 +68,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: HouseAlarmConfigEntry) 
 async def async_remove_entry(hass: HomeAssistant, entry: HouseAlarmConfigEntry) -> None:
     """Delete the stored state and the repair issues."""
     await async_remove_store(hass, entry.entry_id)
-    for issue_id in (ISSUE_MISSING, ISSUE_DEFAULT_CODE, ISSUE_TEST_MODE):
+    for issue_id in (ISSUE_MISSING, ISSUE_DEFAULT_CODE, ISSUE_NO_PHONE, ISSUE_TEST_MODE):
         ir.async_delete_issue(hass, DOMAIN, issue_id)

@@ -5,7 +5,7 @@ options hold everything, like the core helpers do.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import time
 from typing import Any
 
@@ -45,6 +45,7 @@ from .const import (
     ACKNOWLEDGERS,
     CONF_AWAY_ENTRY_DELAY,
     CONF_AWAY_EXIT_DELAY,
+    CONF_CARBON_MONOXIDE_SENSORS,
     CONF_CODE_FORMAT,
     CONF_CODE_HASH,
     CONF_CONFIRMATION,
@@ -53,6 +54,8 @@ from .const import (
     CONF_COUNT,
     CONF_ENTRY_SENSORS,
     CONF_FAULT_DELAY,
+    CONF_GAS_SENSORS,
+    CONF_HEAT_SENSORS,
     CONF_HOME_ENTRY_DELAY,
     CONF_HOME_EXIT_DELAY,
     CONF_HOME_SSIDS,
@@ -66,33 +69,31 @@ from .const import (
     CONF_PRESENCE_SOURCES,
     CONF_SENSOR_MODES,
     CONF_SENSORS,
-    CONF_SMOKE_END,
-    CONF_SMOKE_MAX_DURATION,
     CONF_SIREN,
     CONF_SIREN_TONE,
     CONF_SIREN_VOLUME,
     CONF_SMOKE_SENSORS,
-    CONF_SMOKE_SIREN,
     CONF_STRICT_UNLOCK,
     CONF_TEST_MODE_DURATION,
-    CONF_WATER_END,
-    CONF_WATER_MAX_DURATION,
     CONF_WATER_SENSORS,
-    CONF_WATER_SIREN,
     CONF_WINDOW,
     DEFAULT_OPTIONS,
     DOMAIN,
+    ENDS,
+    HAZARDS,
     MAX_CONFIRM_GROUPS,
+    MAX_DURATIONS,
     NOT_ARMED,
     RECIPIENTS,
     ROLE_OPTIONS,
     SCRIPTS,
+    SIRENS,
     SIREN_DURATIONS,
     TEXT_KEYS,
     TITLE,
 )
 from .engine import ROLE_KIND, ROLE_MODES, EndPolicy, Kind, Role
-from .helpers import option, resolve, sensor_modes, stored_id, stored_ids
+from .helpers import kinds, option, resolve, sensor_modes, stored_id, stored_ids
 from .texts import text
 
 # Options that hold one entity or a list of them.
@@ -110,13 +111,11 @@ NUMBERS = (
     CONF_AWAY_ENTRY_DELAY,
     CONF_FAULT_DELAY,
     CONF_TEST_MODE_DURATION,
-    CONF_WATER_MAX_DURATION,
-    CONF_SMOKE_MAX_DURATION,
     CONF_CONFIRMATION_TIMEOUT,
     CONF_SIREN_VOLUME,
+    *MAX_DURATIONS.values(),
     *SIREN_DURATIONS.values(),
 )
-TEXT_OPTIONS = tuple(f"{key}_{part}" for key in TEXT_KEYS for part in ("title", "message"))
 CONF_CODE = "code"
 CONF_REMOVE_CODE = "remove_code"
 GROUP_KEYS = tuple(f"group_{number}" for number in range(1, MAX_CONFIRM_GROUPS + 1))
@@ -192,6 +191,11 @@ SENSORS_SCHEMA = vol.Schema(
             "binary_sensor", ["moisture", "safety"]
         ),
         vol.Optional(CONF_SMOKE_SENSORS, default=[]): _entities("binary_sensor", ["smoke"]),
+        vol.Optional(CONF_CARBON_MONOXIDE_SENSORS, default=[]): _entities(
+            "binary_sensor", ["carbon_monoxide"]
+        ),
+        vol.Optional(CONF_GAS_SENSORS, default=[]): _entities("binary_sensor", ["gas"]),
+        vol.Optional(CONF_HEAT_SENSORS, default=[]): _entities("binary_sensor", ["heat"]),
     }
 )
 
@@ -232,18 +236,16 @@ def _pick(entity_ids: list[str]) -> EntitySelector:
     return EntitySelector(EntitySelectorConfig(include_entities=entity_ids, multiple=True))
 
 
-def _alarms_schema(intrusion: list[str]) -> vol.Schema:
-    return vol.Schema(
-        {
-            vol.Required(CONF_WATER_END): _end_policy(),
-            vol.Required(CONF_WATER_MAX_DURATION): _number(240, "min", 1),
-            vol.Required(CONF_SMOKE_END): _end_policy(),
-            vol.Required(CONF_SMOKE_MAX_DURATION): _number(240, "min", 1),
-            vol.Required(CONF_FAULT_DELAY): _number(60, "min", 1),
-            vol.Optional(CONF_OUTAGE_ALARM, default=[]): _pick(intrusion),
-            vol.Required(CONF_TEST_MODE_DURATION): _number(480, "min"),
-        }
-    )
+def _alarms_schema(used: list[Kind], intrusion: list[str]) -> vol.Schema:
+    fields: dict[vol.Marker, Any] = {}
+    for kind in used:
+        if kind in HAZARDS:
+            fields[vol.Required(ENDS[kind])] = _end_policy()
+            fields[vol.Required(MAX_DURATIONS[kind])] = _number(240, "min", 1)
+    fields[vol.Required(CONF_FAULT_DELAY)] = _number(60, "min", 1)
+    fields[vol.Optional(CONF_OUTAGE_ALARM, default=[])] = _pick(intrusion)
+    fields[vol.Required(CONF_TEST_MODE_DURATION)] = _number(480, "min")
+    return vol.Schema(fields)
 
 
 def _confirm_schema(intrusion: list[str]) -> vol.Schema:
@@ -278,27 +280,34 @@ def _check_groups(
 
 PHONES = DeviceSelector(DeviceSelectorConfig(integration="mobile_app", multiple=True))
 
-_PUSH_FIELDS: dict[vol.Marker, Any] = {
-    vol.Optional(key, default=[]): PHONES
-    for kind in Kind
-    for key in (RECIPIENTS[kind], ACKNOWLEDGERS[kind])
-}
-PUSH_SCHEMA = vol.Schema(
-    {
-        **_PUSH_FIELDS,
-        vol.Required(CONF_CONFIRMATION): BooleanSelector(),
-        vol.Required(CONF_CONFIRMATION_TIMEOUT): _number(600, "s", 15),
-    }
-)
 
-TEXTS_SCHEMA = vol.Schema(
-    {
-        vol.Optional(key): TextSelector(
-            TextSelectorConfig(multiline=key.endswith("_message"))
-        )
-        for key in TEXT_OPTIONS
+def _push_schema(used: list[Kind]) -> vol.Schema:
+    fields: dict[vol.Marker, Any] = {
+        vol.Optional(key, default=[]): PHONES
+        for kind in used
+        for key in (RECIPIENTS[kind], ACKNOWLEDGERS[kind])
     }
-)
+    fields[vol.Required(CONF_CONFIRMATION)] = BooleanSelector()
+    fields[vol.Required(CONF_CONFIRMATION_TIMEOUT)] = _number(600, "s", 15)
+    return vol.Schema(fields)
+
+
+def _text_options(used: Iterable[Kind]) -> list[str]:
+    return [
+        f"{key}_{part}" for kind in used for key in TEXT_KEYS[kind] for part in ("title", "message")
+    ]
+
+
+def _texts_schema(used: list[Kind]) -> vol.Schema:
+    return vol.Schema(
+        {
+            vol.Optional(key): TextSelector(
+                TextSelectorConfig(multiline=key.endswith("_message"))
+            )
+            for key in _text_options(used)
+        }
+    )
+
 
 CODE_SCHEMA = vol.Schema(
     {
@@ -308,7 +317,7 @@ CODE_SCHEMA = vol.Schema(
 )
 
 
-def _siren_schema(tones: list[SelectOptionDict]) -> vol.Schema:
+def _siren_schema(used: list[Kind], tones: list[SelectOptionDict]) -> vol.Schema:
     fields: dict[vol.Marker, Any] = {
         vol.Optional(CONF_SIREN): EntitySelector(EntitySelectorConfig(domain="siren")),
         vol.Optional(CONF_SIREN_TONE): SelectSelector(
@@ -318,11 +327,12 @@ def _siren_schema(tones: list[SelectOptionDict]) -> vol.Schema:
         ),
         vol.Optional(CONF_SIREN_VOLUME): _number(100, "%"),
     }
-    for kind in Kind:
+    for kind in used:
         fields[vol.Required(SIREN_DURATIONS[kind])] = _number(3600, "s", 1)
-    fields[vol.Required(CONF_WATER_SIREN)] = BooleanSelector()
-    fields[vol.Required(CONF_SMOKE_SIREN)] = BooleanSelector()
-    for kind in Kind:
+    for kind in used:
+        if kind in HAZARDS:
+            fields[vol.Required(SIRENS[kind])] = BooleanSelector()
+    for kind in used:
         fields[vol.Optional(SCRIPTS[kind])] = EntitySelector(
             EntitySelectorConfig(domain="script")
         )
@@ -400,7 +410,7 @@ def _to_form(hass: HomeAssistant, options: Mapping[str, Any]) -> dict[str, Any]:
     for key in SINGLE_ENTITY:
         if shown.get(key):
             shown[key] = resolve(registry, shown[key])
-    for key in TEXT_OPTIONS:
+    for key in _text_options(Kind):
         shown.setdefault(key, text(hass, key))
     for key in ENTITY_LISTS:
         shown[key] = [
@@ -571,14 +581,15 @@ class HouseAlarmOptionsFlow(OptionsFlowWithReload):
     async def async_step_alarms(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """How water and smoke alarms end, faults and test mode."""
-        return self._step("alarms", _alarms_schema(self._intrusion_entities()), user_input)
+        """How the alarms end that are always armed, faults and test mode."""
+        schema = _alarms_schema(self._kinds(), self._intrusion_entities())
+        return self._step("alarms", schema, user_input)
 
     async def async_step_push(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Which phones get which alarms and may acknowledge them."""
-        return self._step("push", PUSH_SCHEMA, user_input, _check_push)
+        return self._step("push", _push_schema(self._kinds()), user_input, _check_push)
 
     async def async_step_siren(
         self, user_input: dict[str, Any] | None = None
@@ -591,13 +602,13 @@ class HouseAlarmOptionsFlow(OptionsFlowWithReload):
             if tone and tones is not None and tone not in [t["value"] for t in tones]:
                 errors = {CONF_SIREN_TONE: "unknown_tone"}
             else:
-                return self._save(_siren_schema([]), user_input)
+                return self._save(_siren_schema(self._kinds(), []), user_input)
             siren = user_input.get(CONF_SIREN)
             suggested: Mapping[str, Any] = user_input
         else:
             suggested = _to_form(self.hass, self.config_entry.options)
             siren = suggested.get(CONF_SIREN)
-        schema = _siren_schema(_tones(self.hass, siren) or [])
+        schema = _siren_schema(self._kinds(), _tones(self.hass, siren) or [])
         return self.async_show_form(
             step_id="siren",
             data_schema=self.add_suggested_values_to_schema(schema, suggested),
@@ -616,7 +627,8 @@ class HouseAlarmOptionsFlow(OptionsFlowWithReload):
             }
         # Shown as they are in the description.
         placeholders = {key: f"{{{key}}}" for key in ("room", "sensor", "time", "people")}
-        return self._step("texts", TEXTS_SCHEMA, user_input, placeholders=placeholders)
+        schema = _texts_schema(self._kinds())
+        return self._step("texts", schema, user_input, placeholders=placeholders)
 
     async def async_step_code(
         self, user_input: dict[str, Any] | None = None
@@ -647,6 +659,9 @@ class HouseAlarmOptionsFlow(OptionsFlowWithReload):
             errors=errors,
             description_placeholders={"min_length": str(MIN_LENGTH)},
         )
+
+    def _kinds(self) -> list[Kind]:
+        return kinds(self.config_entry.options)
 
     def _intrusion_entities(self) -> list[str]:
         registry = er.async_get(self.hass)

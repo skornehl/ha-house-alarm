@@ -13,15 +13,15 @@ An alarm system for Home Assistant that is armed by the door lock.
 - **Lock the door** and it arms; **unlock it** and it disarms.
 - **Someone at home**: a silent alarm (push only). **Nobody at home**: a loud
   alarm (push and siren).
-- **Water and smoke** sensors are always armed and share the push, siren and
-  acknowledge logic.
+- **Water, smoke, carbon monoxide, gas and heat** are always armed and share
+  the push, siren and acknowledge logic.
 - The alarm push stays on the phone and comes back when it is swiped away. Its
   **Alarm off** button acknowledges the alarm (siren off, push gone) but never
   disarms the house.
 
 House Alarm works on entities you already have (a lock, persons, door and
-window contacts, water and smoke sensors, a siren, phones with the companion
-app) and adds no hardware of its own.
+window contacts, water, smoke and other detectors, a siren, phones with the
+companion app) and adds no hardware of its own.
 
 ## Use cases
 
@@ -45,7 +45,7 @@ app) and adds no hardware of its own.
 | Motion inside | Alarm, only when armed *away* or on *vacation* (see *Sensors per mode*) |
 | Door unlocked during an alarm | The alarm stays on; the push says the door was unlocked |
 | **Alarm off** on the push | Acknowledged: siren off, push gone, still armed |
-| Water or smoke detected | Alarm, armed or not |
+| Water, smoke, carbon monoxide, gas or heat detected | Alarm, armed or not |
 
 - Doors and windows that are open when the door is locked are named in a push
   and left out until they close. So is a sensor that is added while armed.
@@ -103,7 +103,8 @@ within a time, for example two motion sensors within a minute.
 - Entry route and motion confirm each other with the entry delay; with a door
   or window in it the alarm goes off at once.
 - Once an alarm is on, sensors of a group join it without confirmation.
-- Only for doors, windows and motion, never for water and smoke.
+- Only for doors, windows and motion, never for water, smoke and the other
+  detectors.
 
 ### Sensors that stop answering (optional)
 
@@ -147,6 +148,7 @@ Anything Home Assistant shows as one of these:
 | Doors, windows, motion | `binary_sensor` |
 | Water | `binary_sensor` with device class `moisture` or `safety` |
 | Smoke | `binary_sensor` with device class `smoke` |
+| Carbon monoxide, gas, heat | `binary_sensor` with device class `carbon_monoxide`, `gas`, `heat` |
 | Siren | `siren` (tone, duration and volume are used when it supports them) |
 | Phones | Devices of the **Mobile App** integration (Home Assistant companion app, Android or iOS) |
 
@@ -190,8 +192,8 @@ the integration.
 
 ### Sensors
 
-Entry route, doors and windows, inside (motion), water and smoke. A sensor can
-be in one list only.
+Entry route, doors and windows, inside (motion), water, smoke, carbon
+monoxide, gas and heat. A sensor can be in one list only.
 
 ### Sensors per mode
 
@@ -204,12 +206,29 @@ list (*Inside* only away and on vacation).
 Up to three groups: the sensors, how many devices have to detect (2 or more)
 and within how many seconds. A sensor can be in one group only.
 
-### Water, smoke, faults and test mode
+### Carbon monoxide, gas and heat
+
+Each is a kind of its own, because what to do differs: carbon monoxide means
+out into fresh air, gas means no flames and no switches, heat may be a fire.
+So each has its own text, script, phones, siren and end.
+
+- Their settings and the binary sensor only show up once a sensor is picked.
+- **No phones picked** for them: the phones for smoke alarms are used, and who
+  may acknowledge there; without those the ones for break-in alarms. The same
+  when the picked phones no longer exist. If there is none at all, a repair
+  issue says so.
+- Only the button ends them, unless the options say otherwise. Siren on, 900 s.
+- A script for gas alarms should not switch anything, not even a light.
+- Once no sensor of a kind is picked any more, its binary sensor is removed;
+  its settings are kept for the next one.
+
+### Alarms, faults and test mode
 
 | Option | Default | Meaning |
 |---|---|---|
 | Water alarm ends | only with the button | Or also on its own when no sensor detects any more |
 | Smoke alarm ends | also on its own | Or only with the button |
+| Carbon monoxide, gas, heat alarm ends | only with the button | Or also on its own |
 | Lasts at most | 15 min | For alarms that also end on their own |
 | Report a sensor that does not answer after | 5 min | Short outages are not reported |
 | Alarm when they stop answering | – | Doors, windows and motion sensors that raise an alarm instead of a fault (see *How it decides*) |
@@ -219,7 +238,7 @@ and within how many seconds. A sensor can be in one group only.
 
 | Option | Default | Meaning |
 |---|---|---|
-| Phones per kind | – | Who gets break-in, water and smoke alarms |
+| Phones per kind | – | Who gets break-in, water, smoke and the other alarms |
 | May acknowledge, per kind | every phone that gets it | Who may press **Alarm off** |
 | Delivery receipts (Android) | off | A push without a receipt is sent again, at most twice |
 | Send again without a receipt after | 60 s | |
@@ -229,8 +248,8 @@ and within how many seconds. A sensor can be in one group only.
 | Option | Default | Meaning |
 |---|---|---|
 | Siren, tone, volume | – | Tone and volume only if the siren supports them |
-| Duration per kind | 180 s break-in and water, 900 s smoke | A siren without a duration is turned off by House Alarm, also after a restart |
-| Siren for water / smoke alarms | on | For break-in alarms, the siren switches decide per mode |
+| Duration per kind | 180 s break-in and water, 900 s the others | A siren without a duration is turned off by House Alarm, also after a restart |
+| Siren per kind | on | For break-in alarms, the siren switches decide per mode |
 | Script per kind | – | Started when the alarm goes off (see *Hook scripts*) |
 
 With several alarms the siren runs until the time of the last one is over. A
@@ -239,8 +258,8 @@ test alarm leaves a siren alone that sounds for a real alarm.
 ### Push texts
 
 Title and text per kind (break-in with someone / nobody at home, water,
-smoke). Placeholders: `{room}`, `{sensor}`, `{time}`, `{people}`. A text left
-as it is follows the built-in English or German one.
+smoke and the other detectors). Placeholders: `{room}`, `{sensor}`, `{time}`,
+`{people}`. A text left as it is follows the built-in English or German one.
 
 `{room}` is the area of the sensor, else the one of its device. `{sensor}` is
 the device name, else the entity name.
@@ -290,18 +309,19 @@ One device, **House Alarm**:
 | Status | Like the panel plus `acknowledged` (armed again after **Alarm off**) and `standby` (door locked, someone at home outside the home window) |
 | Last trigger, Last alarm | Room and name of the sensor, and when |
 | Alarm, Intrusion alarm, Water alarm, Smoke alarm | On while such an alarm is active (test alarms included) |
+| Carbon monoxide alarm, Gas alarm, Heat alarm | The same, only with such a sensor picked |
 | Open doors and windows | On while one is open; attribute `sensors` |
 | Siren when someone / nobody is at home | Whether a break-in alarm uses the siren in that mode (default off / on); also for night / vacation |
 | Test mode | No siren, pushes marked as test; switches itself off unless its duration is 0 |
 | Test alarm | A test break-in alarm without siren |
-| Alarm (event) | `intrusion`, `water`, `smoke`, `unconfirmed`, `test`, `acknowledged`, `ended` |
+| Alarm (event) | `intrusion`, `water`, `smoke`, `carbon_monoxide`, `gas`, `heat`, `unconfirmed`, `test`, `acknowledged`, `ended` |
 
 ## Actions
 
 | Action | Fields | What it does |
 |---|---|---|
 | `house_alarm.acknowledge` | `code` (if one is set) | Acknowledges every active alarm |
-| `house_alarm.test_alarm` | `kind`: `intrusion_home`, `intrusion_away`, `water`, `smoke`; `siren` (default off) | A test alarm: push marked as test, hook script, and with `siren` 15 s of siren. The alarm state does not change |
+| `house_alarm.test_alarm` | `kind`: `intrusion_home`, `intrusion_away`, `water`, `smoke`, `carbon_monoxide`, `gas`, `heat`; `siren` (default off) | A test alarm: push marked as test, hook script, and with `siren` 15 s of siren. The alarm state does not change |
 
 ## Events
 
@@ -383,11 +403,11 @@ of Home Assistant, and House Alarm cannot follow them any more. Without the
 lock, locking no longer arms and unlocking no longer disarms.
 
 - A repair issue names what is missing until it is picked again in the options.
-- One push, a minute after the last deletion: water and smoke sensors to the
-  phones of their kind, the lock, the other sensors, persons, presence sources
-  and the siren to the ones of break-in alarms. It comes again only when
-  something new is missing, and then names everything. A missing script is in
-  the repair issue and the log only.
+- One push, a minute after the last deletion: water, smoke and the other
+  detectors to the phones of their kind, the lock, the other sensors, persons,
+  presence sources and the siren to the ones of break-in alarms. It comes again
+  only when something new is missing, and then names everything. A missing
+  script is in the repair issue and the log only.
 - Until then a missing person counts as away, and a missing sensor as not
   answering: it raises no alarm and is named when arming.
 - `house_alarm_fault` with the reason `missing` and a warning in the log.
@@ -419,6 +439,11 @@ lock, locking no longer arms and unlocking no longer disarms.
 - House Alarm cannot tell a jammed or stolen sensor from a hub that fails: with
   **Alarm when they stop answering** a hub outage longer than the fault delay
   raises an alarm. An outage that started before a restart is only a fault.
+- House Alarm passes on what detectors report. It does not replace their own
+  sounder: without power, network or Home Assistant only that one is left.
+- A detector for smoke and heat in one device raises two alarms when both of
+  its sensors are picked: pick smoke only. Smoke and carbon monoxide are two
+  alarms on purpose.
 - One siren. One House Alarm per Home Assistant.
 - Push texts follow the language of Home Assistant, English or German.
 
@@ -431,6 +456,7 @@ lock, locking no longer arms and unlocking no longer disarms.
 | A sensor or the lock does not answer | After the fault delay (a jammed lock at once): a warning in the log, a push and `house_alarm_fault`; an info line when it is back. The alarm keeps working |
 | Push "Missing in Home Assistant", repair issue "misses entities" | Pick the entity again in the options, for example after moving a device to another integration (see *When an entity is deleted*) |
 | Siren silent | Test mode is off and the siren switch of the mode is on. A tone the siren rejects is left out (see the log) |
+| Repair issue "reaches no phone" | Pick phones for carbon monoxide, gas or heat, or for smoke |
 | Anything else | Download the diagnostics (House Alarm → ⋮ → Download diagnostics). They leave out the code, texts, Wi-Fi names, people and phones |
 
 ## Removal

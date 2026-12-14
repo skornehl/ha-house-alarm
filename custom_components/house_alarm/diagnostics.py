@@ -25,7 +25,12 @@ COUNTED = {CONF_PERSONS, CONF_PRESENCE_SOURCES, *RECIPIENTS.values(), *ACKNOWLED
 TO_REDACT = {
     CONF_CODE_HASH,
     CONF_HOME_SSIDS,
-    *(f"{key}_{part}" for key in TEXT_KEYS for part in ("title", "message")),
+    *(
+        f"{key}_{part}"
+        for keys in TEXT_KEYS.values()
+        for key in keys
+        for part in ("title", "message")
+    ),
 }
 
 

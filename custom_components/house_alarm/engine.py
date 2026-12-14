@@ -14,8 +14,8 @@ and "away" and do not follow presence. Every sensor counts in the modes of its
 role unless the options say otherwise.
 A sensor can raise an alarm when it stops answering while armed, and sensors of
 a confirmation group only raise one together.
-Water and smoke are always armed and share the push, siren and acknowledge
-logic.
+Water, smoke, carbon monoxide, gas and heat are always armed and share the
+push, siren and acknowledge logic.
 """
 from __future__ import annotations
 
@@ -35,6 +35,9 @@ class Kind(StrEnum):
     INTRUSION = "intrusion"
     WATER = "water"
     SMOKE = "smoke"
+    CARBON_MONOXIDE = "carbon_monoxide"
+    GAS = "gas"
+    HEAT = "heat"
 
 
 class Role(StrEnum):
@@ -48,6 +51,9 @@ class Role(StrEnum):
     INTERIOR = "interior"
     WATER = "water"
     SMOKE = "smoke"
+    CARBON_MONOXIDE = "carbon_monoxide"
+    GAS = "gas"
+    HEAT = "heat"
 
 
 ROLE_KIND: Mapping[Role, Kind] = {
@@ -56,6 +62,9 @@ ROLE_KIND: Mapping[Role, Kind] = {
     Role.INTERIOR: Kind.INTRUSION,
     Role.WATER: Kind.WATER,
     Role.SMOKE: Kind.SMOKE,
+    Role.CARBON_MONOXIDE: Kind.CARBON_MONOXIDE,
+    Role.GAS: Kind.GAS,
+    Role.HEAT: Kind.HEAT,
 }
 
 
@@ -165,7 +174,7 @@ class KindSettings:
 
     end_policy: EndPolicy = EndPolicy.BUTTON
     max_duration: timedelta = timedelta(minutes=15)
-    # Water and smoke only; intrusion uses the siren switch of its mode.
+    # Not for intrusion, which uses the siren switch of its mode.
     siren: bool = True
 
 
@@ -618,7 +627,7 @@ class Engine:
         return []
 
     def disarm(self, now: datetime) -> list[Effect]:
-        """Disarm (code checked by the caller); water and smoke stay armed."""
+        """Disarm (code checked by the caller); only for intrusion."""
         return self._disarm()
 
     def trigger(self, now: datetime) -> list[Effect]:
@@ -1056,7 +1065,7 @@ class Engine:
             self._clear_fault(sensor)
         return effects
 
-    # Water and smoke
+    # Water, smoke, carbon monoxide, gas and heat
 
     def _raise_hazard(self, kind: Kind, sensor: str, now: datetime) -> list[Effect]:
         if self.active(kind) is not None:
@@ -1184,7 +1193,7 @@ class Engine:
     def _fault_relevant(self, entity: str) -> bool:
         role = self._config.sensors.get(entity)
         if role is None or ROLE_KIND[role] is not Kind.INTRUSION:
-            # The lock, water and smoke always count.
+            # The lock and what is always armed always count.
             return True
         return self.status is not Status.DISARMED and entity in self._counting(self.mode)
 

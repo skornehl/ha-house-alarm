@@ -35,6 +35,7 @@ from .const import (
     CONF_PRESENCE_SOURCES,
     CONF_SIREN,
     DOMAIN,
+    LATER_KINDS,
     ROLE_OPTIONS,
     SCRIPTS,
 )
@@ -55,6 +56,7 @@ from .helpers import (
     engine_config,
     is_present,
     is_unloaded,
+    kinds,
     lock_state,
     option,
     resolve,
@@ -72,6 +74,7 @@ _LOGGER = logging.getLogger(__name__)
 
 STORAGE_VERSION = 1
 ISSUE_TEST_MODE = "test_mode"
+ISSUE_NO_PHONE = "no_phone"
 ISSUE_DEFAULT_CODE = "default_code"
 # Same issue, other text: test mode without an end.
 ISSUE_TEST_MODE_PERMANENT = "test_mode_permanent"
@@ -254,6 +257,7 @@ class HouseAlarm:
         )
         self._handle(effects)
         self.missing.async_update(missing, now)
+        self._update_no_phone_issue()
 
     @callback
     def async_stop(self) -> None:
@@ -582,4 +586,26 @@ class HouseAlarm:
             translation_placeholders=(
                 {"ends": dt_util.as_local(until).strftime("%H:%M")} if until else None
             ),
+        )
+
+    def _update_no_phone_issue(self) -> None:
+        """Tell when an alarm of one of the later kinds would reach nobody."""
+        unheard = [
+            kind
+            for kind in kinds(self.entry.options)
+            if kind in LATER_KINDS and not self.push.recipients(kind)
+        ]
+        if not unheard:
+            ir.async_delete_issue(self.hass, DOMAIN, ISSUE_NO_PHONE)
+            return
+        names = ", ".join(text(self.hass, f"kind_{kind.value}") for kind in unheard)
+        _LOGGER.warning("No phone gets these alarms: %s", names)
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            ISSUE_NO_PHONE,
+            is_fixable=False,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key=ISSUE_NO_PHONE,
+            translation_placeholders={"kinds": names},
         )

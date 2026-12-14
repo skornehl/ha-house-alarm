@@ -1828,3 +1828,87 @@ def test_group_of_three() -> None:
     assert isinstance(engine.set_sensor(WIN_A, OPEN, at(100))[0], SensorUnconfirmed)
     assert isinstance(engine.set_sensor(WIN_B, OPEN, at(105))[0], SensorUnconfirmed)
     raised(engine.set_sensor("binary_sensor.other", OPEN, at(110)))
+
+
+# A state that a newer version stored.
+
+
+def test_unknown_last_alarm_is_dropped() -> None:
+    engine = armed(Mode.AWAY)
+    engine.set_sensor(SMOKE_A, OPEN, at(100))
+    data = engine.as_dict()
+    data["last"]["kind"] = "earthquake"
+    data["siren_enabled"]["office"] = True
+    restored = Engine.from_dict(engine.config, data)
+    assert restored.unread == ["the last alarm", "siren switch office"]
+    assert restored.last is None
+    # The rest goes on as it was.
+    assert restored.status is Status.ARMED_AWAY
+    assert restored.incidents == engine.incidents
+    assert restored.siren_enabled == engine.siren_enabled
+
+
+def test_unknown_active_alarm_is_dropped() -> None:
+    engine = armed(Mode.AWAY)
+    engine.set_sensor(SMOKE_A, OPEN, at(100))
+    smoke = engine.active(Kind.SMOKE)
+    engine.set_sensor(WATER_A, OPEN, at(101))
+    data = engine.as_dict()
+    data["incidents"][1]["kind"] = "earthquake"
+    restored = Engine.from_dict(engine.config, data)
+    assert restored.unread == ["an active alarm"]
+    assert restored.status is Status.ARMED_AWAY
+    assert list(restored.incidents.values()) == [smoke]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"status": "armed_office"},
+        {"mode": "office"},
+        {"status": "armed_office", "mode": "office"},
+        {"status": None},
+        # An alarm was on, but it cannot be read.
+        {"status": "triggered"},
+    ],
+)
+def test_unknown_status_follows_the_lock_and_presence(changes: dict[str, object]) -> None:
+    engine = armed(Mode.HOME)
+    engine.set_test_mode(True, at(70))
+    data = {**engine.as_dict(), **changes}
+    restored = Engine.from_dict(engine.config, data)
+    assert restored.status is Status.DISARMED
+    assert restored.test_mode(at(80)) is True
+    # The start reports the locked door: armed again, what is open is named.
+    restored.set_sensor(WIN_A, OPEN, at(90))
+    assert restored.set_lock(LockState.LOCKED, at(90)) == [ArmingWarning((WIN_A,), ())]
+    assert restored.status is Status.ARMED_HOME
+    # An unlocked door leaves it disarmed.
+    restored = Engine.from_dict(engine.config, data)
+    assert restored.set_lock(LockState.UNLOCKED, at(90)) == []
+    assert restored.status is Status.DISARMED
+
+
+def test_unknown_status_during_an_alarm_that_is_known() -> None:
+    engine = armed(Mode.AWAY)
+    incident = raised(engine.set_sensor(WIN_A, OPEN, at(100)))
+    data = {**engine.as_dict(), "status": "shouting", "mode": "office"}
+    restored = Engine.from_dict(engine.config, data)
+    assert restored.status is Status.TRIGGERED
+    assert restored.mode is Mode.AWAY
+    restored.acknowledge(incident.id, None, at(110))
+    assert restored.status is Status.ARMED_AWAY
+
+
+def test_unknown_lock_and_sensor_states_are_not_known() -> None:
+    engine = armed(Mode.AWAY)
+    data = engine.as_dict()
+    data["lock"] = "melted"
+    data["lock_position"] = "ajar"
+    data["sensors"][WIN_A] = "tilted"
+    restored = Engine.from_dict(engine.config, data)
+    assert restored.unread == ["lock state melted", "lock state ajar", "sensor state tilted"]
+    assert restored.status is Status.ARMED_AWAY
+    assert restored.lock is None
+    assert WIN_A not in restored.sensors
+

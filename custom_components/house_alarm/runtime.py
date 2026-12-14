@@ -164,6 +164,11 @@ class HouseAlarm:
         """Restore the state from the Store."""
         data = await self._store.async_load() or {}
         self.house.load(data)
+        if unread := self.house.unread:
+            _LOGGER.warning(
+                "Part of the stored state was not read, a newer version may have written it: %s",
+                ", ".join(unread),
+            )
         self._known = dict(data.get("known", {}))
         self._names = dict(data.get("names", {}))
         self.missing.load(data.get("missing", {}))

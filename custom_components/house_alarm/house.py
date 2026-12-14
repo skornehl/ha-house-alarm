@@ -48,6 +48,8 @@ class House:
     ) -> None:
         """Start with everything disarmed."""
         self._new_token = token_factory
+        # What of the stored state could not be read, for the log.
+        self.unread: list[str] = []
         self.main = Engine(config, token_factory=token_factory)
         self.partitions: dict[str, Engine] = {MAIN: self.main} | {
             key: Engine(other, token_factory=token_factory, test_mode_of=self.test_mode)
@@ -284,6 +286,7 @@ class House:
                     token_factory=self._new_token,
                     test_mode_of=None if key == MAIN else self.test_mode,
                 )
+                self.unread += engine.unread
             elif key != MAIN:
                 engine.anyone_home = self.main.anyone_home
             self.partitions[key] = engine

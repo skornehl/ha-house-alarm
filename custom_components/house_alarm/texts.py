@@ -43,6 +43,14 @@ TEXTS: Mapping[str, Mapping[str, str]] = {
         "fault_title": "⚠️ Fault: {sensor}",
         "fault_unavailable": "{sensor} ({room}) has not answered for {minutes} min.",
         "fault_jammed": "{sensor} is jammed.",
+        "missing_title": "⚠️ Missing in Home Assistant",
+        "missing_message": "No longer in Home Assistant: {names}.",
+        "missing_lock": (
+            "Without the lock, locking the door no longer arms and unlocking no longer "
+            "disarms the alarm, use the panel."
+        ),
+        "missing_sensors": "Missing sensors raise no alarm.",
+        "missing_fix": "Pick them again in the options of House Alarm.",
         "code_title": "🔐 Wrong code",
         "code_message": "The alarm code was wrong 3 times; it is locked for {minutes} min.",
     },
@@ -81,6 +89,14 @@ TEXTS: Mapping[str, Mapping[str, str]] = {
         "fault_title": "⚠️ Störung: {sensor}",
         "fault_unavailable": "{sensor} ({room}) antwortet seit {minutes} min nicht.",
         "fault_jammed": "{sensor} ist blockiert.",
+        "missing_title": "⚠️ Fehlt in Home Assistant",
+        "missing_message": "Nicht mehr in Home Assistant: {names}.",
+        "missing_lock": (
+            "Ohne das Schloss schärft Abschließen nicht mehr und Aufschließen entschärft "
+            "nicht mehr, nutze das Panel."
+        ),
+        "missing_sensors": "Fehlende Melder lösen keinen Alarm aus.",
+        "missing_fix": "In den Optionen von House Alarm neu auswählen.",
         "code_title": "🔐 Falscher Code",
         "code_message": "Der Alarmcode war 3-mal falsch; er ist für {minutes} min gesperrt.",
     },

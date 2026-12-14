@@ -391,6 +391,8 @@ class Engine:
         self.held = False
         # The home window the next change was planned for.
         self._window: tuple[time, time] | None = None
+        # No longer in Home Assistant; told apart from the faults.
+        self._missing: set[str] = set()
 
     # Views
 
@@ -613,6 +615,18 @@ class Engine:
     def update_config(self, config: EngineConfig) -> None:
         """Take over what is only known once Home Assistant has started."""
         self._config = config
+
+    def set_missing(self, entity: str) -> None:
+        """The lock or a sensor no longer exists: it does not answer any more.
+
+        Not a new state from outside, so nothing is raised, armed or ended.
+        """
+        if entity == self._config.lock:
+            self.lock = LockState.UNAVAILABLE
+        else:
+            self.sensors[entity] = SensorState.UNAVAILABLE
+        self._clear_fault(entity)
+        self._missing.add(entity)
 
     def apply_sensor_modes(self, now: datetime) -> list[Effect]:
         """Treat sensors that count since a change of the options like a switch of the mode."""
@@ -1030,7 +1044,7 @@ class Engine:
         return self.status is not Status.DISARMED and entity in self._counting(self.mode)
 
     def _start_fault(self, entity: str, now: datetime) -> None:
-        if entity not in self._faults:
+        if entity not in self._faults | self._missing:
             self._deadlines[_FAULT + entity] = now + self._config.fault_delay
 
     def _report_fault(self, entity: str, reason: FaultReason) -> list[Effect]:

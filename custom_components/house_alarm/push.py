@@ -34,8 +34,10 @@ from .const import (
     CONF_CONFIRMATION,
     CONF_CONFIRMATION_TIMEOUT,
     CONF_FAULT_DELAY,
+    CONF_LOCK,
     DOMAIN,
     RECIPIENTS,
+    SCRIPTS,
 )
 from .engine import (
     ROLE_KIND,
@@ -236,9 +238,7 @@ class Pusher:
         return {"title": title, "message": message, "data": data}
 
     def _names(self, stored: Iterable[str]) -> str:
-        return ", ".join(
-            describe(self.hass, self._alarm.entity_id(item)).name for item in stored
-        )
+        return ", ".join(self._alarm.name(item) for item in stored)
 
     # Effects
 
@@ -303,6 +303,48 @@ class Pusher:
             render(text(self.hass, "fault_title"), **values),
             render(text(self.hass, key), **values),
         )
+
+    @callback
+    def send_missing(self, new: Iterable[str], missing: Iterable[str]) -> None:
+        """Tell once what no longer exists, everything in one push per phone.
+
+        Water and smoke sensors go to the phones of their kind, the rest to the
+        ones of break-in alarms. A missing script changes nothing about the
+        alarm itself: the log and the repair issue are enough.
+        """
+        options = self._alarm.entry.options
+        sensors = self._alarm.engine.config.sensors
+        scripts = {options.get(key) for key in SCRIPTS.values()}
+
+        def told(stored: str) -> list[Phone]:
+            role = sensors.get(stored)
+            if role is None and stored in scripts:
+                return []
+            return self.recipients(ROLE_KIND[role] if role else Kind.INTRUSION)
+
+        recipients = {phone for stored in new for phone in told(stored)}
+        lists = {
+            phone: [stored for stored in missing if phone in told(stored)] for phone in recipients
+        }
+        for phone, items in lists.items():
+            # The contacts of one window have one name.
+            names = ", ".join(dict.fromkeys(self._alarm.name(stored) for stored in items))
+            parts = [render(text(self.hass, "missing_message"), names=names)]
+            if options[CONF_LOCK] in items:
+                parts.append(text(self.hass, "missing_lock"))
+            if any(stored in sensors for stored in items):
+                parts.append(text(self.hass, "missing_sensors"))
+            parts.append(text(self.hass, "missing_fix"))
+            # The tag replaces the push before with the longer list.
+            data: dict[str, Any] = {"tag": f"{TAG_PREFIX}missing"}
+            if self.quiet():
+                data.update(quiet_data())
+            payload = {
+                "title": text(self.hass, "missing_title"),
+                "message": " ".join(parts),
+                "data": data,
+            }
+            self._spawn(self._async_send(phone, payload))
 
     @callback
     def send_code_locked(self, minutes: int) -> None:

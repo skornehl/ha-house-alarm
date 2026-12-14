@@ -125,6 +125,7 @@ async def test_removing_the_entry_deletes_the_state(
     assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_MISSING) is None
 
 
+@pytest.mark.real_http
 async def test_listed_under_integrations(
     hass: HomeAssistant, house: dict[str, str], hass_ws_client: WebSocketGenerator
 ) -> None:

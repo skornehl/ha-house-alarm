@@ -413,13 +413,48 @@ To run House Alarm next to existing alarm automations for a while:
 4. When it is right, switch the old automations off, pick the phones, the
    siren and the scripts, and switch test mode off.
 
+## Dashboard card
+
+House Alarm brings its own card. In a browser it loads by itself: edit a
+dashboard, **Add card → House Alarm**. It shows
+
+- the status, who armed or disarmed it, and while a delay runs, the time left,
+- the open doors and windows,
+- buttons to arm and disarm, and **Alarm off** while an alarm is on (no arming
+  during a break-in alarm),
+- every partition as a tab, once there is one. The alarm is shown where it is.
+
+If a user has a code, the card asks for it: with a keypad when all codes are
+digits, else with a text field. It shows only that a code was entered, never
+the code or its length, and forgets it after every try, when you leave the
+page, and after 30 seconds.
+
+| Option | Default | Meaning |
+|---|---|---|
+| Panel of the house | found by itself | Which partition comes first |
+| Title | the name of the device | |
+| Show partitions | on | Off: only the one that comes first |
+| Show open doors and windows | on | |
+
+### The card in the Companion App
+
+The app does not load the card by itself; it would show a "Configuration
+error" instead. Add it once as a dashboard resource:
+
+1. **Settings → Dashboards → ⋮ → Resources → Add resource**
+2. URL `/house_alarm_static/house-alarm-card.js`, type **JavaScript module**.
+
+At every start House Alarm puts the current version of the card at the end of
+that URL (`?v=...`), so the app does not keep an old card. Resources written in
+YAML stay as they are: change the number there after an update.
+
 ## Entities
 
 The device **House Alarm**:
 
 | Entity | What it does |
 |---|---|
-| Alarm control panel | Attribute `changed_by`: the user whose code armed or disarmed it last, nobody for the door. `disarmed`, `arming`, `armed_home`, `armed_night`, `armed_away`, `armed_vacation`, `pending`, `triggered`; arm home/night/away/vacation, disarm, trigger |
+| Alarm control panel | Attributes: `changed_by`, the user whose code armed or disarmed it last, nobody for the door; `delay` (`exit` or `entry`) and `delay_ends` while a delay runs; `alarms`, the kinds of alarm in this partition. `disarmed`, `arming`, `armed_home`, `armed_night`, `armed_away`, `armed_vacation`, `pending`, `triggered`; arm home/night/away/vacation, disarm, trigger |
 | Status | Like the panel plus `acknowledged` (armed again after **Alarm off**) and `standby` (door locked, someone at home outside the home window) |
 | Last trigger, Last alarm | Room and name of the sensor, and when |
 | Alarm, Intrusion alarm, Water alarm, Smoke alarm | On while such an alarm is active (test alarms included) |
@@ -621,6 +656,7 @@ lock, locking no longer arms and unlocking no longer disarms.
 | "The code was wrong too often" with the right code | Every code is locked for a while after 3 wrong ones, see *Users and codes* |
 | "This code may not do that" | The user may not do it, or not in this partition |
 | Repair issue "A code of House Alarm opens nothing" | The partitions of a user were deleted: pick others, switch the user off, or delete it |
+| The card shows "Configuration error" in the app | Add it as a dashboard resource, see *The card in the Companion App* |
 | Repair issue "House Alarm misses MQTT" | MQTT is switched on in the options, but the MQTT integration is not set up |
 | A keypad gets `no_codes` | Disarming over MQTT needs a user with a code |
 | A command does nothing | Not retained, and on `<topic>/command` of the right partition; the answer is on `<topic>/command/result` |
@@ -643,7 +679,10 @@ mypy
 
 The state machine (`engine.py`) and the house above it (`house.py`: lock,
 presence, test mode and siren for everything in it) have no Home Assistant
-imports and are tested on their own. Tests use made-up entities only.
+imports and are tested on their own. Tests use made-up entities only. The card
+(`www/house-alarm-card.js`) has no build step; its tests in `tests/card` run in
+headless Chromium or Chrome and are skipped without one. Every change of it
+needs a new `CARD_VERSION`, which a test checks.
 
 ## License
 

@@ -8,6 +8,8 @@ engine.py holds the state machine, runtime.py connects it to Home Assistant.
 """
 from __future__ import annotations
 
+import logging
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
@@ -15,6 +17,7 @@ from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN
+from .frontend import async_register_card
 from .mqtt_link import async_name_partition_topics
 from .push import async_update_phone_ids
 from .runtime import HouseAlarm, async_remove_store
@@ -22,6 +25,8 @@ from .services import async_setup_services
 from .users import async_copy_code, async_take_over_code
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+_LOGGER = logging.getLogger(__name__)
 
 type HouseAlarmConfigEntry = ConfigEntry[HouseAlarm]
 
@@ -36,8 +41,14 @@ PLATFORMS = [
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register the actions (they work once the entry is loaded)."""
+    """Register the actions (they work once the entry is loaded) and the card."""
     async_setup_services(hass)
+    if "frontend" in hass.config.components:
+        try:
+            await async_register_card(hass)
+        except Exception:
+            # The house is watched without its card, too.
+            _LOGGER.exception("Could not set up the dashboard card")
     return True
 
 

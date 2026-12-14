@@ -1983,3 +1983,17 @@ def test_unknown_lock_and_sensor_states_are_not_known() -> None:
     assert restored.lock is None
     assert WIN_A not in restored.sensors
 
+
+
+def test_which_delay_runs_and_until_when() -> None:
+    engine = make(away=ModeSettings(timedelta(seconds=30), timedelta(seconds=20)))
+    assert engine.delay is None
+    engine.set_lock(LockState.LOCKED, T0)
+    assert engine.delay == ("exit", at(30))
+    engine.tick(at(30))
+    assert engine.delay is None
+    engine.set_sensor(DOOR, OPEN, at(100))
+    assert engine.delay == ("entry", at(120))
+    engine.tick(at(120))
+    assert engine.status is Status.TRIGGERED
+    assert engine.delay is None

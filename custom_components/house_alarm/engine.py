@@ -753,6 +753,14 @@ class Engine:
         """Treat sensors that count since a change of the options like a switch of the mode."""
         return self._switch_mode(self.mode, now) if self.mode is not None else []
 
+    @property
+    def delay(self) -> tuple[str, datetime] | None:
+        """Return which delay runs ("exit" or "entry") and when it ends."""
+        for key, status in ((_EXIT, Status.ARMING), (_ENTRY, Status.PENDING)):
+            if self.status is status and (end := self._deadlines.get(key)) is not None:
+                return key, end
+        return None
+
     def leave_lock(self) -> None:
         """Go on without a lock: what is armed stays so until it is disarmed.
 

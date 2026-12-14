@@ -68,6 +68,20 @@ class HouseAlarmPanel(HouseAlarmEntity, AlarmControlPanelEntity):
         return AlarmControlPanelState(self._engine.status.value)
 
     @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """For a dashboard: which delay runs until when, and the alarms of this partition.
+
+        The alarm sensors of the house cover every partition; only this says
+        where an alarm is. Water, smoke and the like belong to the house.
+        """
+        delay = self._engine.delay
+        return {
+            "delay": delay[0] if delay else None,
+            "delay_ends": delay[1].isoformat() if delay else None,
+            "alarms": sorted({i.kind.value for i in self._engine.incidents.values()}),
+        }
+
+    @property
     def changed_by(self) -> str | None:
         """Return whose code armed or disarmed it last; nobody's for the door."""
         return self._alarm.changed_by(self._partition)

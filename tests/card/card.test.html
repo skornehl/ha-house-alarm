@@ -1,0 +1,286 @@
+<!doctype html>
+<!--
+  Tests of the dashboard card in a browser, with a made-up Home Assistant.
+  tests/test_card.py opens it in headless Chromium and reads #result.
+-->
+<html>
+<head><meta charset="utf-8"></head>
+<body>
+<pre id="result">running</pre>
+<script src="../../custom_components/house_alarm/www/house-alarm-card.js"></script>
+<script>
+const results = [];
+function check(name, ok, detail) {
+  results.push({ name, ok: Boolean(ok), detail: detail === undefined ? "" : String(detail) });
+}
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+// What a dashboard shows of a house: entities of House Alarm with their devices.
+function makeHass({ language = "en", codeFormat = null, armCode = false, partitions = true,
+                    names = {}, states = {}, fail = null } = {}) {
+  const calls = [];
+  const entities = {};
+  const devices = { house: { name: names.house || "House Alarm", via_device_id: null } };
+  const hassStates = {};
+  function add(device, entityId, translationKey, state, attributes = {}) {
+    entities[entityId] = { entity_id: entityId, device_id: device, platform: "house_alarm",
+                           translation_key: translationKey };
+    hassStates[entityId] = { entity_id: entityId, state, attributes };
+  }
+  function partition(device, slug, panelState) {
+    add(device, `alarm_control_panel.${slug}`, undefined, panelState, {
+      code_format: codeFormat, code_arm_required: armCode, supported_features: 1 | 2 | 4 | 8 | 32,
+      changed_by: states[`${slug}_by`] || null, delay: states[`${slug}_delay`] || null,
+      delay_ends: states[`${slug}_ends`] || null, friendly_name: slug,
+    });
+    add(device, `sensor.${slug}_status`, "status", states[`${slug}_status`] || panelState);
+    add(device, `binary_sensor.${slug}_open`, "open_sensors", states[`${slug}_open`] ? "on" : "off",
+        { sensors: states[`${slug}_open`] || [] });
+    hassStates[`alarm_control_panel.${slug}`].attributes.alarms = states[`${slug}_alarms`] || [];
+  }
+  partition("house", "house_alarm", states.house_alarm || "disarmed");
+  // On for an alarm anywhere in the house.
+  const anywhere = Object.keys(states).some((key) => key.endsWith("_alarms") && states[key].length);
+  add("house", "binary_sensor.house_alarm_alarm", "alarm", anywhere ? "on" : "off");
+  if (partitions) {
+    devices.garage = { name: names.garage || "Test Garage", via_device_id: "house" };
+    partition("garage", "test_garage", states.test_garage || "armed_away");
+  }
+  hassStates["binary_sensor.window"] = { state: "on", attributes: { friendly_name: names.window || "Kitchen window" } };
+  // Something else that must not count.
+  entities["alarm_control_panel.other"] = { entity_id: "alarm_control_panel.other", device_id: "x", platform: "other" };
+  return {
+    calls,
+    language,
+    locale: { language },
+    entities,
+    devices,
+    states: hassStates,
+    formatEntityState: (state) => `«${state.state}»`,
+    async callService(domain, service, data, target, notifyOnError) {
+      calls.push({ domain, service, data: { ...data }, notifyOnError });
+      await tick();
+      if (fail) throw new Error(fail);
+    },
+  };
+}
+
+async function card(options = {}, config = { type: "custom:house-alarm-card" }) {
+  const node = document.createElement("house-alarm-card");
+  document.body.append(node);
+  node.setConfig(config);
+  const hass = makeHass(options);
+  node.hass = hass;
+  await tick();
+  return { node, hass, root: node.shadowRoot };
+}
+
+function texts(root, selector) {
+  return [...root.querySelectorAll(selector)].map((node) => node.textContent);
+}
+
+function button(root, label) {
+  return [...root.querySelectorAll("button")].find((node) => node.textContent === label);
+}
+
+async function run() {
+  // One house, no partitions, no users.
+  {
+    const { root } = await card({ partitions: false });
+    check("single: no tabs", root.querySelectorAll(".tab").length === 0);
+    check("single: title is the house", root.querySelector(".title").textContent === "House Alarm");
+    check("single: status from the status sensor", root.querySelector(".status-text").textContent === "«disarmed»");
+    check("single: arm buttons", texts(root, ".action").join() === "Home,Night,Away,Vacation", texts(root, ".action"));
+    check("no users: no keypad", !root.querySelector(".keypad"));
+  }
+  // Partitions, the house first; a code of digits.
+  {
+    const { node, hass, root } = await card({ codeFormat: "number" });
+    check("partitions: tabs, house first", texts(root, ".tab-name").join() === "House Alarm,Test Garage", texts(root, ".tab-name"));
+    check("digits: keypad", root.querySelectorAll(".key").length === 11);
+    check("digits: no text field", !root.querySelector(".code-input"));
+    for (const digit of "824193") button(root, digit).click();
+    const shown = root.textContent;
+    check("code: never shown", !shown.includes("824193") && !/[•*●]{2,}/.test(shown), shown);
+    check("code: entered, without its length", root.querySelector(".code-state").textContent === "Code entered");
+    // Home Assistant updates the card while the code is typed.
+    node.hass = { ...hass, states: { ...hass.states, "alarm_control_panel.house_alarm": { ...hass.states["alarm_control_panel.house_alarm"] } } };
+    await tick();
+    const again = node.shadowRoot.textContent;
+    check("code: not shown after an update either", !again.includes("824193") && !/[•*●]{2,}/.test(again) && node.shadowRoot.querySelector(".code-state").textContent === "Code entered", again);
+    // Another partition forgets it.
+    root.querySelectorAll(".tab")[1].click();
+    await tick();
+    const garage = node.shadowRoot;
+    check("tab: code forgotten", garage.querySelector(".code-state").textContent === "Enter the code");
+    for (const digit of "1234") button(garage, digit).click();
+    button(garage, "Disarm").click();
+    await tick(); await tick();
+    const call = hass.calls.at(-1);
+    check("disarm: the panel and the code", call.service === "alarm_disarm" && call.data.entity_id === "alarm_control_panel.test_garage" && call.data.code === "1234", JSON.stringify(call));
+    check("disarm: code forgotten after the try", node.shadowRoot.querySelector(".code-state").textContent === "Enter the code");
+  }
+  // A wrong code: the message, and the code is gone too.
+  {
+    const { hass, root, node } = await card({ codeFormat: "number", fail: "The code is wrong." , partitions: false, states: { house_alarm: "armed_away" } });
+    for (const digit of "0000") button(root, digit).click();
+    button(root, "Disarm").click();
+    await tick(); await tick();
+    const message = node.shadowRoot.querySelector(".message");
+    check("wrong: message", message.textContent === "The code is wrong.");
+    check("wrong: above the keypad, and only here", message.nextElementSibling.classList.contains("keypad") && hass.calls.at(-1).notifyOnError === false);
+    check("wrong: code forgotten", node.shadowRoot.querySelector(".code-state").textContent === "Enter the code");
+    button(node.shadowRoot, "Disarm").click();
+    await tick(); await tick();
+    check("wrong: next try without the old code", !("code" in hass.calls.at(-1).data), JSON.stringify(hass.calls.at(-1)));
+  }
+  // The message in the language of the user, without the prefix of Home Assistant.
+  {
+    const error = Object.assign(new Error("Validation error: The code is wrong."), {
+      translation_domain: "house_alarm", translation_key: "code_locked", translation_placeholders: { minutes: "2" } });
+    const { hass, root, node } = await card({ language: "de", codeFormat: "number", partitions: false, states: { house_alarm: "armed_away" } });
+    hass.callService = async () => { throw error; };
+    hass.loadBackendTranslation = async (category, domain) => (key, values) =>
+      `${category} ${domain} ${key} ${values.minutes}`;
+    button(root, "Entschärfen").click();
+    await tick(); await tick(); await tick();
+    check("error: translated", node.shadowRoot.querySelector(".message").textContent === "exceptions house_alarm component.house_alarm.exceptions.code_locked.message 2", node.shadowRoot.querySelector(".message").textContent);
+    hass.loadBackendTranslation = async () => () => "";
+    button(node.shadowRoot, "Entschärfen").click();
+    await tick(); await tick(); await tick();
+    check("error: at least without the prefix", node.shadowRoot.querySelector(".message").textContent === "The code is wrong.");
+  }
+  // A code that is typed but not used.
+  {
+    const { root, node } = await card({ codeFormat: "number", partitions: false });
+    button(root, "7").click();
+    await new Promise((resolve) => setTimeout(resolve, 29000));
+    check("timeout: kept for a moment", node.shadowRoot.querySelector(".code-state").textContent === "Code entered");
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    check("timeout: then forgotten", node._code === "" && node.shadowRoot.querySelector(".code-state").textContent === "Enter the code");
+  }
+  // Translations come a moment after the first drawing.
+  {
+    const { node, hass, root } = await card({ partitions: false });
+    node.hass = { ...hass, formatEntityState: (state) => `translated ${state.state}` };
+    await tick();
+    check("translations: drawn again", root.querySelector(".status-text").textContent === "translated disarmed");
+  }
+  // A text code: a field that shows nothing of it.
+  {
+    const { node, hass, root } = await card({ codeFormat: "text", partitions: false });
+    const input = root.querySelector(".code-input");
+    check("text: field", input && input.type === "password");
+    const style = getComputedStyle(input);
+    check("text: no dots and no caret", style.color === "rgba(0, 0, 0, 0)" && style.caretColor === "rgba(0, 0, 0, 0)", `${style.color} ${style.caretColor}`);
+    check("text: no keypad", root.querySelectorAll(".key").length === 0);
+    // Select all, or a double tap: a highlight would show the length.
+    input.value = "garden-shed";
+    input.focus();
+    input.select();
+    // The computed style says transparent without a rule, too.
+    const rule = [...root.querySelector("style").sheet.cssRules].find((r) => r.selectorText === ".code-input::selection");
+    check("text: marking it shows nothing", rule && rule.style.backgroundColor === "transparent" && rule.style.color === "transparent");
+    input.value = "";
+    // Something else in the house changes while typing: nothing is drawn anew.
+    input.focus();
+    input.value = "garden";
+    input.dispatchEvent(new Event("input"));
+    const actions = root.querySelector(".actions");
+    const states = { ...hass.states, "light.other": { state: "on", attributes: {} } };
+    node.hass = { ...hass, states };
+    await tick();
+    check("text: the field stays", root.querySelector(".code-input") === input && root.activeElement === input);
+    check("unrelated change: a tap is not lost", root.querySelector(".actions") === actions);
+    // The alarm itself changes: drawn anew, but the field and what is in it stay.
+    const panel = states["alarm_control_panel.house_alarm"];
+    node.hass = { ...hass, states: { ...states, "alarm_control_panel.house_alarm": { ...panel, state: "armed_home" } } };
+    await tick();
+    check("text: the field stays when the alarm changes", root.querySelector(".code-input") === input && input.value === "garden" && root.activeElement === input);
+    check("text: and the change is shown", root.querySelector(".status-icon").getAttribute("icon") === "mdi:shield-home");
+  }
+  // Arming asks for a code only if the panel says so.
+  {
+    const { hass, root } = await card({ codeFormat: "number", partitions: false });
+    button(root, "1").click();
+    button(root, "Away").click();
+    await tick(); await tick();
+    check("arm: no code when not needed", !("code" in hass.calls.at(-1).data));
+    const second = await card({ codeFormat: "number", armCode: true, partitions: false });
+    button(second.root, "1").click();
+    button(second.root, "Away").click();
+    await tick(); await tick();
+    check("arm: code when needed", second.hass.calls.at(-1).data.code === "1");
+  }
+  // Countdown, who it was, open sensors, alarm.
+  {
+    const ends = new Date(Date.now() + 25000).toISOString();
+    const { root } = await card({ partitions: false, states: {
+      house_alarm: "arming", house_alarm_delay: "exit", house_alarm_ends: ends,
+      house_alarm_by: "Test Anna", house_alarm_open: ["binary_sensor.window"] } });
+    const countdown = root.querySelector(".countdown").textContent;
+    check("countdown", /^Armed in 0:2[45]$/.test(countdown), countdown);
+    check("by", root.querySelector(".by").textContent === "By: Test Anna");
+    check("open sensors", texts(root, ".sensor").join() === "Kitchen window");
+    const alarm = await card({ partitions: false, codeFormat: "number", states: { house_alarm: "triggered", house_alarm_alarms: ["intrusion", "water"] } });
+    for (const digit of "42") button(alarm.root, digit).click();
+    button(alarm.root, "Alarm off").click();
+    await tick(); await tick();
+    const call = alarm.hass.calls.at(-1);
+    check("acknowledge: action with panel and code", call.domain === "house_alarm" && call.service === "acknowledge" && call.data.panel === "alarm_control_panel.house_alarm" && call.data.code === "42", JSON.stringify(call));
+  }
+  // An alarm in the garage is not one in the house.
+  {
+    const { root } = await card({ codeFormat: "number", states: { test_garage: "triggered", test_garage_alarms: ["intrusion"] } });
+    const chips = [...root.querySelectorAll(".tab .chip")].map((chip) => chip.className);
+    check("alarm: only its partition is red", chips.join() === "chip off,chip alarm", chips);
+    check("alarm: nothing to acknowledge in the house", !button(root, "Alarm off"));
+    root.querySelectorAll(".tab")[1].click();
+    await tick();
+    check("alarm: acknowledge and disarm, no arming", texts(root, ".action").join() === "Alarm off,Disarm", texts(root, ".action"));
+    check("alarm: which kind", root.querySelector(".alarms").textContent === "Alarm: break-in");
+  }
+  // Water in the house: acknowledge it, and arm if everybody has to leave.
+  {
+    const { root } = await card({ partitions: false, states: { house_alarm_alarms: ["water"] } });
+    check("water: acknowledge and arm", texts(root, ".action").join() === "Alarm off,Home,Night,Away,Vacation", texts(root, ".action"));
+    check("water: red, and which kind", root.querySelector(".status").classList.contains("alarm") && root.querySelector(".alarms").textContent === "Alarm: water");
+  }
+  // Names are text, never HTML.
+  {
+    window.attacked = false;
+    const evil = '<img src=x onerror="window.attacked=true">';
+    const { root } = await card({ names: { house: evil, garage: evil, window: evil },
+      states: { house_alarm: "arming", house_alarm_by: evil, house_alarm_open: ["binary_sensor.window"] }, fail: evil });
+    button(root, "Disarm").click();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    check("names: no element made from them", !root.querySelector("img") && !window.attacked);
+    check("names: shown as they are", root.textContent.includes(evil));
+  }
+  // German, and nothing to show.
+  {
+    const { root } = await card({ language: "de", partitions: false });
+    check("german", texts(root, ".action").join() === "Zu Hause,Nacht,Abwesend,Urlaub", texts(root, ".action"));
+    const node = document.createElement("house-alarm-card");
+    document.body.append(node);
+    node.setConfig({});
+    node.hass = { language: "de", entities: {}, devices: {}, states: {} };
+    check("no panel", node.shadowRoot.textContent.includes("Kein Panel von House Alarm gefunden."));
+    const one = await card({}, { show_partitions: false });
+    check("partitions can be hidden", one.root.querySelectorAll(".tab").length === 0);
+  }
+  // The card picker and the editor.
+  {
+    check("picker", window.customCards.some((c) => c.type === "house-alarm-card"));
+    const stub = customElements.get("house-alarm-card").getStubConfig(makeHass({}));
+    check("stub: the panel of the house", stub.entity === "alarm_control_panel.house_alarm", JSON.stringify(stub));
+  }
+}
+
+run().then(
+  () => { document.getElementById("result").textContent = JSON.stringify(results); },
+  (err) => { document.getElementById("result").textContent = JSON.stringify([...results, { name: "crashed", ok: false, detail: String(err && err.stack || err) }]); },
+);
+</script>
+</body>
+</html>

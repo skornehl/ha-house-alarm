@@ -499,8 +499,9 @@ alarm in any partition, its other entities show the main partition.
 
 Home Assistant forms entity IDs from the names in its own language when the
 entities are created: the smoke alarm is `binary_sensor.house_alarm_smoke_alarm`
-in English and `binary_sensor.house_alarm_rauchalarm` in German. This README
-names the English ones; yours are on the page of the device.
+in English and `binary_sensor.alarmanlage_rauchalarm` in German. This README,
+its examples included, names the English ones; yours are on the page of the
+device. They stay when the language, a name or House Alarm itself changes.
 
 ## Actions
 
@@ -521,7 +522,8 @@ names the English ones; yours are on the page of the device.
 | `house_alarm_unconfirmed` | `entity_id`, `sensor`, `room`, `mode`, `reason` (`open`, `unavailable`) |
 
 Every event and hook script also has `partition_id` (`main`, or a fixed key for
-a further partition) and `partition` (its name).
+a further partition) and `partition` (its name; the main partition has the one of
+the device).
 
 `mode` is `home`, `night`, `away` or `vacation` (break-in alarms only).
 `house_alarm_fault` also has the `reason` `missing`, see *When an entity is

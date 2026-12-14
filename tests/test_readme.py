@@ -206,7 +206,7 @@ def test_messages_of_the_german_interface(english: Section, german: Section) -> 
 
 def test_references_to_headings() -> None:
     """"See *Examples*" names a heading of the same file."""
-    titles = {e.title: g.title for e, g in zip(ENGLISH, GERMAN, strict=True)}
+    titles = {e.title: g.title for e, g in zip(ENGLISH, GERMAN, strict=True) if e.level > 1}
     for english, german in zip(ENGLISH, GERMAN, strict=True):
         found = Counter(german.emphasised)
         for title, count in Counter(english.emphasised).items():

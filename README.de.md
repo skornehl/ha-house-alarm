@@ -504,7 +504,7 @@ wie sie sind: Ändere die Nummer dort nach einem Update selbst.
 
 ## Entitäten
 
-Das Gerät **House Alarm**:
+Das Gerät **Alarmanlage**:
 
 | Entität | Was sie tut |
 |---|---|
@@ -522,14 +522,15 @@ Das Gerät **House Alarm**:
 Jeder weitere Alarmbereich ist ein eigenes Gerät mit einem Panel, *Status*,
 *Letzter Auslöser*, *Letzter Alarm*, *Einbruchalarm*, *Offene Türen und Fenster*
 und den beiden Sirenen-Schaltern. *Alarm* und *Einbruchalarm* von
-**House Alarm** sind bei einem Alarm in jedem Alarmbereich an, seine übrigen
+**Alarmanlage** sind bei einem Alarm in jedem Alarmbereich an, die übrigen
 Entitäten zeigen den Hauptbereich.
 
 Home Assistant bildet die Entitäts-IDs beim Anlegen aus den Namen in seiner
 eigenen Sprache: Der Rauchalarm heißt auf Englisch
 `binary_sensor.house_alarm_smoke_alarm` und auf Deutsch
-`binary_sensor.house_alarm_rauchalarm`. Diese Anleitung nennt die englischen;
-deine stehen auf der Seite des Geräts.
+`binary_sensor.alarmanlage_rauchalarm`. Diese Anleitung nennt die englischen,
+auch in den Beispielen; deine stehen auf der Seite des Geräts. Sie bleiben, wenn
+sich die Sprache, ein Name oder House Alarm selbst ändert.
 
 ## Aktionen
 
@@ -550,8 +551,8 @@ deine stehen auf der Seite des Geräts.
 | `house_alarm_unconfirmed` | `entity_id`, `sensor`, `room`, `mode`, `reason` (`open`, `unavailable`) |
 
 Jedes Event und jedes Hook-Skript hat außerdem `partition_id` (`main` oder einen
-festen Schlüssel für einen weiteren Alarmbereich) und `partition` (dessen
-Namen).
+festen Schlüssel für einen weiteren Alarmbereich) und `partition` (dessen Namen;
+der Hauptbereich heißt wie das Gerät).
 
 `mode` ist `home`, `night`, `away` oder `vacation` (nur bei Einbruchalarmen).
 `house_alarm_fault` kennt auch den `reason` `missing`, siehe *Wenn eine Entität

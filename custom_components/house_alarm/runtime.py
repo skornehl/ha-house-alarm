@@ -18,7 +18,11 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback, valid_entity_id
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import entity_registry as er, issue_registry as ir
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.helpers.event import (
     EventStateChangedData,
     async_track_entity_registry_updated_event,
@@ -43,6 +47,7 @@ from .const import (
     ROLE_OPTIONS,
     SCRIPTS,
     SUBENTRY_PARTITION,
+    TITLE,
 )
 from .engine import (
     MAIN,
@@ -206,8 +211,20 @@ class HouseAlarm:
         return main, partition_configs(self.hass, main, self.subentries)
 
     def partition_name(self, partition: str) -> str:
-        """Return what the user calls a partition; the main one is the house."""
-        return self.entry.title if partition == MAIN else self.subentries[partition].title
+        """Return what the user calls a partition.
+
+        The main one is the house: it has the name of its device, unless the
+        user gave the entry another one.
+        """
+        if partition != MAIN:
+            return self.subentries[partition].title
+        if self.entry.title != TITLE:
+            return self.entry.title
+        house = (DOMAIN, self.entry.entry_id)
+        devices = dr.async_entries_for_config_entry(dr.async_get(self.hass), self.entry.entry_id)
+        return next(
+            (d.name_by_user or d.name or TITLE for d in devices if house in d.identifiers), TITLE
+        )
 
     def partition_values(self, partition: str) -> dict[str, Any]:
         """Return the fields of a partition for events: a fixed key and the name."""

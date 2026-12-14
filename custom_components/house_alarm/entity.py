@@ -10,9 +10,14 @@ from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN, TITLE
+from .const import DOMAIN
 from .engine import MAIN, Engine
 from .runtime import HouseAlarm
+
+
+# Home Assistant names the device in its own language. Where it cannot, the key
+# is the name.
+HOUSE = "house_alarm"
 
 
 def _below_the_house(alarm: HouseAlarm) -> dict[str, Any]:
@@ -24,7 +29,7 @@ def _below_the_house(alarm: HouseAlarm) -> dict[str, Any]:
     device = dr.async_get(alarm.hass).async_get_or_create(
         config_entry_id=alarm.entry.entry_id,
         identifiers={house},
-        name=TITLE,
+        translation_key=HOUSE,
         entry_type=DeviceEntryType.SERVICE,
     )
     return {"via_device_id": device.id}
@@ -45,7 +50,7 @@ class HouseAlarmEntity(Entity):
             self._attr_unique_id = f"{alarm.entry.entry_id}_{key}"
             self._attr_device_info = DeviceInfo(
                 identifiers={(DOMAIN, alarm.entry.entry_id)},
-                name=TITLE,
+                translation_key=HOUSE,
                 entry_type=DeviceEntryType.SERVICE,
             )
             return

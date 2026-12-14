@@ -608,6 +608,11 @@
       }
     }
   },
+  "device": {
+    "house_alarm": {
+      "name": "Alarmanlage"
+    }
+  },
   "entity": {
     "binary_sensor": {
       "alarm": {

@@ -506,6 +506,35 @@ def test_options_after_the_start_and_test_alarms() -> None:
     assert House(main).as_dict().keys() == {"engine"}
 
 
+def _check_told(
+    house: House, told: dict[str, set[str]], effects: list[Effect], where: tuple[object, ...]
+) -> None:
+    """Nothing is left out while armed that nobody was told about, and nobody twice.
+
+    ``told``: the open sensors that were named per partition, by the push when
+    arming or by the one of an alarm.
+    """
+    for effect in effects:
+        if isinstance(effect, ArmingWarning):
+            assert not set(effect.open) & told[effect.partition], (where, effect)
+            told[effect.partition].update(effect.open)
+    for key, engine in house.partitions.items():
+        told[key] -= {sensor for sensor, state in engine.sensors.items() if state is CLOSED}
+        alarms = [*engine.incidents.values()]
+        alarms += [
+            effect.incident
+            for effect in effects
+            if isinstance(effect, AlarmAcknowledged) and effect.partition == key
+        ]
+        for incident in alarms:
+            # Also one that was closed and opened again during the alarm.
+            told[key].update(set(incident.sensors) & set(engine.open_sensors()))
+        if engine.status in ARMED_STATUSES:
+            assert engine.bypassed <= told[key], (where, key, engine.bypassed - told[key])
+        elif engine.status is Status.DISARMED:
+            told[key].clear()
+
+
 @pytest.mark.parametrize("strict", [False, True])
 def test_random_sequences(strict: bool) -> None:
     """Follow the rules of a house with three partitions through random days.
@@ -531,6 +560,7 @@ def test_random_sequences(strict: bool) -> None:
         parts = {CELLAR: cellar, GARAGE: garage}
         house = House(main, parts)
         now = T0
+        told: dict[str, set[str]] = {key: set() for key in house.partitions}
         house.apply_options(now)
         for sensor in (*twins, *twins.values(), WATER, GATE):
             house.set_sensor(sensor, CLOSED, now)
@@ -541,6 +571,9 @@ def test_random_sequences(strict: bool) -> None:
             before = set(house.incidents)
             by_hand = statuses(house)[2]
             effects = house.tick(now)
+            # On its own: the action may arm again what the time has disarmed.
+            _check_told(house, told, effects, (seed, strict, now, "tick"))
+            ticked = len(effects)
             match rnd.choice(["sensor"] * 6 + ["lock"] * 4 + ["presence"] * 3 + list("adgtmr")):
                 case "sensor":
                     state = rnd.choice([OPEN, OPEN, CLOSED, CLOSED, GONE])
@@ -586,6 +619,7 @@ def test_random_sequences(strict: bool) -> None:
                 # In standby after an acknowledged alarm the cellar may still be
                 # armed: with strict unlocking presence alone never disarms.
                 assert house.partitions[CELLAR].status not in ARMED_STATUSES, where
+            _check_told(house, told, effects[ticked:], where)
             for effect in effects:
                 if isinstance(effect, FaultReported) and effect.entity == LOCK:
                     assert effect.partition == MAIN, where

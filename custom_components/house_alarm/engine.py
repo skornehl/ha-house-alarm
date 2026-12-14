@@ -655,9 +655,7 @@ class Engine:
             # another partition): no transition seen, so it is bypassed and
             # named like at arming instead of triggering.
             self.bypassed.add(sensor)
-            named = self._to_name({sensor})
-            self._named.update(named)
-            return [ArmingWarning(named, ())] if named else []
+            return self._name_left_out()
         return self._on_intrusion_open(sensor, now)
 
     def arm(self, mode: Mode, now: datetime) -> list[Effect]:
@@ -835,17 +833,18 @@ class Engine:
             if self.sensors.get(sensor) is SensorState.UNAVAILABLE:
                 self._start_fault(sensor, now)
         self.bypassed |= added & set(self.open_sensors(Kind.INTRUSION))
-        named = self._to_name(added)
-        self._named.update(named)
-        return [ArmingWarning(named, ())] if named else []
+        return self._name_left_out()
 
-    def _to_name(self, sensors: set[str]) -> tuple[str, ...]:
-        """Return which of the sensors are left out without anybody knowing.
+    def _name_left_out(self) -> list[Effect]:
+        """Name the open sensors that are left out without anybody knowing.
 
-        Motion clears on its own; whatever else is open has to be told.
+        Motion clears on its own; whatever else is open has to be told, once.
         """
         unknown = self._counted & self.bypassed - self._named - self._config.self_clearing
-        return tuple(sensor for sensor in self._config.sensors if sensor in sensors & unknown)
+        if not unknown:
+            return []
+        self._named |= unknown
+        return [ArmingWarning(tuple(s for s in self._config.sensors if s in unknown), ())]
 
     def _next_window_change(self, window: tuple[time, time], now: datetime) -> datetime:
         zone = self._config.time_zone
@@ -964,7 +963,8 @@ class Engine:
             return self._hold()
         self.status = ARMED[self.mode]
         self.bypassed = set(self.open_sensors(Kind.INTRUSION))
-        return []
+        # Opened since locking the door, and still open.
+        return self._name_left_out()
 
     def _on_intrusion_open(self, sensor: str, now: datetime) -> list[Effect]:
         if sensor in self.bypassed or self.status in (Status.DISARMED, Status.ARMING):
@@ -995,6 +995,8 @@ class Engine:
                     # Like at arming: out until it closes. A short outage of
                     # the open sensor is no second detection.
                     self.bypassed.add(sensor)
+                    # In the logbook, on purpose not on the phone.
+                    self._named.add(sensor)
                 return [SensorUnconfirmed(sensor, self.mode, unanswered)]
         roles = {
             Role.PERIMETER if hit.unanswered else self._config.sensors[s]
@@ -1102,7 +1104,9 @@ class Engine:
         # Whatever is still open stays out until it closes, also what the alarm
         # does not name: the second contact of a window, motion.
         self.bypassed.update(self.open_sensors(Kind.INTRUSION))
-        return []
+        devices = {self._config.device(sensor) for sensor in incident.sensors}
+        self._named |= {s for s in self.bypassed if self._config.device(s) in devices}
+        return self._name_left_out()
 
     def _disarm(self) -> list[Effect]:
         effects: list[Effect] = []
@@ -1312,6 +1316,7 @@ class Engine:
             "home_window": [edge.isoformat() for edge in self._window] if self._window else None,
             "counted": sorted(self._counted),
             "hits": {s: [h.when.isoformat(), h.unanswered] for s, h in self._hits.items()},
+            "named": sorted(self._named),
         }
 
     @classmethod
@@ -1394,6 +1399,9 @@ class Engine:
         counted = data.get("counted")
         # Stored before sensors had modes: nothing starts to count.
         engine._counted = engine._counting(engine.mode) if counted is None else set(counted)
+        # Stored before this was kept: what is left out has been told.
+        named = data.get("named", data.get("bypassed", ()))
+        engine._named = {s for s in named if s in known}
         engine._hits = {
             s: _Hit(datetime.fromisoformat(when), unanswered)
             for s, (when, unanswered) in data.get("hits", {}).items()

@@ -48,12 +48,15 @@ companion app) and adds no hardware of its own.
 | Water, smoke, carbon monoxide, gas or heat detected | Alarm, armed or not |
 
 - Doors and windows that are open when the door is locked are named in a push
-  and left out until they close. So is a sensor that is added while armed.
+  and left out until they close. One that opens during the exit delay and is
+  still open at its end is named then. So is a sensor that is added while armed
+  and open.
 - Presence: someone is at home when a configured person is `home` or an extra
   presence source says so. `unknown` and `unavailable` count as away, so an
   unclear situation gives the loud alarm.
 - After **Alarm off** the house stays armed. Whatever is still open stays out
-  until it closes; anything else raises a new alarm.
+  until it closes, and a push names it if none did before; anything else raises
+  a new alarm.
 - One device raises an alarm once: two sensors of the same water sensor count
   once.
 - A lock that is briefly unavailable or jammed neither arms nor disarms: only
@@ -384,7 +387,7 @@ alarm in any partition, its other entities show the main partition.
 | `house_alarm_triggered` | `incident`, `kind`, `mode`, `test`, `manual`, `entity_id`, `sensor`, `room`, `sensors`, `unavailable` (those of `sensors` that stopped answering), `people`, `started` |
 | `house_alarm_acknowledged` | `incident`, `kind`, `by`, `user_id`, `device_id` |
 | `house_alarm_ended` | `incident`, `kind`, `reason` (`disarmed`, `cleared`, `timeout`), `still_active` |
-| `house_alarm_open_sensors` | `open`, `unavailable` (when arming, and when a change of the mode makes open sensors count) |
+| `house_alarm_open_sensors` | `open`, `unavailable` (when arming, at the end of the exit delay what was opened since, and when a change of the mode makes open sensors count) |
 | `house_alarm_fault` | `entity_id`, `reason` (`unavailable`, `jammed`) |
 | `house_alarm_unconfirmed` | `entity_id`, `sensor`, `room`, `mode`, `reason` (`open`, `unavailable`) |
 

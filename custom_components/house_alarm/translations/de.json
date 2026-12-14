@@ -19,7 +19,7 @@
       },
       "reconfigure": {
         "title": "Einrichtung ändern",
-        "description": "Schloss, Personen, Zugangsweg sowie Türen und Fenster. Alles andere bleibt, wie es ist.",
+        "description": "Schloss, Personen, Eingangsweg sowie Türen und Fenster. Alles andere bleibt, wie es ist.",
         "data": {
           "lock": "Türschloss",
           "persons": "Personen",
@@ -112,7 +112,7 @@
             "home_entry_delay": "Sekunden, die der Eingangsweg offen sein darf, bevor der Alarm losgeht.",
             "away_exit_delay": "Sekunden nach dem Abschließen, bis die Anlage scharf ist.",
             "away_entry_delay": "Sekunden, die der Eingangsweg offen sein darf, bevor der Alarm losgeht.",
-            "outage_alarm_sensors": "Türen, Fenster und Bewegungsmelder, die Einbruchalarm statt einer Störungsmeldung auslösen, wenn sie scharf nicht mehr antworten, nach der Zeit für Störungen in den Optionen. Nicht nach einem Neustart und nicht, wenn sie beim Schärfen schon weg waren. Fällt eine Zentrale aus, antworten alle ihre Melder nicht mehr."
+            "outage_alarm_sensors": "Türen, Fenster und Bewegungsmelder, die Einbruchalarm statt einer Störungsmeldung auslösen, wenn sie bei scharfer Anlage nicht mehr antworten, nach der Zeit für Störungen in den Optionen. Nicht nach einem Neustart und nicht, wenn sie beim Schärfen schon weg waren. Fällt eine Zentrale aus, antworten alle ihre Melder nicht mehr."
           }
         },
         "modes": {
@@ -125,15 +125,15 @@
             "not_armed_vacation": "Im Urlaub nicht scharf"
           },
           "data_description": {
-            "not_armed_home": "Jemand ist zu Hause. Melder aus der Liste Innen stehen hier von Haus aus.",
-            "not_armed_night": "Verzögerungen, Sirenenschalter und Texte wie zu Hause.",
+            "not_armed_home": "Jemand ist zu Hause. Melder aus der Liste Innen sind hier schon vorausgewählt.",
+            "not_armed_night": "Verzögerungen, Sirenen-Schalter und Texte wie zu Hause.",
             "not_armed_away": "Niemand ist zu Hause.",
-            "not_armed_vacation": "Verzögerungen, Sirenenschalter und Texte wie abwesend. Kommt jemand heim, ändert das den Modus nicht."
+            "not_armed_vacation": "Verzögerungen, Sirenen-Schalter und Texte wie abwesend. Kommt jemand heim, ändert das den Modus nicht."
           }
         },
         "confirm": {
           "title": "Bestätigung durch mehrere Melder",
-          "description": "Die Melder einer Gruppe lösen erst dann Einbruchalarm aus, wenn mehrere in kurzer Zeit auslösen, etwa zwei Bewegungsmelder. Einer allein gibt keinen Alarm und keinen Push; er steht im Logbuch und bleibt ausgenommen, bis er schließt. Zwei Melder desselben Geräts zählen einmal. Können zu wenige Melder einer Gruppe auslösen (im Modus nicht scharf, beim Schärfen offen, ohne Antwort), reichen die übrigen. Eine leere Gruppe wird nicht benutzt.",
+          "description": "Die Melder einer Gruppe lösen erst dann Einbruchalarm aus, wenn mehrere in kurzer Zeit auslösen, etwa zwei Bewegungsmelder. Einer allein gibt keinen Alarm und keinen Push; er steht unter Aktivität und bleibt ausgenommen, bis er schließt. Zwei Melder desselben Geräts zählen einmal. Können zu wenige Melder einer Gruppe auslösen (im Modus nicht scharf, beim Schärfen offen, ohne Antwort), reichen die übrigen. Eine leere Gruppe wird nicht benutzt.",
           "sections": {
             "group_1": {
               "name": "Gruppe 1",
@@ -335,7 +335,7 @@
           "entry_sensors": "Meist die Haustür. Öffnen startet die Eingangsverzögerung statt eines Alarms.",
           "perimeter_sensors": "Lösen sofort aus.",
           "interior_sensors": "Nur, wenn niemand zu Hause ist, außer du stellst es unter Melder je Modus anders ein.",
-          "water_sensors": "Am besten ein Sensor pro Gerät; mehrere Sensoren eines Geräts zählen pro Alarm einmal.",
+          "water_sensors": "Am besten ein Melder pro Gerät; mehrere Melder eines Geräts zählen pro Alarm einmal.",
           "smoke_sensors": "Rauchmelder.",
           "carbon_monoxide_sensors": "Kohlenmonoxid-Melder.",
           "gas_sensors": "Gasmelder.",
@@ -352,15 +352,15 @@
           "not_armed_vacation": "Im Urlaub nicht scharf"
         },
         "data_description": {
-          "not_armed_home": "Jemand ist zu Hause. Melder aus der Liste Innen stehen hier von Haus aus.",
-          "not_armed_night": "Verzögerungen, Sirenenschalter und Texte wie zu Hause.",
+          "not_armed_home": "Jemand ist zu Hause. Melder aus der Liste Innen sind hier schon vorausgewählt.",
+          "not_armed_night": "Verzögerungen, Sirenen-Schalter und Texte wie zu Hause.",
           "not_armed_away": "Niemand ist zu Hause.",
-          "not_armed_vacation": "Verzögerungen, Sirenenschalter und Texte wie abwesend. Kommt jemand heim, ändert das den Modus nicht."
+          "not_armed_vacation": "Verzögerungen, Sirenen-Schalter und Texte wie abwesend. Kommt jemand heim, ändert das den Modus nicht."
         }
       },
       "confirm": {
         "title": "Bestätigung durch mehrere Melder",
-        "description": "Die Melder einer Gruppe lösen erst dann Einbruchalarm aus, wenn mehrere in kurzer Zeit auslösen, etwa zwei Bewegungsmelder. Einer allein gibt keinen Alarm und keinen Push; er steht im Logbuch und bleibt ausgenommen, bis er schließt. Zwei Melder desselben Geräts zählen einmal. Können zu wenige Melder einer Gruppe auslösen (im Modus nicht scharf, beim Schärfen offen, ohne Antwort), reichen die übrigen. Eine leere Gruppe wird nicht benutzt.",
+        "description": "Die Melder einer Gruppe lösen erst dann Einbruchalarm aus, wenn mehrere in kurzer Zeit auslösen, etwa zwei Bewegungsmelder. Einer allein gibt keinen Alarm und keinen Push; er steht unter Aktivität und bleibt ausgenommen, bis er schließt. Zwei Melder desselben Geräts zählen einmal. Können zu wenige Melder einer Gruppe auslösen (im Modus nicht scharf, beim Schärfen offen, ohne Antwort), reichen die übrigen. Eine leere Gruppe wird nicht benutzt.",
         "sections": {
           "group_1": {
             "name": "Gruppe 1",
@@ -426,7 +426,7 @@
           "smoke_end": "Per Knopf bleibt er an, bis jemand „Alarm aus“ drückt, auch wenn der Rauch weg ist; der Push sagt das dann.",
           "smoke_max_duration": "Nur, wenn er auch von selbst endet.",
           "fault_delay": "Kurze Aussetzer, etwa bei einem Neustart, werden nicht gemeldet.",
-          "outage_alarm_sensors": "Türen, Fenster und Bewegungsmelder, die Einbruchalarm statt einer Störungsmeldung auslösen, wenn sie scharf nicht mehr antworten, nach der Zeit oben. Nicht nach einem Neustart und nicht, wenn sie beim Schärfen schon weg waren. Fällt eine Zentrale aus, antworten alle ihre Melder nicht mehr.",
+          "outage_alarm_sensors": "Türen, Fenster und Bewegungsmelder, die Einbruchalarm statt einer Störungsmeldung auslösen, wenn sie bei scharfer Anlage nicht mehr antworten, nach der Zeit oben. Nicht nach einem Neustart und nicht, wenn sie beim Schärfen schon weg waren. Fällt eine Zentrale aus, antworten alle ihre Melder nicht mehr.",
           "test_mode_duration": "0 = bleibt an, bis du ihn ausschaltest, etwa während House Alarm neben bestehenden Automationen läuft. Sonst schaltet er sich ab, damit er nicht vergessen wird.",
           "carbon_monoxide_end": "Per Knopf bleibt er an, bis jemand „Alarm aus“ drückt. Von selbst endet er auch, wenn nur gelüftet wurde und die Quelle noch da ist.",
           "carbon_monoxide_max_duration": "Nur, wenn er auch von selbst endet.",
@@ -463,7 +463,7 @@
           "smoke_recipients": "Bekommen auch Störungen der Rauchmelder und die Alarme für Kohlenmonoxid, Gas und Hitze, für die keine eigenen Handys gewählt sind. Leer: Ein Rauchalarm erreicht kein Handy, nur Sirene und Skript.",
           "smoke_acknowledgers": "Leer: jedes Handy, das den Alarm bekommt.",
           "confirmation": "Ein Alarm-Push ohne Bestätigung wird erneut gesendet, höchstens zweimal. iPhones bestätigen nicht und bleiben außen vor.",
-          "confirmation_timeout": "Nur mit Zustellbestätigung. Zu kurz schickt einem Handy mit langsamer Verbindung Pushes doppelt.",
+          "confirmation_timeout": "Nur mit Empfangsbestätigung. Zu kurz schickt einem Handy mit langsamer Verbindung Pushes doppelt.",
           "carbon_monoxide_recipients": "Leer: die Handys für Rauchalarme, sonst die für Einbruchalarme, und wer dort quittieren darf.",
           "carbon_monoxide_acknowledgers": "Leer: jedes Handy, das den Alarm bekommt.",
           "gas_recipients": "Leer: die Handys für Rauchalarme, sonst die für Einbruchalarme, und wer dort quittieren darf.",
@@ -667,7 +667,7 @@
         "state": {
           "disarmed": "Unscharf",
           "arming": "Ausgangsverzögerung",
-          "armed_home": "Scharf (anwesend)",
+          "armed_home": "Scharf (zu Hause)",
           "armed_night": "Scharf (Nacht)",
           "armed_away": "Scharf (abwesend)",
           "armed_vacation": "Scharf (Urlaub)",

@@ -133,7 +133,7 @@
         },
         "confirm": {
           "title": "Confirmation by several sensors",
-          "description": "The sensors of a group only raise a break-in alarm when several of them detect within a short time, for example two motion sensors. One alone raises no alarm and sends no push; it is in the logbook and stays out until it closes. Two sensors of the same device count once. If too few sensors of a group can detect (not armed in the mode, open when arming, not answering), those that are left are enough. Leave a group empty to not use it.",
+          "description": "The sensors of a group only raise a break-in alarm when several of them detect within a short time, for example two motion sensors. One alone raises no alarm and sends no push; it is listed under Activity and stays out until it closes. Two sensors of the same device count once. If too few sensors of a group can detect (not armed in the mode, open when arming, not answering), those that are left are enough. Leave a group empty to not use it.",
           "sections": {
             "group_1": {
               "name": "Group 1",
@@ -360,7 +360,7 @@
       },
       "confirm": {
         "title": "Confirmation by several sensors",
-        "description": "The sensors of a group only raise a break-in alarm when several of them detect within a short time, for example two motion sensors. One alone raises no alarm and sends no push; it is in the logbook and stays out until it closes. Two sensors of the same device count once. If too few sensors of a group can detect (not armed in the mode, open when arming, not answering), those that are left are enough. Leave a group empty to not use it.",
+        "description": "The sensors of a group only raise a break-in alarm when several of them detect within a short time, for example two motion sensors. One alone raises no alarm and sends no push; it is listed under Activity and stays out until it closes. Two sensors of the same device count once. If too few sensors of a group can detect (not armed in the mode, open when arming, not answering), those that are left are enough. Leave a group empty to not use it.",
         "sections": {
           "group_1": {
             "name": "Group 1",

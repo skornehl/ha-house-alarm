@@ -11,6 +11,7 @@ from homeassistant.helpers import config_validation as cv, entity_registry as er
 
 from .const import DOMAIN, HAZARDS
 from .engine import MAIN, Kind, Mode
+from .users import Right
 
 if TYPE_CHECKING:
     from .runtime import HouseAlarm
@@ -71,13 +72,20 @@ async def _async_acknowledge(call: ServiceCall) -> None:
     """
     alarm = _alarm(call.hass)
     partition = _partition(call, alarm)
-    await alarm.async_check_code(call.data.get(ATTR_CODE))
-    by = None
-    if (user_id := call.context.user_id) is not None and (
-        user := await call.hass.auth.async_get_user(user_id)
-    ) is not None:
-        by = user.name
-    alarm.acknowledge(None, by, user_id=user_id, partition=partition)
+    partitions = list(alarm.house.partitions) if partition is None else [partition]
+    user = await alarm.async_check_code(call.data.get(ATTR_CODE), Right.ACKNOWLEDGE, partitions)
+    by = user.name if user else None
+    user_id = call.context.user_id
+    if user is not None:
+        active = {incident.partition for incident in alarm.house.incidents.values()}
+        active.intersection_update(partitions)
+        partitions = [key for key in partitions if user.may(Right.ACKNOWLEDGE, key)]
+        if active and active.isdisjoint(partitions):
+            # Not a silent nothing while an alarm goes on.
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="not_allowed")
+    elif user_id is not None and (account := await call.hass.auth.async_get_user(user_id)):
+        by = account.name
+    alarm.acknowledge(None, by, user_id=user_id, partitions=partitions)
 
 
 async def _async_test_alarm(call: ServiceCall) -> None:

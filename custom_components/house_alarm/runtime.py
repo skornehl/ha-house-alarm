@@ -6,7 +6,8 @@ whoever listens (entities now; push, siren and hooks build on this).
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+import asyncio
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 import logging
@@ -27,8 +28,9 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .code import check_code
+from .code import find_code
 from .const import (
+    ALL_PARTITIONS,
     CONF_CODE_HASH,
     CONF_HOME_SSIDS,
     CONF_LOCK,
@@ -53,6 +55,7 @@ from .engine import (
     LockState,
     Mode,
     SensorUnconfirmed,
+    Status,
 )
 from .helpers import (
     describe,
@@ -71,6 +74,7 @@ from .missing import MissingEntities
 from .outputs import Outputs
 from .push import Pusher
 from .texts import render, text
+from .users import Right, User, users
 
 if TYPE_CHECKING:
     from . import HouseAlarmConfigEntry
@@ -81,6 +85,7 @@ STORAGE_VERSION = 1
 ISSUE_TEST_MODE = "test_mode"
 ISSUE_NO_PHONE = "no_phone"
 ISSUE_DEFAULT_CODE = "default_code"
+ISSUE_USER = "user_without_partition"
 # Same issue, other text: test mode without an end.
 ISSUE_TEST_MODE_PERMANENT = "test_mode_permanent"
 # Wrong codes in a row before the code is locked, and for how long.
@@ -121,13 +126,9 @@ def default_code_issue(partition: str) -> str:
     return ISSUE_DEFAULT_CODE if partition == MAIN else f"{ISSUE_DEFAULT_CODE}_{partition}"
 
 
-def _partitions(entry: HouseAlarmConfigEntry) -> dict[str, ConfigSubentry]:
+def _copies(entry: HouseAlarmConfigEntry) -> dict[str, ConfigSubentry]:
     """Return copies of the sub-entries: Home Assistant changes them in place."""
-    return {
-        key: replace(subentry)
-        for key, subentry in entry.subentries.items()
-        if subentry.subentry_type == SUBENTRY_PARTITION
-    }
+    return {key: replace(subentry) for key, subentry in entry.subentries.items()}
 
 
 class HouseAlarm:
@@ -139,8 +140,12 @@ class HouseAlarm:
         self.entry = entry
         # What it runs with, to tell another title from other settings. The
         # further partitions stay known while one is deleted.
-        self._options = entry.options
-        self.subentries = _partitions(entry)
+        self._settings = (entry.options, _copies(entry))
+        self.subentries = {
+            key: subentry
+            for key, subentry in self._settings[1].items()
+            if subentry.subentry_type == SUBENTRY_PARTITION
+        }
         self.house = House(*self._configs())
         self._store = _store(hass, entry.entry_id)
         # Last entity ID and name seen per stored reference, to name missing ones.
@@ -157,10 +162,16 @@ class HouseAlarm:
         self.push = Pusher(self)
         self.outputs = Outputs(self)
         self.missing = MissingEntities(self)
-        # Set while an acknowledgement is handled (for the push and the event).
+        # Set while an acknowledgement or disarming is handled (for the push and the events).
         self.ack_source: AckSource | None = None
+        # Partition -> key of the user whose code armed or disarmed it last, and
+        # what the partitions were when that was noted.
+        self._changed_by: dict[str, str] = {}
+        self._modes = self._current_modes()
+        # One code at a time, so the lock also counts for codes sent at once.
+        self._code_check = asyncio.Lock()
         self._code_failures = 0
-        # Locks in a row; reset by the right code.
+        # Locks in a row; reset by the code of a user without limits.
         self._code_locks = 0
         self._code_locked_until: datetime | None = None
         # Test mode and its end as the repair issue shows them; unset before the first check.
@@ -177,7 +188,7 @@ class HouseAlarm:
     @property
     def settings_changed(self) -> bool:
         """Return whether the entry has other settings than this runs with."""
-        return (self._options, self.subentries) != (self.entry.options, _partitions(self.entry))
+        return self._settings != (self.entry.options, _copies(self.entry))
 
     def _configs(self) -> tuple[EngineConfig, dict[str, EngineConfig]]:
         main = engine_config(self.hass, self.entry.options)
@@ -210,6 +221,8 @@ class HouseAlarm:
         self._code_locks = code.get("locks", 0)
         if locked_until := code.get("locked_until"):
             self._code_locked_until = datetime.fromisoformat(locked_until)
+        self._changed_by = dict(data.get("changed_by", {}))
+        self._modes = self._current_modes()
         self._logged_faults = self.house.faults
         # The duration and the home window may have changed in the options.
         self.house.apply_options(dt_util.utcnow())
@@ -304,6 +317,7 @@ class HouseAlarm:
         self._handle(effects)
         self.missing.async_update(missing, now)
         self._update_no_phone_issue()
+        self._update_user_issue()
 
     @callback
     def async_end_deleted(self) -> None:
@@ -358,14 +372,18 @@ class HouseAlarm:
     # Actions
 
     @callback
-    def arm(self, mode: Mode, partition: str = MAIN) -> None:
+    def arm(self, mode: Mode, partition: str = MAIN, user: User | None = None) -> None:
         """Arm in a fixed mode."""
-        self._handle(self.house.arm(mode, dt_util.utcnow(), partition))
+        self._handle(self.house.arm(mode, dt_util.utcnow(), partition), user)
 
     @callback
-    def disarm(self, partition: str = MAIN) -> None:
+    def disarm(self, partition: str = MAIN, user: User | None = None) -> None:
         """Disarm."""
-        self._handle(self.house.disarm(dt_util.utcnow(), partition))
+        self.ack_source = AckSource(user.name if user else None)
+        try:
+            self._handle(self.house.disarm(dt_util.utcnow(), partition), user)
+        finally:
+            self.ack_source = None
 
     @callback
     def trigger(self, partition: str = MAIN) -> None:
@@ -380,12 +398,19 @@ class HouseAlarm:
         *,
         user_id: str | None = None,
         device_id: str | None = None,
-        partition: str | None = None,
+        partitions: Iterable[str] | None = None,
     ) -> None:
-        """Acknowledge one alarm or all (of a partition): siren off, push away, still armed."""
+        """Acknowledge one alarm or all (of some partitions): siren off, push away, still armed."""
+        now = dt_util.utcnow()
         self.ack_source = AckSource(by, user_id, device_id)
         try:
-            self._handle(self.house.acknowledge(incident_id, by, dt_util.utcnow(), partition))
+            self._handle(
+                [
+                    effect
+                    for partition in ([None] if partitions is None else partitions)
+                    for effect in self.house.acknowledge(incident_id, by, now, partition)
+                ]
+            )
         finally:
             self.ack_source = None
 
@@ -396,34 +421,67 @@ class HouseAlarm:
         """Raise a test alarm: push, siren (if asked for) and hook only."""
         self._handle(self.house.test_alarm(kind, mode, siren, dt_util.utcnow(), partition))
 
-    async def async_check_code(self, code: str | None) -> None:
-        """Raise unless the code is right (or none is set).
+    @property
+    def code_required(self) -> bool:
+        """Return whether a code is needed, also when nobody has one that works now."""
+        return bool(users(self.entry)) or bool(self.entry.options.get(CONF_CODE_HASH))
 
-        After three wrong codes the code is locked for a minute and the
-        intrusion recipients get one push. Every further lock in a row doubles
-        the time, up to an hour; the right code starts again at a minute.
+    def changed_by(self, partition: str) -> str | None:
+        """Return the name of the user who armed or disarmed a partition last."""
+        key = self._changed_by.get(partition)
+        return next((user.name for user in users(self.entry) if user.key == key), None)
+
+    async def async_check_code(
+        self, code: str | None, right: Right, partitions: Collection[str]
+    ) -> User | None:
+        """Return whose code it is, or None if none is needed.
+
+        Raises unless the user may do it in one of the partitions. After three
+        wrong codes every code is locked for a minute and the intrusion
+        recipients get one push. Every further lock in a row doubles the time,
+        up to an hour.
+
+        Only the code of a user without limits starts again at zero: somebody
+        with another one could enter it in between and guess without end.
         """
-        stored = self.entry.options.get(CONF_CODE_HASH)
-        if not stored:
-            return
-        now = dt_util.utcnow()
-        if (locked_until := self._code_locked_until) is not None and now < locked_until:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="code_locked",
-                translation_placeholders={"minutes": str(_minutes(locked_until - now))},
+        async with self._code_check:
+            if not self.code_required:
+                return None
+            now = dt_util.utcnow()
+            if (locked_until := self._code_locked_until) is not None and now < locked_until:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="code_locked",
+                    translation_placeholders={"minutes": str(_minutes(locked_until - now))},
+                )
+            if not code:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN, translation_key="code_required"
+                )
+            hashes = [user.code_hash for user in users(self.entry) if user.enabled]
+            found = await self.hass.async_add_executor_job(find_code, code, hashes)
+            # Looked up again: the user may have been deleted in the meantime.
+            user = next(
+                (u for u in users(self.entry) if u.enabled and u.code_hash == found), None
             )
-        if not code:
-            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="code_required")
-        if await self.hass.async_add_executor_job(check_code, code, stored):
-            if self._code_failures or self._code_locks:
+            if user is None:
+                self._count_wrong_code(now)
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN, translation_key="invalid_code"
+                )
+            if user.unlimited and (self._code_failures or self._code_locks):
                 self._code_failures = 0
                 self._code_locks = 0
                 self._code_locked_until = None
                 self._store.async_delay_save(self._data, 1)
-            return
+        if not any(user.may(right, partition) for partition in partitions):
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="not_allowed")
+        return user
+
+    def _count_wrong_code(self, now: datetime) -> None:
         self._code_failures += 1
         if self._code_failures >= CODE_ATTEMPTS:
+            locked_until = self._code_locked_until
             if locked_until is None or now - locked_until > CODE_LOCK_FORGET:
                 self._code_locks = 0
             self._code_failures = 0
@@ -432,7 +490,6 @@ class HouseAlarm:
             self._code_locked_until = now + lock_time
             self.push.send_code_locked(_minutes(lock_time))
         self._store.async_delay_save(self._data, 1)
-        raise ServiceValidationError(translation_domain=DOMAIN, translation_key="invalid_code")
 
     @callback
     def set_siren_enabled(self, mode: Mode, enabled: bool, partition: str = MAIN) -> None:
@@ -578,8 +635,27 @@ class HouseAlarm:
         self._timer = None
         self._handle(self.house.tick(now))
 
+    def _current_modes(self) -> dict[str, Mode | None]:
+        """Return the mode of every partition, None while it is disarmed."""
+        return {
+            key: None if engine.status is Status.DISARMED else engine.mode
+            for key, engine in self.house.partitions.items()
+        }
+
+    def _note_changed_by(self, user: User | None) -> None:
+        """Keep who changed a partition; the door and presence are nobody."""
+        before, self._modes = self._modes, self._current_modes()
+        for partition, mode in self._modes.items():
+            if mode is before.get(partition):
+                continue
+            if user is None:
+                self._changed_by.pop(partition, None)
+            else:
+                self._changed_by[partition] = user.key
+
     @callback
-    def _handle(self, effects: list[Effect]) -> None:
+    def _handle(self, effects: list[Effect], user: User | None = None) -> None:
+        self._note_changed_by(user)
         for effect in effects:
             _LOGGER.debug("Effect: %s", effect)
             for effect_listener in list(self._effect_listeners):
@@ -627,6 +703,8 @@ class HouseAlarm:
                     self._code_locked_until.isoformat() if self._code_locked_until else None
                 ),
             },
+            # Keys, not names.
+            **({"changed_by": self._changed_by} if self._changed_by else {}),
         }
 
     def _update_test_mode_issue(self) -> None:
@@ -649,6 +727,24 @@ class HouseAlarm:
             translation_placeholders=(
                 {"ends": dt_util.as_local(until).strftime("%H:%M")} if until else None
             ),
+        )
+
+    def _update_user_issue(self) -> None:
+        """Tell when a code opens nothing any more, because its partitions were deleted."""
+        existing = {ALL_PARTITIONS, *self.house.partitions}
+        if all(
+            not user.enabled or not user.partitions.isdisjoint(existing)
+            for user in users(self.entry)
+        ):
+            ir.async_delete_issue(self.hass, DOMAIN, ISSUE_USER)
+            return
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            ISSUE_USER,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_USER,
         )
 
     def _update_no_phone_issue(self) -> None:

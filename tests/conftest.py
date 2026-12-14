@@ -18,20 +18,27 @@ from pytest_homeassistant_custom_component.common import (
     async_mock_service,
 )
 
+from custom_components.house_alarm.code import hash_code
 from custom_components.house_alarm.const import (
+    CONF_CODE_FORMAT,
+    CONF_CODE_HASH,
+    CONF_ENABLED,
     CONF_ENTRY_SENSORS,
     CONF_HOME_SSIDS,
     CONF_INTERIOR_SENSORS,
     CONF_LOCK,
+    CONF_PARTITIONS,
     CONF_PERIMETER_SENSORS,
     CONF_PERSONS,
     CONF_PRESENCE_SOURCES,
+    CONF_RIGHTS,
     CONF_SMOKE_SENSORS,
     CONF_WATER_SENSORS,
     DEFAULT_OPTIONS,
     DOMAIN,
     PARTITION_DEFAULTS,
     SUBENTRY_PARTITION,
+    SUBENTRY_USER,
     TITLE,
 )
 from custom_components.house_alarm.engine import MAIN
@@ -158,6 +165,8 @@ def make_options(ids: Mapping[str, str], **changes: Any) -> dict[str, Any]:
     }
 
 
+# All users of a house share one.
+SALT = "00112233445566778899aabbccddeeff"
 # The main partition in events.
 IN_HOUSE = {"partition_id": MAIN, "partition": TITLE}
 
@@ -175,11 +184,32 @@ def make_partition(
     )
 
 
+def make_user(
+    key: str, code: str, name: str | None = None, **changes: Any
+) -> ConfigSubentryDataWithId:
+    """Return a user as the form stores one, by default without limits."""
+    return ConfigSubentryDataWithId(
+        data={
+            CONF_CODE_HASH: hash_code(code, salt=SALT),
+            CONF_CODE_FORMAT: "number" if code.isdigit() else "text",
+            CONF_ENABLED: True,
+            CONF_RIGHTS: ["arm", "disarm", "acknowledge"],
+            CONF_PARTITIONS: ["all"],
+            **changes,
+        },
+        subentry_id=key,
+        subentry_type=SUBENTRY_USER,
+        title=name or f"Test {key}",
+        unique_id=None,
+    )
+
+
 async def setup_alarm(
     hass: HomeAssistant,
     options: dict[str, Any],
     entry_id: str = "alarm",
     partitions: tuple[ConfigSubentryDataWithId, ...] = (),
+    users: tuple[ConfigSubentryDataWithId, ...] = (),
 ) -> MockConfigEntry:
     """Add and set up the House Alarm entry."""
     entry = MockConfigEntry(
@@ -187,7 +217,7 @@ async def setup_alarm(
         title=TITLE,
         options=options,
         entry_id=entry_id,
-        subentries_data=partitions,
+        subentries_data=(*partitions, *users),
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)

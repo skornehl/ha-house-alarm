@@ -335,7 +335,8 @@ class AlarmAcknowledged:
     """The button (or the service) acknowledged an alarm."""
 
     incident: Incident
-    by: str | None
+    # A name, so not in the text form, which the debug log shows.
+    by: str | None = field(repr=False)
     # Turn the siren off: this alarm used it and no other active one does.
     siren_off: bool
     partition: str = MAIN

@@ -316,14 +316,41 @@ one leaves out the door of the house in further partitions.
 `{room}` is the area of the sensor, else the one of its device. `{sensor}` is
 the device name, else the entity name.
 
-### Code
+### Users and codes
 
-Optional. With a code, disarming on the panel and the acknowledge action need
-it; locking, unlocking and the push button do not. Only a salted PBKDF2 hash
-is stored. After 3 wrong codes it is locked for a minute and the break-in
-phones get a push. Every further lock in a row doubles the time, up to an
-hour; the right code, or a day without a lock, starts again at a minute. The
-lock survives restarts.
+Optional. Everybody can have a code of their own: **Settings → Devices &
+services → House Alarm → Add user.** With at least one user, disarming on a
+panel and the acknowledge action need a code. Locking and unlocking the door
+and the push button do not.
+
+| Field | Default | Meaning |
+|---|---|---|
+| Name | – | Shown on the panel (`changed_by`) and in events (`by`) |
+| Code | – | 4 characters or more. Two users cannot have the same one. The panels show a keypad when all codes are digits |
+| Code works | on | Off: the code counts as wrong, the user stays |
+| May | everything | Arm, disarm, acknowledge alarms |
+| In these partitions | all | Who may disarm the main partition also disarms the ones armed together with it. Water, smoke and the other detectors belong to the main partition |
+
+| Option (*Configure → Code*) | Default | Meaning |
+|---|---|---|
+| Arming on a panel needs a code | off | Only users who may arm can then do it, automations included. Locking the door needs none |
+
+- **After 3 wrong codes every code is locked** for a minute, on all panels and
+  for the action, and the break-in phones get a push. Every further lock in a
+  row doubles the time, up to an hour. A day without a lock starts again at a
+  minute. The lock survives restarts.
+- **Only the code of a user without limits sets the counter back to zero.**
+  Somebody with a limited code could otherwise enter it in between and guess
+  the others without end. So wrong entries add up until then, over days and
+  from everybody.
+- When all users are switched off, a code is still needed and none works: use
+  the door, or switch one on. Only deleting the last user ends the codes.
+- A user who is limited to a partition that was deleted can do nothing any
+  more; a repair issue says so.
+- Codes are stored as salted PBKDF2 hashes, never as they are.
+
+The one code that older versions had becomes the first user, **House code**, by
+itself.
 
 ## Test mode
 
@@ -357,7 +384,7 @@ The device **House Alarm**:
 
 | Entity | What it does |
 |---|---|
-| Alarm control panel | `disarmed`, `arming`, `armed_home`, `armed_night`, `armed_away`, `armed_vacation`, `pending`, `triggered`; arm home/night/away/vacation, disarm, trigger |
+| Alarm control panel | Attribute `changed_by`: the user whose code armed or disarmed it last, nobody for the door. `disarmed`, `arming`, `armed_home`, `armed_night`, `armed_away`, `armed_vacation`, `pending`, `triggered`; arm home/night/away/vacation, disarm, trigger |
 | Status | Like the panel plus `acknowledged` (armed again after **Alarm off**) and `standby` (door locked, someone at home outside the home window) |
 | Last trigger, Last alarm | Room and name of the sensor, and when |
 | Alarm, Intrusion alarm, Water alarm, Smoke alarm | On while such an alarm is active (test alarms included) |
@@ -377,7 +404,7 @@ alarm in any partition, its other entities show the main partition.
 
 | Action | Fields | What it does |
 |---|---|---|
-| `house_alarm.acknowledge` | `code` (if one is set), `panel` | Acknowledges every active alarm, or with the `panel` of a partition only its own |
+| `house_alarm.acknowledge` | `code` (if there are users), `panel` | Acknowledges every active alarm the code may acknowledge, or with the `panel` of a partition only its own |
 | `house_alarm.test_alarm` | `kind`: `intrusion_home`, `intrusion_away`, `water`, `smoke`, `carbon_monoxide`, `gas`, `heat`; `siren` (default off); `panel` | A test alarm (a break-in in the partition of `panel`): push marked as test, hook script, and with `siren` 15 s of siren. The alarm state does not change |
 
 ## Events
@@ -386,7 +413,7 @@ alarm in any partition, its other entities show the main partition.
 |---|---|
 | `house_alarm_triggered` | `incident`, `kind`, `mode`, `test`, `manual`, `entity_id`, `sensor`, `room`, `sensors`, `unavailable` (those of `sensors` that stopped answering), `people`, `started` |
 | `house_alarm_acknowledged` | `incident`, `kind`, `by`, `user_id`, `device_id` |
-| `house_alarm_ended` | `incident`, `kind`, `reason` (`disarmed`, `cleared`, `timeout`), `still_active` |
+| `house_alarm_ended` | `incident`, `kind`, `reason` (`disarmed`, `cleared`, `timeout`), `by` (the user whose code disarmed), `still_active` |
 | `house_alarm_open_sensors` | `open`, `unavailable` (when arming, at the end of the exit delay what was opened since, and when a change of the mode makes open sensors count) |
 | `house_alarm_fault` | `entity_id`, `reason` (`unavailable`, `jammed`) |
 | `house_alarm_unconfirmed` | `entity_id`, `sensor`, `room`, `mode`, `reason` (`open`, `unavailable`) |
@@ -499,8 +526,17 @@ lock, locking no longer arms and unlocking no longer disarms.
   only phones allowed for that kind can use it (checked by device, else by the
   app's user).
 - Swiping the push away is not acknowledging: the push comes back.
+- A short code of digits only slows somebody down who can read the files of
+  Home Assistant. Against guessing on a panel there is the lock.
+- Names of users are visible to everybody who can open Home Assistant, on the
+  panel and in events. They are not in logs, repair issues or diagnostics.
+- House Alarm never logs or stores a code as it is. But Home Assistant puts the
+  data of every action on its event bus and into its database, for any alarm
+  panel, with the code that was entered. To keep codes out of the database,
+  exclude `call_service` under `event_types` in the settings of the recorder.
+  The logbook then no longer shows which action was behind a change.
 - A **default code** in the panel's entity settings would let anyone disarm
-  without the code. House Alarm raises a repair issue when one is set.
+  without a code. House Alarm raises a repair issue when one is set.
 
 ## Known limitations
 
@@ -515,6 +551,11 @@ lock, locking no longer arms and unlocking no longer disarms.
 - After going back to a version without partitions, **further partitions are
   not watched any more, and nothing says so**. The house itself
   goes on. With this version again they are back.
+- Older versions know one code only. After going back to one, the code of one
+  user opens everything there: of one without limits, else of the first who may
+  disarm, else of the first one. That can be a user who is limited or, when all
+  are switched off, one who is switched off: without it, no code would be
+  needed at all. With this version again everything is as before.
 - Night and vacation have no delays, texts or siren switch of their own.
 - House Alarm cannot tell a jammed or stolen sensor from a hub that fails: with
   **Alarm when they stop answering** a hub outage longer than the fault delay
@@ -537,8 +578,11 @@ lock, locking no longer arms and unlocking no longer disarms.
 | Push "Missing in Home Assistant", repair issue "misses entities" | Pick the entity again in the options, for example after moving a device to another integration (see *When an entity is deleted*) |
 | Siren silent | Test mode is off and the siren switch of the mode is on. A tone the siren rejects is left out (see the log) |
 | Repair issue "reaches no phone" | Pick phones for carbon monoxide, gas or heat, or for smoke; for a partition, phones for break-in alarms |
+| "The code was wrong too often" with the right code | Every code is locked for a while after 3 wrong ones, see *Users and codes* |
+| "This code may not do that" | The user may not do it, or not in this partition |
+| Repair issue "A code of House Alarm opens nothing" | The partitions of a user were deleted: pick others, switch the user off, or delete it |
 | "Already in another partition" | A sensor can be in one partition only: take it out of the other one first |
-| Anything else | Download the diagnostics (House Alarm → ⋮ → Download diagnostics). They leave out the code, texts, Wi-Fi names, people, phones and the names of partitions |
+| Anything else | Download the diagnostics (House Alarm → ⋮ → Download diagnostics). They leave out codes, the names of users and partitions, texts, Wi-Fi names, people and phones |
 
 ## Removal
 

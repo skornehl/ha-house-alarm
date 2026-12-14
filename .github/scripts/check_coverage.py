@@ -1,9 +1,9 @@
 """Print the test coverage per module and fail below the quality scale's minimum.
 
 Every module needs more than 95 % (rule test-coverage), the config flow 100 %
-(rule config-flow-test-coverage) and the alarm state machine with the house
-above it 100 %, because a missed branch there is a missed alarm. Reads the JSON
-report of pytest-cov.
+(rule config-flow-test-coverage). The alarm state machine with the house above
+it and the codes need 100 % too: a missed branch there is a missed alarm or an
+open door. Reads the JSON report of pytest-cov.
 """
 from __future__ import annotations
 
@@ -12,7 +12,9 @@ from pathlib import Path
 import sys
 
 MINIMUM = 95.0
-REQUIRED = {"config_flow.py": 100.0, "engine.py": 100.0, "house.py": 100.0}
+REQUIRED = dict.fromkeys(
+    ("config_flow.py", "engine.py", "house.py", "code.py", "users.py"), 100.0
+)
 
 
 def main(report: str) -> int:

@@ -16,19 +16,20 @@ rules:
     comment: >-
       Base entity in entity.py, actions in services.py, the state machine in
       engine.py with the house above it in house.py, its connection to Home
-      Assistant in runtime.py and entities that were deleted in missing.py.
+      Assistant in runtime.py, entities that were deleted in missing.py, users
+      and their codes in users.py and code.py.
   config-flow:
     status: done
     comment: >-
-      The options and the sub-entry of a partition included. Every field has a
-      description, checked by a test. The push texts share
-      the one of their step: the same placeholders and the same meaning of an
-      empty field for all of them.
+      The options and the sub-entries of partitions and users included. Every
+      field has a description, checked by a test. The push texts share the one
+      of their step: the same placeholders and the same meaning of an empty
+      field for all of them.
   config-flow-test-coverage:
     status: done
     comment: >-
       100 % for config_flow.py, enforced in CI; every error with recovery, also
-      when adding and changing a partition.
+      when adding and changing a partition or a user.
   dependency-transparency:
     status: exempt
     comment: No requirements.
@@ -54,7 +55,7 @@ rules:
   runtime-data: done
   test-before-configure:
     status: exempt
-    comment: Nothing to connect to; the flow only picks entities.
+    comment: Nothing to connect to; the forms pick entities and set names and codes.
   test-before-setup:
     status: exempt
     comment: >-
@@ -68,7 +69,8 @@ rules:
   action-exceptions:
     status: done
     comment: >-
-      A wrong, missing or locked code and an entry that is not loaded raise
+      A wrong, missing or locked code, one that may not do this, a panel that is
+      none of House Alarm and an entry that is not loaded raise
       ServiceValidationError.
   config-entry-unloading: done
   docs-configuration-parameters: done
@@ -89,7 +91,9 @@ rules:
   parallel-updates: done
   reauthentication-flow:
     status: exempt
-    comment: No credentials.
+    comment: >-
+      No account to log in to. The codes of users are checked here and never
+      expire.
   test-coverage: done
 
   # Gold
@@ -132,13 +136,13 @@ rules:
     status: done
     comment: >-
       Changes what the setup asked for (lock, persons, entry route, doors and
-      windows); the other options stay. A partition has its own, for everything
-      it consists of.
+      windows); the other options stay. Partitions and users have their own, for
+      everything they consist of.
   repair-issues:
     status: done
     comment: >-
-      Missing entities, alarms that reach no phone, test mode, and a default
-      code that would bypass the alarm code.
+      Missing entities, alarms that reach no phone, test mode, a default code
+      that would bypass the codes, and a user whose partitions were deleted.
   stale-devices:
     status: done
     comment: Deleting a partition removes its device, entities and state.

@@ -18,6 +18,7 @@ from .const import DOMAIN
 from .push import async_update_phone_ids
 from .runtime import HouseAlarm, async_remove_store
 from .services import async_setup_services
+from .users import async_copy_code, async_take_over_code
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -41,6 +42,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: HouseAlarmConfigEntry) -> bool:
     """Set up House Alarm from a config entry."""
+    async_take_over_code(hass, entry)
     async_update_phone_ids(hass, entry)
     alarm = HouseAlarm(hass, entry)
     await alarm.async_load()
@@ -55,6 +57,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: HouseAlarmConfigEntry) -
 
 async def _async_entry_changed(hass: HomeAssistant, entry: HouseAlarmConfigEntry) -> None:
     """Start over with other settings; another title changes nothing."""
+    if async_copy_code(hass, entry):
+        # Called again for that change.
+        return
     if entry.runtime_data.settings_changed:
         entry.runtime_data.async_end_deleted()
         hass.config_entries.async_schedule_reload(entry.entry_id)

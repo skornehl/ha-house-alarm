@@ -8,12 +8,9 @@ from typing import Any
 import voluptuous as vol
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.house_alarm.code import check_code
 from custom_components.house_alarm.const import (
     CONF_AWAY_ENTRY_DELAY,
     CONF_AWAY_EXIT_DELAY,
-    CONF_CODE_FORMAT,
-    CONF_CODE_HASH,
     CONF_CONFIRMATION,
     CONF_CONFIRMATION_TIMEOUT,
     CONF_CONFIRM_GROUPS,
@@ -682,42 +679,11 @@ async def test_options_texts(hass: HomeAssistant, house: dict[str, str]) -> None
 
 async def test_options_code(hass: HomeAssistant, house: dict[str, str]) -> None:
     entry = await setup_alarm(hass, make_options(house))
-    result = await _open(hass, entry, "code")
+    form = await _open(hass, entry, "code")
+    assert suggested(form) == {}
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"code": "12", "remove_code": False}
-    )
-    assert result["errors"] == {"code": "code_too_short"}
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"code": "4711", "remove_code": False}
+        form["flow_id"], {"code_arm_required": True}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    await hass.async_block_till_done()
-    stored = entry.options[CONF_CODE_HASH]
-    # Only the hash is stored (the random salt may contain any digits).
-    assert stored.startswith("pbkdf2_sha256$")
-    assert "4711" not in entry.options.values()
-    assert check_code("4711", stored)
-    assert entry.options[CONF_CODE_FORMAT] == "number"
+    assert entry.options["code_arm_required"] is True
 
-    # Nothing entered keeps it.
-    result = await _open(hass, entry, "code")
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"remove_code": False}
-    )
-    await hass.async_block_till_done()
-    assert entry.options[CONF_CODE_HASH] == stored
-
-    result = await _open(hass, entry, "code")
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"code": "open sesame", "remove_code": False}
-    )
-    await hass.async_block_till_done()
-    assert entry.options[CONF_CODE_FORMAT] == "text"
-
-    result = await _open(hass, entry, "code")
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"remove_code": True}
-    )
-    await hass.async_block_till_done()
-    assert CONF_CODE_HASH not in entry.options
-    assert CONF_CODE_FORMAT not in entry.options

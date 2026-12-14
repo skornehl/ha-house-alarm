@@ -1,7 +1,8 @@
 """Diagnostics: settings and the alarm state.
 
-Left out: the code hash, push tokens, texts and Wi-Fi names. People and
-phones are only counted. Further partitions come without their names.
+Left out: names and code hashes of the users, push tokens, texts and Wi-Fi
+names. People and phones are only counted. Further partitions come without
+their names.
 """
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ from .const import (
 )
 from .engine import Engine
 from .runtime import HouseAlarm
+from .users import users
 
 COUNTED = {CONF_PERSONS, CONF_PRESENCE_SOURCES, *RECIPIENTS.values(), *ACKNOWLEDGERS.values()}
 TO_REDACT = {
@@ -93,6 +95,15 @@ async def async_get_config_entry_diagnostics(
                 "state": _state(alarm, alarm.house.partitions[key]),
             }
             for key, subentry in alarm.subentries.items()
+        ],
+        "users": [
+            {
+                "enabled": user.enabled,
+                "code_format": user.code_format,
+                "rights": sorted(user.rights),
+                "partitions": sorted(user.partitions),
+            }
+            for user in users(entry)
         ],
         "missing": sorted(alarm.entity_id(stored) for stored in alarm.missing),
         "people_home": len(alarm.people_home()),

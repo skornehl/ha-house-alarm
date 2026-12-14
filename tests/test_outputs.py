@@ -72,6 +72,7 @@ async def test_siren_and_hook(
         "sensor": "Kitchen window",
         "room": "Kitchen",
         "sensors": [WINDOW_B],
+        "unavailable": [],
         "people": [],
         "started": incident.started.isoformat(),
     }

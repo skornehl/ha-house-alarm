@@ -17,6 +17,7 @@ from custom_components.house_alarm.engine import (
     AlarmRaised,
     AlarmUpdated,
     ArmingWarning,
+    ConfirmGroup,
     EndPolicy,
     EndReason,
     Engine,
@@ -31,6 +32,7 @@ from custom_components.house_alarm.engine import (
     ModeSettings,
     Role,
     SensorState,
+    SensorUnconfirmed,
     Status,
     UpdateReason,
 )
@@ -1506,3 +1508,256 @@ def test_home_window_leaves_the_vacation_alone() -> None:
         assert engine.status is Status.ARMED_VACATION
     engine.set_lock(LockState.UNLOCKED, berlin(1, 15, 1))
     assert engine.status is Status.DISARMED
+
+
+# A sensor that stops answering while armed raises an alarm (opt-in).
+
+OUTAGE = frozenset({WIN_A, WIN_B, WIN_B_TILT, DOOR, MOTION})
+
+
+def test_outage_raises_an_alarm_after_the_fault_delay() -> None:
+    engine = armed(Mode.AWAY, outage_alarm=OUTAGE)
+    assert engine.set_sensor(WIN_A, GONE, at(100)) == []
+    assert engine.tick(at(399)) == []
+    incident = raised(engine.tick(at(400)))
+    assert incident.sensors == incident.unanswered == (WIN_A,)
+    assert incident.siren is True
+    # No fault push on top, and no second alarm while it stays away.
+    assert engine.faults == {WIN_A}
+    engine.acknowledge(None, None, at(410))
+    assert engine.status is Status.ARMED_AWAY
+    assert engine.next_deadline() is None
+    # Back and open: an alarm like any other.
+    again = raised(engine.set_sensor(WIN_A, OPEN, at(500)))
+    assert again.unanswered == ()
+
+
+def test_short_outage_is_no_alarm() -> None:
+    engine = armed(Mode.AWAY, outage_alarm=OUTAGE)
+    engine.set_sensor(WIN_A, GONE, at(100))
+    engine.set_sensor(WIN_A, CLOSED, at(200))
+    assert engine.tick(at(1000)) == []
+    assert engine.status is Status.ARMED_AWAY
+
+
+def test_outage_of_other_sensors_stays_a_fault() -> None:
+    engine = armed(Mode.AWAY, outage_alarm=frozenset({WIN_A, WATER_A}))
+    engine.set_sensor(WIN_B, GONE, at(100))
+    # Water is never a break-in, whatever the options say.
+    engine.set_sensor(WATER_A, GONE, at(101))
+    assert engine.tick(at(401)) == [
+        FaultReported(WIN_B, FaultReason.UNAVAILABLE),
+        FaultReported(WATER_A, FaultReason.UNAVAILABLE),
+    ]
+
+
+def test_outage_before_arming_is_no_alarm() -> None:
+    # Gone when the door is locked: named in the warning, nothing more.
+    engine = make(outage_alarm=OUTAGE)
+    engine.set_sensor(WIN_A, GONE, T0)
+    engine.set_lock(LockState.LOCKED, at(1))
+    # Gone during the exit delay: a fault.
+    engine.set_sensor(WIN_B, GONE, at(5))
+    assert engine.tick(at(31)) == []
+    assert engine.tick(at(1000)) == [FaultReported(WIN_B, FaultReason.UNAVAILABLE)]
+    assert engine.status is Status.ARMED_AWAY
+
+
+def test_outage_of_a_sensor_that_is_left_out_is_no_alarm() -> None:
+    engine = make(outage_alarm=OUTAGE)
+    engine.set_sensor(WIN_A, OPEN, T0)
+    engine.set_lock(LockState.LOCKED, T0)
+    engine.tick(at(30))
+    engine.set_sensor(WIN_A, GONE, at(100))
+    assert engine.tick(at(400)) == [FaultReported(WIN_A, FaultReason.UNAVAILABLE)]
+
+
+def test_outage_that_starts_to_count_is_no_alarm() -> None:
+    engine = armed(Mode.HOME, outage_alarm=OUTAGE)
+    engine.set_sensor(MOTION, GONE, at(100))
+    engine.set_presence(False, at(200))
+    assert engine.tick(at(500)) == [FaultReported(MOTION, FaultReason.UNAVAILABLE)]
+    # Gone while it counts, then it does not any more.
+    engine.set_sensor(MOTION, CLOSED, at(600))
+    engine.set_sensor(MOTION, GONE, at(601))
+    engine.set_presence(True, at(602))
+    assert engine.tick(at(2000)) == []
+
+
+def test_outage_by_a_restart_or_reload_is_no_alarm() -> None:
+    # The integration of the sensor is not loaded.
+    engine = armed(Mode.AWAY, outage_alarm=OUTAGE)
+    engine.set_sensor(WIN_A, GONE, at(100), unloaded=True)
+    assert engine.tick(at(400)) == [FaultReported(WIN_A, FaultReason.UNAVAILABLE)]
+    # It went away first, then its integration was unloaded.
+    engine.set_sensor(WIN_B, GONE, at(500))
+    engine.set_sensor(WIN_B, GONE, at(501), unloaded=True)
+    assert engine.tick(at(800)) == [FaultReported(WIN_B, FaultReason.UNAVAILABLE)]
+    # Home Assistant or House Alarm restarts during the outage.
+    engine.set_sensor(DOOR, GONE, at(900))
+    restored = Engine.from_dict(engine.config, engine.as_dict())
+    assert restored.tick(at(5000)) == [FaultReported(DOOR, FaultReason.UNAVAILABLE)]
+    assert restored.status is Status.ARMED_AWAY
+
+
+def test_outage_of_the_entry_route_has_no_entry_delay() -> None:
+    engine = armed(Mode.AWAY, outage_alarm=OUTAGE)
+    engine.set_sensor(DOOR, GONE, at(100))
+    assert raised(engine.tick(at(400))).unanswered == (DOOR,)
+
+
+def test_outages_and_openings_in_one_alarm() -> None:
+    engine = armed(Mode.AWAY, outage_alarm=OUTAGE)
+    raised(engine.set_sensor(WIN_A, OPEN, at(100)))
+    engine.set_sensor(WIN_B, GONE, at(101))
+    (update,) = engine.tick(at(401))
+    assert isinstance(update, AlarmUpdated)
+    assert update.incident.sensors == (WIN_A, WIN_B)
+    assert update.incident.unanswered == (WIN_B,)
+    # The other contact of the same window: told already, a fault only.
+    engine.set_sensor(WIN_B_TILT, GONE, at(402))
+    assert engine.tick(at(702)) == [FaultReported(WIN_B_TILT, FaultReason.UNAVAILABLE)]
+    # The window answers: it is open.
+    (update,) = engine.set_sensor(WIN_B, OPEN, at(800))
+    assert isinstance(update, AlarmUpdated)
+    assert update.incident.sensors == (WIN_A, WIN_B)
+    assert update.incident.unanswered == ()
+    restored = Engine.from_dict(engine.config, engine.as_dict())
+    assert restored.as_dict() == engine.as_dict()
+
+
+# Confirmation groups: an alarm only when several sensors detect.
+
+PAIR = (ConfirmGroup(frozenset({WIN_A, WIN_B, WIN_B_TILT})),)
+
+
+def test_one_sensor_of_a_group_alone_raises_no_alarm() -> None:
+    engine = armed(Mode.AWAY, confirm_groups=PAIR)
+    assert engine.set_sensor(WIN_A, OPEN, at(100)) == [SensorUnconfirmed(WIN_A, Mode.AWAY)]
+    assert engine.status is Status.ARMED_AWAY
+    # Open and not answering for a moment is no second detection.
+    engine.set_sensor(WIN_A, GONE, at(101))
+    assert engine.set_sensor(WIN_A, OPEN, at(102)) == []
+    # Too late.
+    assert engine.set_sensor(WIN_B, OPEN, at(161)) == [SensorUnconfirmed(WIN_B, Mode.AWAY)]
+    # Closed and opened again within the window: the two confirm each other.
+    engine.set_sensor(WIN_A, CLOSED, at(170))
+    incident = raised(engine.set_sensor(WIN_A, OPEN, at(221)))
+    assert incident.sensors == (WIN_B, WIN_A)
+
+
+def test_two_contacts_of_one_window_do_not_confirm_each_other() -> None:
+    engine = armed(Mode.AWAY, confirm_groups=PAIR)
+    engine.set_sensor(WIN_B, OPEN, at(100))
+    assert engine.set_sensor(WIN_B_TILT, OPEN, at(101)) == [
+        SensorUnconfirmed(WIN_B_TILT, Mode.AWAY)
+    ]
+    # Another device does; the window is named once.
+    assert raised(engine.set_sensor(WIN_A, OPEN, at(110))).sensors == (WIN_B, WIN_A)
+
+
+def test_group_survives_a_restart() -> None:
+    engine = armed(Mode.AWAY, confirm_groups=PAIR)
+    engine.set_sensor(WIN_A, OPEN, at(100))
+    restored = Engine.from_dict(engine.config, engine.as_dict())
+    assert restored.as_dict() == engine.as_dict()
+    raised(restored.set_sensor(WIN_B, OPEN, at(160)))
+
+
+def test_group_starts_over_when_armed_again() -> None:
+    engine = armed(Mode.AWAY, confirm_groups=PAIR)
+    engine.set_sensor(WIN_A, OPEN, at(100))
+    engine.set_sensor(WIN_A, CLOSED, at(101))
+    engine.disarm(at(102))
+    engine.arm(Mode.HOME, at(103))
+    assert engine.set_sensor(WIN_B, OPEN, at(104)) == [SensorUnconfirmed(WIN_B, Mode.HOME)]
+
+
+def test_sensors_outside_the_group_and_hazards_need_no_confirmation() -> None:
+    sensors = {**SENSORS, "binary_sensor.other": Role.PERIMETER}
+    groups = (ConfirmGroup(frozenset({WIN_A, WIN_B, WATER_A, SMOKE_A})),)
+    engine = armed(Mode.AWAY, sensors=sensors, confirm_groups=groups)
+    assert raised(engine.set_sensor(WATER_A, OPEN, at(100))).kind is Kind.WATER
+    assert raised(engine.set_sensor(SMOKE_A, OPEN, at(101))).kind is Kind.SMOKE
+    engine.set_sensor("binary_sensor.other", CLOSED, at(102))
+    incident = raised(engine.set_sensor("binary_sensor.other", OPEN, at(103)))
+    # With an alarm on, the sensors of the group just join.
+    (update,) = engine.set_sensor(WIN_A, OPEN, at(104))
+    assert isinstance(update, AlarmUpdated)
+    assert update.incident.sensors == (*incident.sensors, WIN_A)
+
+
+def test_open_sensor_of_a_group_is_named_at_arming_and_the_rest_is_enough() -> None:
+    engine = make(confirm_groups=PAIR)
+    engine.set_sensor(WIN_A, OPEN, T0)
+    assert engine.set_lock(LockState.LOCKED, T0) == [ArmingWarning((WIN_A,), ())]
+    engine.tick(at(30))
+    # The open window cannot confirm anything: the other would be silent for good.
+    assert raised(engine.set_sensor(WIN_B, OPEN, at(100))).sensors == (WIN_B,)
+
+
+def test_group_with_a_sensor_that_cannot_detect() -> None:
+    # Does not count in the mode.
+    engine = armed(Mode.HOME, confirm_groups=PAIR, sensor_modes=BEDROOM)
+    raised(engine.set_sensor(WIN_B, OPEN, at(100)))
+    # Does not answer.
+    engine = armed(Mode.AWAY, confirm_groups=PAIR)
+    engine.set_sensor(WIN_A, GONE, at(100))
+    raised(engine.set_sensor(WIN_B, OPEN, at(101)))
+    # Answers: it has to confirm.
+    engine = armed(Mode.AWAY, confirm_groups=PAIR)
+    engine.set_sensor(WIN_A, GONE, at(100))
+    engine.set_sensor(WIN_A, CLOSED, at(101))
+    assert isinstance(engine.set_sensor(WIN_B, OPEN, at(102))[0], SensorUnconfirmed)
+
+
+def test_group_of_the_entry_route_and_motion_keeps_the_entry_delay() -> None:
+    groups = (ConfirmGroup(frozenset({DOOR, MOTION})),)
+    engine = armed(Mode.AWAY, confirm_groups=groups)
+    assert isinstance(engine.set_sensor(DOOR, OPEN, at(100))[0], SensorUnconfirmed)
+    assert engine.status is Status.ARMED_AWAY
+    assert engine.set_sensor(MOTION, OPEN, at(105)) == []
+    assert engine.status is Status.PENDING
+    # Stored with both sensors; the alarm names both.
+    restored = Engine.from_dict(engine.config, engine.as_dict())
+    assert restored.as_dict() == engine.as_dict()
+    assert raised(restored.tick(at(135))).sensors == (DOOR, MOTION)
+
+
+def test_group_with_a_window_raises_at_once() -> None:
+    groups = (ConfirmGroup(frozenset({DOOR, WIN_A})),)
+    engine = armed(Mode.AWAY, confirm_groups=groups)
+    engine.set_sensor(DOOR, OPEN, at(100))
+    assert raised(engine.set_sensor(WIN_A, OPEN, at(105))).sensors == (DOOR, WIN_A)
+    # Also during an entry delay that something else started.
+    engine = armed(Mode.AWAY, confirm_groups=PAIR)
+    engine.set_sensor(DOOR, OPEN, at(100))
+    assert isinstance(engine.set_sensor(WIN_A, OPEN, at(101))[0], SensorUnconfirmed)
+    assert raised(engine.set_sensor(WIN_B, OPEN, at(102))).sensors == (DOOR, WIN_A, WIN_B)
+
+
+def test_outage_in_a_group_has_to_be_confirmed() -> None:
+    engine = armed(Mode.AWAY, confirm_groups=PAIR, outage_alarm=OUTAGE)
+    engine.set_sensor(WIN_A, GONE, at(100))
+    # Alone: the fault push as without the option, and the detection is kept.
+    assert engine.tick(at(400)) == [
+        SensorUnconfirmed(WIN_A, Mode.AWAY, unanswered=True),
+        FaultReported(WIN_A, FaultReason.UNAVAILABLE),
+    ]
+    incident = raised(engine.set_sensor(WIN_B, OPEN, at(430)))
+    assert incident.sensors == (WIN_A, WIN_B)
+    assert incident.unanswered == (WIN_A,)
+
+
+def test_group_of_three() -> None:
+    sensors = {**SENSORS, "binary_sensor.other": Role.PERIMETER}
+    groups = (
+        ConfirmGroup(
+            frozenset({WIN_A, WIN_B, "binary_sensor.other"}), 3, timedelta(seconds=10)
+        ),
+    )
+    engine = armed(Mode.AWAY, sensors=sensors, confirm_groups=groups)
+    engine.set_sensor("binary_sensor.other", CLOSED, at(99))
+    assert isinstance(engine.set_sensor(WIN_A, OPEN, at(100))[0], SensorUnconfirmed)
+    assert isinstance(engine.set_sensor(WIN_B, OPEN, at(105))[0], SensorUnconfirmed)
+    raised(engine.set_sensor("binary_sensor.other", OPEN, at(110)))

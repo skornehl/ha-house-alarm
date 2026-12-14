@@ -29,6 +29,7 @@ from .const import (
     EVENT_FAULT,
     EVENT_OPEN_SENSORS,
     EVENT_TRIGGERED,
+    EVENT_UNCONFIRMED,
     SCRIPTS,
     SIREN_DURATIONS,
     TEST_SIREN_DURATION,
@@ -41,6 +42,7 @@ from .engine import (
     Effect,
     FaultReported,
     Incident,
+    SensorUnconfirmed,
 )
 from .helpers import option, resolve
 
@@ -139,6 +141,8 @@ class Outputs:
                 EVENT_FAULT,
                 {"entity_id": alarm.entity_id(effect.entity), "reason": effect.reason.value},
             )
+        elif isinstance(effect, SensorUnconfirmed):
+            bus.async_fire(EVENT_UNCONFIRMED, alarm.unconfirmed_values(effect))
 
     # Siren
 

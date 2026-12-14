@@ -16,8 +16,14 @@ TEXTS: Mapping[str, Mapping[str, str]] = {
         "intrusion_home_message": (
             "{sensor} opened at {time} while the door is locked. At home: {people}."
         ),
+        "intrusion_home_unanswered": (
+            "{sensor} stopped answering while armed (alarm at {time}). At home: {people}."
+        ),
         "intrusion_away_title": "🚔 BREAK-IN: {room}",
         "intrusion_away_message": "{sensor} opened at {time}. Nobody at home, door locked.",
+        "intrusion_away_unanswered": (
+            "{sensor} stopped answering while armed (alarm at {time}). Nobody at home."
+        ),
         "water_title": "🌊 Water detected: {room}",
         "water_message": "{sensor} detects water ({time}).",
         "smoke_title": "🧯 SMOKE ALARM: {room}",
@@ -51,6 +57,14 @@ TEXTS: Mapping[str, Mapping[str, str]] = {
         "intrusion_home_message": (
             "{sensor} wurde um {time} geöffnet, die Haustür ist abgeschlossen. "
             "Zu Hause: {people}."
+        ),
+        "intrusion_home_unanswered": (
+            "{sensor} antwortet nicht mehr, obwohl die Anlage scharf ist (Alarm um {time}). "
+            "Zu Hause: {people}."
+        ),
+        "intrusion_away_unanswered": (
+            "{sensor} antwortet nicht mehr, obwohl die Anlage scharf ist (Alarm um {time}). "
+            "Niemand zu Hause."
         ),
         "intrusion_away_title": "🚔 EINBRUCH: {room}",
         "intrusion_away_message": (

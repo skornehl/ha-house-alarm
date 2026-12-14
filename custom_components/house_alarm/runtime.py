@@ -46,11 +46,13 @@ from .engine import (
     Kind,
     LockState,
     Mode,
+    SensorUnconfirmed,
 )
 from .helpers import (
     describe,
     engine_config,
     is_present,
+    is_unloaded,
     lock_state,
     option,
     resolve,
@@ -212,7 +214,9 @@ class HouseAlarm:
             effects += self.engine.set_presence(True, now)
         for entity_id, stored in self._sensors.items():
             if (state := self.hass.states.get(entity_id)) is not None:
-                effects += self.engine.set_sensor(stored, sensor_state(state), now)
+                effects += self.engine.set_sensor(
+                    stored, sensor_state(state), now, unloaded=True
+                )
         effects += self.engine.set_presence(anyone_home, now)
         if locked is LockState.LOCKED:
             effects += self.engine.set_lock(locked, now)
@@ -384,6 +388,7 @@ class HouseAlarm:
                 "sensor": first.name if first else None,
                 "room": first.room if first else None,
                 "sensors": entity_ids,
+                "unavailable": [self.entity_id(stored) for stored in incident.unanswered],
                 "people": people,
                 "started": incident.started.isoformat(),
             }
@@ -393,6 +398,18 @@ class HouseAlarm:
             "sensor": ", ".join(place.name for place in places) or text(self.hass, "manual"),
             "time": dt_util.as_local(incident.started).strftime("%H:%M"),
             "people": ", ".join(people) or text(self.hass, "nobody"),
+        }
+
+    def unconfirmed_values(self, effect: SensorUnconfirmed) -> dict[str, Any]:
+        """Return what is known about a sensor that detected alone."""
+        entity_id = self.entity_id(effect.sensor)
+        place = describe(self.hass, entity_id)
+        return {
+            "entity_id": entity_id,
+            "sensor": place.name,
+            "room": place.room,
+            "mode": effect.mode.value if effect.mode else None,
+            "reason": "unavailable" if effect.unanswered else "open",
         }
 
     def people_home(self) -> list[str]:
@@ -424,7 +441,9 @@ class HouseAlarm:
         if entity_id in self._presence:
             effects += self.engine.set_presence(self._anyone_home(), now)
         if (stored := self._sensors.get(entity_id)) is not None:
-            effects += self.engine.set_sensor(stored, sensor_state(new_state), now)
+            effects += self.engine.set_sensor(
+                stored, sensor_state(new_state), now, unloaded=is_unloaded(new_state)
+            )
         self._handle(effects)
 
     @callback

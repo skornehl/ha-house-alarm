@@ -86,6 +86,35 @@ windows count in every mode, motion only *away* and on *vacation*.
   A push names it, like when arming. Not for sensors that go off on their own:
   device class motion, moving, occupancy, presence, sound or vibration.
 
+### Confirmation by several sensors (optional)
+
+The sensors of a group only raise a break-in alarm when several of them detect
+within a time, for example two motion sensors within a minute.
+
+- One alone raises no alarm and sends no push. It is in the logbook (event
+  entity, type `unconfirmed`), fires `house_alarm_unconfirmed` and stays out
+  until it closes.
+- Devices count, not entities: two contacts of one window count once.
+- If too few sensors of a group can detect, those that are left are enough:
+  a sensor that does not count in the mode, was open when arming (the push
+  names it) or does not answer cannot confirm.
+- Entry route and motion confirm each other with the entry delay; with a door
+  or window in it the alarm goes off at once.
+- Once an alarm is on, sensors of a group join it without confirmation.
+- Only for doors, windows and motion, never for water and smoke.
+
+### Sensors that stop answering (optional)
+
+Normally a sensor that does not answer is a fault: a push, no alarm. Sensors
+picked for **Alarm when they stop answering** raise a break-in alarm instead,
+after the same time, when they go away while armed.
+
+- The push says that the sensor stopped answering. Its text is built in, also
+  when the break-in text was changed.
+- Still only a fault: after a restart or reload of Home Assistant, House Alarm
+  or the sensor's integration, when the sensor was already gone or open when
+  arming, and alone in a confirmation group.
+
 ### Home window (optional)
 
 With **Armed at home from / until** set, for example 22:00 to 06:00, the house
@@ -168,6 +197,11 @@ Four lists: the sensors that do **not** count when armed at home, at night,
 away and on vacation. A sensor that is added later counts as usual for its
 list (*Inside* only away and on vacation).
 
+### Confirmation by several sensors
+
+Up to three groups: the sensors, how many devices have to detect (2 or more)
+and within how many seconds. A sensor can be in one group only.
+
 ### Water, smoke, faults and test mode
 
 | Option | Default | Meaning |
@@ -176,6 +210,7 @@ list (*Inside* only away and on vacation).
 | Smoke alarm ends | also on its own | Or only with the button |
 | Lasts at most | 15 min | For alarms that also end on their own |
 | Report a sensor that does not answer after | 5 min | Short outages are not reported |
+| Alarm when they stop answering | – | Doors, windows and motion sensors that raise an alarm instead of a fault (see *How it decides*) |
 | Test mode switches itself off after | 60 min | 0 keeps it on until it is switched off (see *Test mode*) |
 
 ### Push notifications
@@ -257,7 +292,7 @@ One device, **House Alarm**:
 | Siren when someone / nobody is at home | Whether a break-in alarm uses the siren in that mode (default off / on); also for night / vacation |
 | Test mode | No siren, pushes marked as test; switches itself off unless its duration is 0 |
 | Test alarm | A test break-in alarm without siren |
-| Alarm (event) | `intrusion`, `water`, `smoke`, `test`, `acknowledged`, `ended` |
+| Alarm (event) | `intrusion`, `water`, `smoke`, `unconfirmed`, `test`, `acknowledged`, `ended` |
 
 ## Actions
 
@@ -270,11 +305,12 @@ One device, **House Alarm**:
 
 | Event | Data |
 |---|---|
-| `house_alarm_triggered` | `incident`, `kind`, `mode`, `test`, `manual`, `entity_id`, `sensor`, `room`, `sensors`, `people`, `started` |
+| `house_alarm_triggered` | `incident`, `kind`, `mode`, `test`, `manual`, `entity_id`, `sensor`, `room`, `sensors`, `unavailable` (those of `sensors` that stopped answering), `people`, `started` |
 | `house_alarm_acknowledged` | `incident`, `kind`, `by`, `user_id`, `device_id` |
 | `house_alarm_ended` | `incident`, `kind`, `reason` (`disarmed`, `cleared`, `timeout`), `still_active` |
 | `house_alarm_open_sensors` | `open`, `unavailable` (when arming, and when a change of the mode makes open sensors count) |
 | `house_alarm_fault` | `entity_id`, `reason` (`unavailable`, `jammed`) |
+| `house_alarm_unconfirmed` | `entity_id`, `sensor`, `room`, `mode`, `reason` (`open`, `unavailable`) |
 
 `mode` is `home`, `night`, `away` or `vacation` (break-in alarms only).
 
@@ -357,6 +393,9 @@ entity is removed, a repair issue names it.
   Someone who gets in without a sensor (a window without a contact) can unlock
   from inside; *Unlocking needs someone at home* narrows this.
 - Night and vacation have no delays, texts or siren switch of their own.
+- House Alarm cannot tell a jammed or stolen sensor from a hub that fails: with
+  **Alarm when they stop answering** a hub outage longer than the fault delay
+  raises an alarm. An outage that started before a restart is only a fault.
 - One siren. One House Alarm per Home Assistant.
 - Push texts follow the language of Home Assistant, English or German.
 

@@ -8,16 +8,23 @@ import pytest
 
 from custom_components.house_alarm.const import (
     CONF_CONFIRMATION,
+    CONF_CONFIRM_GROUPS,
     CONF_ENTRY_SENSORS,
     CONF_INTERIOR_SENSORS,
     CONF_INTRUSION_ACKNOWLEDGERS,
     CONF_INTRUSION_RECIPIENTS,
+    CONF_OUTAGE_ALARM,
     CONF_PERIMETER_SENSORS,
     CONF_SENSOR_MODES,
+    CONF_SIREN,
     CONF_SMOKE_RECIPIENTS,
     CONF_WATER_RECIPIENTS,
     EVENT_ACKNOWLEDGED,
+    EVENT_FAULT,
+    EVENT_TRIGGERED,
+    EVENT_UNCONFIRMED,
 )
+from custom_components.house_alarm.diagnostics import async_get_config_entry_diagnostics
 from custom_components.house_alarm.engine import Kind, Mode, Status
 from custom_components.house_alarm.push import (
     ACK_PREFIX,
@@ -39,12 +46,14 @@ from .conftest import (
     DOOR,
     LOCK,
     PERSON_A,
+    SIREN,
     SMOKE,
     WATER,
     WINDOW_A,
     WINDOW_B,
     TestPhone,
     arm_away,
+    entity,
     later,
     make_options,
     set_state,
@@ -520,6 +529,113 @@ async def test_inside_window_with_a_registry_entry(
     registry.async_update_entity(DOOR, original_device_class="motion")
     entry = await setup_alarm(hass, options)
     assert entry.runtime_data.engine.config.self_clearing == {house[DOOR]}
+
+
+async def test_sensor_that_stops_answering(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    siren: dict[str, list[ServiceCall]],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    changes = {
+        CONF_OUTAGE_ALARM: [house[WINDOW_B], WINDOW_A],
+        CONF_SIREN: SIREN,
+        # A text of the user that says "open".
+        "intrusion_home_message": "{sensor} is open!",
+    }
+    entry = await setup_alarm(hass, _options(house, phones, **changes))
+    triggered = async_capture_events(hass, EVENT_TRIGGERED)
+    faults = async_capture_events(hass, EVENT_FAULT)
+    a = phones["a"]
+    await arm_away(hass, freezer)
+    await set_state(hass, WINDOW_B, "unavailable")
+    await later(hass, freezer, 301)
+    push = a.calls[-1].data
+    assert push["title"] == "🚔 BREAK-IN: Kitchen"
+    assert push["message"] == (
+        f"Kitchen window stopped answering while armed (alarm at {_now()}). Nobody at home."
+    )
+    assert push["data"]["channel"] == "alarm_stream"
+    assert len(siren["turn_on"]) == 1
+    assert triggered[-1].data["sensors"] == triggered[-1].data["unavailable"] == [WINDOW_B]
+    assert faults == []
+
+    # At home, and another window opens during the alarm: the text of the user
+    # for what opened, the rest is named as not answering.
+    entry.runtime_data.disarm()
+    await set_state(hass, PERSON_A, "home")
+    await set_state(hass, WINDOW_B, "off")
+    entry.runtime_data.arm(Mode.HOME)
+    await set_state(hass, WINDOW_B, "unavailable")
+    await later(hass, freezer, 301)
+    assert a.calls[-1].data["message"] == (
+        f"Kitchen window stopped answering while armed (alarm at {_now()}). At home: Person A."
+    )
+    await set_state(hass, WINDOW_A, "on")
+    assert a.calls[-1].data["message"] == (
+        "test_window_a is open! Not answering: Kitchen window."
+    )
+
+
+async def test_reloaded_integration_of_a_sensor_is_no_alarm(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    options = _options(house, phones, **{CONF_OUTAGE_ALARM: [house[WINDOW_B]]})
+    entry = await setup_alarm(hass, options)
+    await arm_away(hass, freezer)
+    # What Home Assistant writes when the integration is unloaded.
+    hass.states.async_set(WINDOW_B, "unavailable", {"restored": True})
+    await hass.async_block_till_done()
+    await later(hass, freezer, 301)
+    assert entry.runtime_data.engine.status is Status.ARMED_AWAY
+    assert phones["a"].calls[-1].data["title"] == "⚠️ Fault: Kitchen window"
+
+    # House Alarm itself reloads during an outage.
+    await set_state(hass, WINDOW_B, "off")
+    hass.states.async_set(WINDOW_B, "unavailable")
+    await hass.async_block_till_done()
+    await later(hass, freezer, 60)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await later(hass, freezer, 301)
+    assert entry.runtime_data.engine.status is Status.ARMED_AWAY
+    assert phones["a"].calls[-1].data["title"] == "⚠️ Fault: Kitchen window"
+
+
+async def test_unconfirmed_sensor_sends_no_push(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    group = {"sensors": [house[WINDOW_B], WINDOW_A], "count": 2, "window": 60}
+    entry = await setup_alarm(hass, _options(house, phones, **{CONF_CONFIRM_GROUPS: [group]}))
+    unconfirmed = async_capture_events(hass, EVENT_UNCONFIRMED)
+    await arm_away(hass, freezer)
+    await set_state(hass, WINDOW_B, "on")
+    assert entry.runtime_data.engine.status is Status.ARMED_AWAY
+    assert phones["a"].calls == []
+    data = {
+        "entity_id": WINDOW_B,
+        "sensor": "Kitchen window",
+        "room": "Kitchen",
+        "mode": "away",
+        "reason": "open",
+    }
+    assert [event.data for event in unconfirmed] == [data]
+    # In the logbook by the event entity.
+    event = hass.states.get(entity(hass, "event", "alarm"))
+    assert event is not None
+    assert event.attributes["event_type"] == "unconfirmed"
+    assert {key: event.attributes[key] for key in data} == data
+    diagnostics = await async_get_config_entry_diagnostics(hass, entry)
+    assert list(diagnostics["state"]["hits"]) == [WINDOW_B]
+
+    await set_state(hass, WINDOW_A, "on")
+    assert phones["a"].calls[-1].data["message"].startswith("Kitchen window, test_window_a opened")
 
 
 async def test_custom_texts_and_test_alarms(

@@ -1,7 +1,7 @@
 """The config flow and the options flow."""
 from __future__ import annotations
 
-from datetime import time
+from datetime import time, timedelta
 from typing import Any
 
 import voluptuous as vol
@@ -15,6 +15,7 @@ from custom_components.house_alarm.const import (
     CONF_CODE_HASH,
     CONF_CONFIRMATION,
     CONF_CONFIRMATION_TIMEOUT,
+    CONF_CONFIRM_GROUPS,
     CONF_ENTRY_SENSORS,
     CONF_FAULT_DELAY,
     CONF_HOME_ENTRY_DELAY,
@@ -28,6 +29,7 @@ from custom_components.house_alarm.const import (
     CONF_INTRUSION_SCRIPT,
     CONF_INTRUSION_SIREN_DURATION,
     CONF_LOCK,
+    CONF_OUTAGE_ALARM,
     CONF_PERIMETER_SENSORS,
     CONF_PERSONS,
     CONF_PRESENCE_SOURCES,
@@ -53,11 +55,12 @@ from custom_components.house_alarm.const import (
     DOMAIN,
     TITLE,
 )
-from custom_components.house_alarm.engine import Mode
+from custom_components.house_alarm.engine import ConfirmGroup, Mode
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import entity_registry as er
 
 from .conftest import (
     DOOR,
@@ -90,6 +93,11 @@ def suggested(result: Any) -> dict[str, Any]:
         for key in schema.schema
         if key.description and "suggested_value" in key.description
     }
+
+
+def suggested_section(result: Any, key: str) -> dict[str, Any]:
+    """Return the suggested values of a section of a form."""
+    return suggested({"data_schema": result["data_schema"].schema[key].schema})
 
 
 async def test_user_flow_creates_the_entry(
@@ -202,6 +210,7 @@ async def _open(hass: HomeAssistant, entry: MockConfigEntry, step: str) -> Any:
         "general",
         "sensors",
         "modes",
+        "confirm",
         "alarms",
         "push",
         "siren",
@@ -411,6 +420,85 @@ async def test_modes_follow_the_picked_sensors(
     assert entry.options[CONF_SENSOR_MODES] == {}
 
 
+GROUP_OFF = {"sensors": [], "count": 2, "window": 60}
+
+
+async def test_options_confirm(hass: HomeAssistant, house: dict[str, str]) -> None:
+    entry = await setup_alarm(hass, make_options(house))
+    # Two contacts of one device.
+    er.async_get(hass).async_update_entity(
+        DOOR, device_id=er.async_get(hass).async_get(WINDOW_B).device_id
+    )
+    result = await _open(hass, entry, "confirm")
+    group = result["data_schema"].schema["group_1"].schema.schema
+    assert group["sensors"].config["include_entities"] == [DOOR, WINDOW_A, WINDOW_B, MOTION]
+    for first, second, error in (
+        ([WINDOW_A, MOTION], [MOTION, WINDOW_B], "confirm_duplicate"),
+        ([WINDOW_A], [], "confirm_too_few"),
+        ([DOOR, WINDOW_B], [], "confirm_too_few"),
+    ):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {
+                "group_1": {"sensors": first, "count": 2, "window": 60},
+                "group_2": {"sensors": second, "count": 2, "window": 60},
+                "group_3": GROUP_OFF,
+            },
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {"base": error}
+        # What was picked is still there.
+        shown = suggested_section(result, "group_1")
+        assert shown["sensors"] == first
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            "group_1": GROUP_OFF,
+            "group_2": {"sensors": [WINDOW_B, MOTION], "count": 2.0, "window": 90.0},
+            "group_3": GROUP_OFF,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert entry.options[CONF_CONFIRM_GROUPS] == [
+        {"sensors": [house[WINDOW_B], MOTION], "count": 2, "window": 90}
+    ]
+    assert entry.runtime_data.engine.config.confirm_groups == (
+        ConfirmGroup(frozenset({house[WINDOW_B], MOTION}), 2, timedelta(seconds=90)),
+    )
+    shown = suggested_section(await _open(hass, entry, "confirm"), "group_1")
+    assert shown == {"sensors": [WINDOW_B, MOTION], "count": 2, "window": 90}
+
+
+async def test_settings_of_a_removed_sensor_are_forgotten(
+    hass: HomeAssistant, house: dict[str, str]
+) -> None:
+    changes = {
+        CONF_OUTAGE_ALARM: [WINDOW_A, house[WINDOW_B]],
+        CONF_CONFIRM_GROUPS: [
+            {"sensors": [WINDOW_A, MOTION, house[WINDOW_B]], "count": 2, "window": 60},
+            {"sensors": [WINDOW_A, house[DOOR]], "count": 2, "window": 60},
+        ],
+    }
+    entry = await setup_alarm(hass, make_options(house, **changes))
+    result = await _open(hass, entry, "sensors")
+    await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_ENTRY_SENSORS: [DOOR],
+            CONF_PERIMETER_SENSORS: [WINDOW_B],
+            CONF_INTERIOR_SENSORS: [MOTION],
+        },
+    )
+    await hass.async_block_till_done()
+    assert entry.options[CONF_OUTAGE_ALARM] == [house[WINDOW_B]]
+    # One group is left without a partner.
+    assert entry.options[CONF_CONFIRM_GROUPS] == [
+        {"sensors": [MOTION, house[WINDOW_B]], "count": 2, "window": 60}
+    ]
+
+
 async def test_options_alarms(hass: HomeAssistant, house: dict[str, str]) -> None:
     entry = await setup_alarm(hass, make_options(house))
     result = await _open(hass, entry, "alarms")
@@ -426,6 +514,7 @@ async def test_options_alarms(hass: HomeAssistant, house: dict[str, str]) -> Non
             CONF_SMOKE_END: "button",
             CONF_SMOKE_MAX_DURATION: 15,
             CONF_FAULT_DELAY: 10,
+            CONF_OUTAGE_ALARM: [WINDOW_B],
             CONF_TEST_MODE_DURATION: 0,
         },
     )

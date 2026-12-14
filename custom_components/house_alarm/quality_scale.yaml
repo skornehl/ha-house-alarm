@@ -15,8 +15,14 @@ rules:
     status: done
     comment: >-
       Base entity in entity.py, actions in services.py, the state machine in
-      engine.py and its connection to Home Assistant in runtime.py.
-  config-flow: done
+      engine.py with the house above it in house.py, its connection to Home
+      Assistant in runtime.py and entities that were deleted in missing.py.
+  config-flow:
+    status: done
+    comment: >-
+      Every field has a description, checked by a test. The push texts share
+      the one of their step: the same placeholders and the same meaning of an
+      empty field for all of them.
   config-flow-test-coverage:
     status: done
     comment: 100 % for config_flow.py, enforced in CI; every error with recovery.

@@ -137,6 +137,11 @@
               "sensors": "Sensors",
               "count": "So many have to detect",
               "window": "Within"
+            },
+            "data_description": {
+              "sensors": "Empty: the group is not used. A sensor can be in one group only.",
+              "count": "Devices, not sensors: two contacts of one window count once.",
+              "window": "The time between the first and the last of them. Detections further apart never raise an alarm together."
             }
           },
           "group_2": {
@@ -145,6 +150,11 @@
               "sensors": "Sensors",
               "count": "So many have to detect",
               "window": "Within"
+            },
+            "data_description": {
+              "sensors": "Empty: the group is not used. A sensor can be in one group only.",
+              "count": "Devices, not sensors: two contacts of one window count once.",
+              "window": "The time between the first and the last of them. Detections further apart never raise an alarm together."
             }
           },
           "group_3": {
@@ -153,6 +163,11 @@
               "sensors": "Sensors",
               "count": "So many have to detect",
               "window": "Within"
+            },
+            "data_description": {
+              "sensors": "Empty: the group is not used. A sensor can be in one group only.",
+              "count": "Devices, not sensors: two contacts of one window count once.",
+              "window": "The time between the first and the last of them. Detections further apart never raise an alarm together."
             }
           }
         }
@@ -175,13 +190,18 @@
           "heat_max_duration": "Heat alarm lasts at most"
         },
         "data_description": {
+          "water_end": "With the button it stays on until someone presses Alarm off, also when it is dry again; the push then says so.",
           "water_max_duration": "Only when it also ends on its own.",
+          "smoke_end": "With the button it stays on until someone presses Alarm off, also when the smoke is gone; the push then says so.",
           "smoke_max_duration": "Only when it also ends on its own.",
           "fault_delay": "Short outages, for example during a restart, are not reported.",
           "outage_alarm_sensors": "Doors, windows and motion sensors that raise a break-in alarm instead of a fault push when they stop answering while armed, after the time above. Not after a restart, and not when they were already gone when arming. If a hub fails, all its sensors stop answering.",
           "test_mode_duration": "0 keeps it on until you switch it off, for example while trying House Alarm next to existing automations. Otherwise it switches itself off so it is not forgotten.",
+          "carbon_monoxide_end": "With the button it stays on until someone presses Alarm off. On its own it also ends when the room was aired, while the source may still be there.",
           "carbon_monoxide_max_duration": "Only when it also ends on its own.",
+          "gas_end": "With the button it stays on until someone presses Alarm off. On its own it also ends when the room was aired, while the leak may still be there.",
           "gas_max_duration": "Only when it also ends on its own.",
+          "heat_end": "With the button it stays on until someone presses Alarm off, also when it has cooled down; the push then says so.",
           "heat_max_duration": "Only when it also ends on its own."
         }
       },
@@ -205,10 +225,14 @@
           "heat_acknowledgers": "May acknowledge heat alarms"
         },
         "data_description": {
+          "intrusion_recipients": "They also get wrong codes, open windows when arming, and faults of the lock, doors, windows and motion sensors. Empty: nobody gets any of that.",
           "intrusion_acknowledgers": "Empty: every phone that gets the alarm.",
+          "water_recipients": "They also get faults of the water sensors. Empty: a water alarm reaches no phone, only the siren and the script.",
           "water_acknowledgers": "Empty: every phone that gets the alarm.",
+          "smoke_recipients": "They also get faults of the smoke detectors, and the alarms for carbon monoxide, gas and heat that have no phones of their own. Empty: a smoke alarm reaches no phone, only the siren and the script.",
           "smoke_acknowledgers": "Empty: every phone that gets the alarm.",
           "confirmation": "An alarm push without a receipt is sent again, at most twice. iPhones send no receipts and are left out.",
+          "confirmation_timeout": "Only with delivery receipts. Too short sends pushes twice to a phone with a slow connection.",
           "carbon_monoxide_recipients": "Empty: the phones for smoke alarms, else the ones for break-in alarms, and who may acknowledge there.",
           "carbon_monoxide_acknowledgers": "Empty: every phone that gets the alarm.",
           "gas_recipients": "Empty: the phones for smoke alarms, else the ones for break-in alarms, and who may acknowledge there.",
@@ -242,11 +266,26 @@
           "heat_script": "Script for heat alarms"
         },
         "data_description": {
+          "siren": "Which alarms use it is picked below, for break-in alarms with the siren switches. Empty: no siren, alarms are only pushed. Alarms in test mode do not use it.",
           "siren_tone": "Only if the siren has tones.",
           "siren_volume": "Only if the siren can set its volume.",
           "intrusion_siren_duration": "Whether break-in alarms use the siren is switched per mode with the siren switches. A test alarm with siren runs for 15 seconds.",
+          "water_siren_duration": "After this time the siren stops; the alarm stays on.",
+          "smoke_siren_duration": "After this time the siren stops; the alarm stays on.",
+          "water_siren": "Off: a water alarm is only pushed and runs its script, also with nobody at home.",
+          "smoke_siren": "Off: only the detectors themselves wake people up, House Alarm sends a push and runs the script.",
           "intrusion_script": "Started when the alarm goes off, with the alarm's data as variables (incident, kind, mode, test, entity_id, sensor, room, sensors, people, started). It can stop when the alarm binary sensor turns off.",
-          "gas_script": "Nothing should be switched when gas leaks, not even a light: a spark is enough."
+          "water_script": "For example to close a valve. Same variables as for break-in alarms. Empty: nothing runs.",
+          "smoke_script": "For example an announcement, or lights on the way out. Same variables as for break-in alarms. Empty: nothing runs.",
+          "carbon_monoxide_siren_duration": "After this time the siren stops; the alarm stays on.",
+          "carbon_monoxide_siren": "Off: only the detectors themselves wake people up, House Alarm sends a push and runs the script.",
+          "carbon_monoxide_script": "For example an announcement to go outside. Same variables as for break-in alarms. Empty: nothing runs.",
+          "gas_siren_duration": "After this time the siren stops; the alarm stays on.",
+          "gas_siren": "Off: only the detectors themselves warn, House Alarm sends a push and runs the script. Switching the siren on is switching something, too: keep it away from where gas can leak.",
+          "gas_script": "Nothing should be switched when gas leaks, not even a light: a spark is enough.",
+          "heat_siren_duration": "After this time the siren stops; the alarm stays on.",
+          "heat_siren": "Off: only the detectors themselves warn, House Alarm sends a push and runs the script.",
+          "heat_script": "For example an announcement, or lights on the way out. Same variables as for break-in alarms. Empty: nothing runs."
         }
       },
       "texts": {
@@ -277,7 +316,8 @@
           "remove_code": "Remove the code"
         },
         "data_description": {
-          "code": "At least {min_length} characters; digits only show a keypad. Empty keeps the current code."
+          "code": "At least {min_length} characters; digits only show a keypad. Empty keeps the current code.",
+          "remove_code": "Disarming and acknowledging then need no code any more. A new code entered above is ignored."
         }
       }
     },

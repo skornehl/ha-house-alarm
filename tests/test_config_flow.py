@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from datetime import time, timedelta
+import json
+from pathlib import Path
 from typing import Any
 
 import voluptuous as vol
@@ -59,7 +61,7 @@ from custom_components.house_alarm.engine import ConfirmGroup, Mode
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, section
 from homeassistant.helpers import entity_registry as er
 
 from .conftest import (
@@ -81,6 +83,8 @@ from .conftest import (
     make_options,
     setup_alarm,
 )
+
+STRINGS = Path(__file__).parent.parent / "custom_components" / "house_alarm" / "strings.json"
 
 GONE = "0123456789abcdef0123456789abcdef"
 
@@ -223,6 +227,28 @@ async def _open(hass: HomeAssistant, entry: MockConfigEntry, step: str) -> Any:
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == step
     return result
+
+
+async def test_every_field_of_the_options_has_texts(
+    hass: HomeAssistant, house: dict[str, str]
+) -> None:
+    """A field that is in no text file would have no label either."""
+    detectors = {
+        f"{kind}_sensors": [f"binary_sensor.test_{kind}"]
+        for kind in ("carbon_monoxide", "gas", "heat")
+    }
+    entry = await setup_alarm(hass, make_options(house, **detectors))
+    steps = json.loads(STRINGS.read_text())["options"]["step"]
+    for step in steps["init"]["menu_options"]:
+        form = await _open(hass, entry, step)
+        texts = steps[step]
+        fields = {str(field): value for field, value in form["data_schema"].schema.items()}
+        sections = {key: value for key, value in fields.items() if isinstance(value, section)}
+        assert set(texts.get("data", {})) == set(fields) - set(sections)
+        assert set(texts.get("sections", {})) == set(sections)
+        for key, value in sections.items():
+            assert set(texts["sections"][key]["data"]) == {str(f) for f in value.schema.schema}
+        hass.config_entries.options.async_abort(form["flow_id"])
 
 
 async def test_options_general(hass: HomeAssistant, house: dict[str, str]) -> None:

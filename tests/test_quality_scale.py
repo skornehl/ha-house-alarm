@@ -1,14 +1,37 @@
-"""quality_scale.yaml lists every rule (hassfest does not check custom integrations)."""
+"""quality_scale.yaml lists every rule (hassfest does not check custom integrations).
+
+And what the rules ask for that nothing else checks: a description for every
+field of the forms.
+"""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+import json
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
 
 FILE = Path(__file__).parent.parent / "custom_components" / "house_alarm" / "quality_scale.yaml"
+TEXTS = [FILE.with_name("strings.json"), *sorted(FILE.with_name("translations").glob("*.json"))]
+
+# The description of the step covers them: the same placeholders, and an empty
+# field means the same for all.
+DESCRIBED_BY_THEIR_STEP = {
+    ("options", "texts", field)
+    for field in (
+        "intrusion_home_title", "intrusion_home_message",
+        "intrusion_away_title", "intrusion_away_message",
+        "water_title", "water_message",
+        "smoke_title", "smoke_message",
+        "carbon_monoxide_title", "carbon_monoxide_message",
+        "gas_title", "gas_message",
+        "heat_title", "heat_message",
+    )
+}
 
 RULES = {
     "bronze": [
@@ -78,3 +101,27 @@ async def test_statuses_and_comments() -> None:
         assert value["status"] in ("done", "exempt"), name
         assert value["comment"].strip(), name
         assert not PULL_REQUEST.search(value["comment"]), name
+
+
+def _forms(texts: dict[str, Any]) -> Iterator[tuple[str, str, dict[str, Any]]]:
+    """Yield flow, step and texts of every form; sections count as forms."""
+    for flow in ("config", "options"):
+        for step, form in texts[flow]["step"].items():
+            yield flow, step, form
+            for name, section in form.get("sections", {}).items():
+                yield flow, f"{step}.{name}", section
+
+
+@pytest.mark.parametrize("path", TEXTS, ids=lambda path: path.name)
+async def test_every_field_has_a_description(path: Path) -> None:
+    texts = json.loads(path.read_text())
+    missing = {
+        (flow, step, field)
+        for flow, step, form in _forms(texts)
+        for field, label in form.get("data", {}).items()
+        # Repeating the label explains nothing.
+        if form.get("data_description", {}).get(field, "").strip(" .") in ("", label)
+    }
+    assert missing == DESCRIBED_BY_THEIR_STEP
+    for flow, step, _ in DESCRIBED_BY_THEIR_STEP:
+        assert texts[flow]["step"][step]["description"]

@@ -25,6 +25,7 @@ from custom_components.house_alarm.engine import (
     LockState,
     Mode,
     ModeSettings,
+    PartitionsOff,
     Role,
     SensorState,
     Status,
@@ -112,7 +113,8 @@ def test_open_windows_are_told_per_partition() -> None:
     house = make()
     house.set_sensor(CELLAR_WINDOW, OPEN, T0)
     assert house.set_lock(LockState.LOCKED, T0) == [
-        ArmingWarning((CELLAR_WINDOW,), (), partition=CELLAR)
+        ArmingWarning((CELLAR_WINDOW,), (), partition=CELLAR),
+        PartitionsOff((GARAGE,)),
     ]
 
 
@@ -283,7 +285,7 @@ def test_a_new_follower_arms_with_what_is_open() -> None:
     # The inputs of a start: the window is open, the door still locked.
     assert house.set_sensor(CELLAR_WINDOW, OPEN, at(100)) == []
     assert house.set_lock(LockState.LOCKED, at(100)) == []
-    assert house.tick(at(100)) == [ArmingWarning((CELLAR_WINDOW,), (), partition=CELLAR)]
+    assert house.started(at(100)) == [ArmingWarning((CELLAR_WINDOW,), (), partition=CELLAR)]
     house.tick(at(130))
     assert house.partitions[CELLAR].status is Status.ARMED_AWAY
 
@@ -294,7 +296,7 @@ def test_a_new_follower_knows_who_is_at_home() -> None:
     house.set_lock(LockState.LOCKED, T0)
     again = _with_new_cellar(house)
     again.set_sensor(CELLAR_WINDOW, CLOSED, at(10))
-    again.tick(at(10))
+    again.started(at(10))
     assert again.partitions[CELLAR].status is Status.ARMED_HOME
 
 
@@ -303,12 +305,69 @@ def test_a_new_follower_stays_off_in_a_disarmed_house() -> None:
     house.disarm(at(40))
     again = _with_new_cellar(house)
     again.set_sensor(CELLAR_WINDOW, CLOSED, at(50))
-    again.tick(at(50))
+    again.started(at(50))
     assert again.partitions[CELLAR].status is Status.DISARMED
     # It follows from the next time on.
     again.set_lock(LockState.UNLOCKED, at(60))
     again.set_lock(LockState.LOCKED, at(70))
     assert again.partitions[CELLAR].status is Status.ARMING
+
+
+def _changed(house: House, seconds: float, **follows: bool) -> House:
+    """Restart with partitions that follow or no longer do."""
+    main, parts = configs(home_window=house.main.config.home_window)
+    window = main.home_window
+    for key, follow in follows.items():
+        parts[key] = replace(
+            parts[key],
+            follows=follow,
+            lock=LOCK if follow else "",
+            home_window=window if follow else None,
+        )
+    again = House(main, parts)
+    again.load(house.as_dict())
+    again.apply_options(at(seconds))
+    return again
+
+
+def test_a_follower_becomes_armed_by_hand() -> None:
+    again = _changed(armed(), 50, cellar=False)
+    assert again.started(at(50)) == []
+    # It stays armed, but neither the door nor presence has a say any more.
+    assert again.set_presence(True, at(60)) == []
+    assert statuses(again) == [Status.ARMED_HOME, Status.ARMED_AWAY, Status.ARMED_AWAY]
+    again.set_lock(LockState.UNLOCKED, at(70))
+    assert statuses(again)[:2] == [Status.DISARMED, Status.ARMED_AWAY]
+
+
+def test_a_waiting_follower_becomes_armed_by_hand() -> None:
+    house = make(home_window=(time(22), time(6)))
+    house.set_presence(True, T0)
+    house.set_lock(LockState.LOCKED, T0)
+    assert house.partitions[CELLAR].held is True
+    again = _changed(house, 50, cellar=False)
+    again.started(at(50))
+    again.set_presence(False, at(60))
+    assert statuses(again) == [Status.ARMING, Status.DISARMED, Status.DISARMED]
+
+
+@pytest.mark.parametrize("by_hand", [True, False])
+def test_armed_by_hand_becomes_a_follower(by_hand: bool) -> None:
+    house = armed()
+    if not by_hand:
+        house.disarm(at(40), GARAGE)
+    again = _changed(house, 50, garage=True)
+    # The gate was opened meanwhile: not while arming on an old state.
+    effects = again.set_sensor(GATE, OPEN, at(50), unloaded=True)
+    if by_hand:
+        # It was armed, so this is a break-in.
+        assert raised(effects)[0] == GARAGE
+        return
+    assert effects == []
+    assert again.started(at(50)) == [ArmingWarning((GATE,), (), partition=GARAGE)]
+    assert statuses(again)[2] is Status.ARMING
+    again.set_lock(LockState.UNLOCKED, at(60))
+    assert statuses(again) == [Status.DISARMED] * 3
 
 
 def test_state_of_an_unknown_format_starts_disarmed() -> None:
@@ -320,6 +379,107 @@ def test_state_of_an_unknown_format_starts_disarmed() -> None:
     again.load(data)
     assert statuses(again) == [Status.ARMED_AWAY, Status.DISARMED, Status.ARMED_AWAY]
     assert set(again.partitions) == {MAIN, CELLAR, GARAGE}
+
+
+def test_partitions_armed_by_hand_are_named_when_the_house_arms_away() -> None:
+    house = make()
+    off = PartitionsOff((GARAGE,))
+    # Somebody is at home: nothing to tell.
+    house.set_presence(True, T0)
+    assert house.set_lock(LockState.LOCKED, T0) == []
+    # The last one leaves.
+    assert house.set_presence(False, at(10)) == [off]
+    assert house.tick(at(40)) == []
+    # Whoever disarms one later knows.
+    house.arm(Mode.AWAY, at(50), GARAGE)
+    assert house.disarm(at(60), GARAGE) == []
+    # Told once, also over a restart.
+    again = House(*configs())
+    again.load(house.as_dict())
+    assert again.started(at(70)) == []
+    # A vacation armed on the panel counts as well.
+    assert house.arm(Mode.VACATION, at(80)) == []
+    house.disarm(at(90))
+    assert house.arm(Mode.VACATION, at(100)) == [off]
+    house.disarm(at(110))
+    house.arm(Mode.AWAY, at(120), GARAGE)
+    assert house.arm(Mode.AWAY, at(130)) == []
+    # The cellar follows; disarmed alone it was somebody's decision.
+    house.disarm(at(140), CELLAR)
+    assert house.tick(at(200)) == []
+
+
+@pytest.mark.parametrize("alone", [True, False])
+def test_removing_a_partition_ends_its_alarm(alone: bool) -> None:
+    house = armed()
+    _, incident = raised(house.set_sensor(GATE, OPEN, at(100)))
+    if not alone:
+        house.set_sensor(WATER, OPEN, at(101))
+    (effect,) = house.remove(GARAGE, at(110))
+    assert isinstance(effect, AlarmEnded)
+    assert effect.incident.id == incident.id
+    assert effect.partition == GARAGE
+    # The water alarm of the house still needs the siren.
+    assert effect.siren_off is alone
+    assert statuses(house) == [Status.ARMED_AWAY, Status.ARMED_AWAY, Status.DISARMED]
+    assert len(house.incidents) == (0 if alone else 1)
+
+
+def test_removing_a_partition_ends_its_test_alarm() -> None:
+    house = armed()
+    raised(house.test_alarm(Kind.INTRUSION, Mode.AWAY, True, at(100), GARAGE))
+    (effect,) = house.remove(GARAGE, at(110))
+    assert isinstance(effect, AlarmAcknowledged)
+    assert effect.siren_off is True
+    assert house.incidents == {}
+
+
+def test_two_alarms_at_once_are_acknowledged_on_their_own() -> None:
+    house = armed()
+    _, cellar = raised(house.set_sensor(CELLAR_WINDOW, OPEN, at(100)))
+    _, garage = raised(house.set_sensor(GATE, OPEN, at(100)))
+    assert cellar.id != garage.id and cellar.token != garage.token
+    assert cellar.partition == CELLAR and garage.partition == GARAGE
+    house.acknowledge(cellar.id, None, at(110))
+    assert list(house.incidents) == [garage.id]
+    assert statuses(house)[1:] == [Status.ARMED_AWAY, Status.TRIGGERED]
+
+
+@pytest.mark.parametrize("window", [CLOSED, OPEN, GONE])
+def test_a_sensor_moves_to_another_partition_while_armed(window: SensorState) -> None:
+    house = armed()
+    if window is GONE:
+        house.set_sensor(WINDOW, GONE, at(50))
+    data = house.as_dict()
+    main, parts = configs(sensors={DOOR: Role.ENTRY, WATER: Role.WATER})
+    parts[GARAGE] = replace(parts[GARAGE], sensors={GATE: Role.PERIMETER, WINDOW: Role.PERIMETER})
+    again = House(main, parts)
+    again.load(data)
+    # The inputs of a start.
+    effects = again.apply_sensor_modes(at(100))
+    effects += again.set_sensor(WINDOW, window, at(100), unloaded=True)
+    effects += again.started(at(100))
+    assert statuses(again) == [Status.ARMED_AWAY] * 3
+    assert effects == ([ArmingWarning((WINDOW,), (), partition=GARAGE)] if window is OPEN else [])
+    # It belongs to the garage from now on.
+    again.set_sensor(WINDOW, CLOSED, at(110))
+    assert raised(again.set_sensor(WINDOW, OPEN, at(120)))[0] == GARAGE
+    assert again.main.status is Status.ARMED_AWAY
+
+
+def test_a_running_entry_delay_goes_on_when_its_sensor_moves() -> None:
+    house = armed(away=ModeSettings(timedelta(0), timedelta(seconds=30)))
+    assert house.set_sensor(DOOR, OPEN, at(100)) == []
+    assert house.main.status is Status.PENDING
+    main, parts = configs(sensors={WINDOW: Role.PERIMETER, WATER: Role.WATER})
+    parts[GARAGE] = replace(parts[GARAGE], sensors={GATE: Role.PERIMETER, DOOR: Role.ENTRY})
+    again = House(main, parts)
+    again.load(house.as_dict())
+    # Saving a form must not call off what may be a break-in.
+    assert again.set_sensor(DOOR, OPEN, at(110), unloaded=True) == []
+    partition, incident = raised(again.tick(at(130)))
+    assert partition == MAIN
+    assert incident.sensors == (DOOR,)
 
 
 def test_missing_entities_go_to_their_partition() -> None:

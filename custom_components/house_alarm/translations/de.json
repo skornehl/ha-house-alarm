@@ -35,11 +35,172 @@
       }
     },
     "error": {
-      "duplicate_sensor": "Ein Melder darf nur in einer Liste stehen."
+      "duplicate_sensor": "Ein Melder darf nur in einer Liste stehen.",
+      "sensor_elsewhere": "Schon in einem anderen Alarmbereich: {taken}. Ein Melder darf nur in einem stehen."
     },
     "abort": {
       "single_instance_allowed": "House Alarm ist bereits eingerichtet.",
       "reconfigure_successful": "Die Einrichtung wurde geändert."
+    }
+  },
+  "config_subentries": {
+    "partition": {
+      "initiate_flow": {
+        "user": "Alarmbereich hinzufügen",
+        "reconfigure": "Alarmbereich ändern"
+      },
+      "entry_type": "Alarmbereich",
+      "step": {
+        "user": {
+          "title": "Neuer Alarmbereich",
+          "description": "Ein Teil des Grundstücks mit eigenem Panel, etwa die Garage oder eine Einliegerwohnung. Mindestens einen Melder wählen; ein Melder darf nur in einem Alarmbereich stehen. Verzögerungen, Melder je Modus, Bestätigung und Handys lassen sich danach ändern.",
+          "data": {
+            "name": "Name",
+            "armed_by": "Schärfen",
+            "entry_sensors": "Eingangsweg",
+            "perimeter_sensors": "Türen und Fenster",
+            "interior_sensors": "Innen (Bewegung)"
+          },
+          "data_description": {
+            "name": "So heißen sein Gerät und sein Panel, auch in Pushes. Späteres Ändern lässt die Entitäts-IDs, wie sie sind.",
+            "armed_by": "Ein Alarmbereich, der mitläuft, wird zusammen mit dem Haus scharf und unscharf: durch das Schloss, das Panel und das Zeitfenster zu Hause. Am eigenen Panel lässt er sich trotzdem einzeln entschärfen.",
+            "entry_sensors": "Öffnen startet die Eingangsverzögerung statt eines Alarms.",
+            "perimeter_sensors": "Lösen sofort aus.",
+            "interior_sensors": "Nur, wenn niemand zu Hause ist, außer du stellst es unter Melder je Modus anders ein."
+          }
+        },
+        "reconfigure": {
+          "title": "Alarmbereich ändern",
+          "menu_options": {
+            "sensors": "Name, Schärfen und Melder",
+            "delays": "Verzögerungen und Ausfälle",
+            "modes": "Melder je Modus",
+            "confirm": "Bestätigung durch mehrere Melder",
+            "push": "Handys"
+          }
+        },
+        "sensors": {
+          "title": "Name, Schärfen und Melder",
+          "description": "Mindestens einen Melder wählen; ein Melder darf nur in einem Alarmbereich stehen.",
+          "data": {
+            "name": "Name",
+            "armed_by": "Schärfen",
+            "entry_sensors": "Eingangsweg",
+            "perimeter_sensors": "Türen und Fenster",
+            "interior_sensors": "Innen (Bewegung)"
+          },
+          "data_description": {
+            "name": "So heißen sein Gerät und sein Panel, auch in Pushes. Späteres Ändern lässt die Entitäts-IDs, wie sie sind.",
+            "armed_by": "Ein Alarmbereich, der mitläuft, wird zusammen mit dem Haus scharf und unscharf: durch das Schloss, das Panel und das Zeitfenster zu Hause. Am eigenen Panel lässt er sich trotzdem einzeln entschärfen.",
+            "entry_sensors": "Öffnen startet die Eingangsverzögerung statt eines Alarms.",
+            "perimeter_sensors": "Lösen sofort aus.",
+            "interior_sensors": "Nur, wenn niemand zu Hause ist, außer du stellst es unter Melder je Modus anders ein."
+          }
+        },
+        "delays": {
+          "title": "Verzögerungen und Ausfälle",
+          "data": {
+            "home_exit_delay": "Ausgangsverzögerung, wenn jemand zu Hause ist",
+            "home_entry_delay": "Eingangsverzögerung, wenn jemand zu Hause ist",
+            "away_exit_delay": "Ausgangsverzögerung, wenn niemand zu Hause ist",
+            "away_entry_delay": "Eingangsverzögerung, wenn niemand zu Hause ist",
+            "outage_alarm_sensors": "Alarm, wenn sie nicht mehr antworten"
+          },
+          "data_description": {
+            "home_exit_delay": "Sekunden nach dem Abschließen, bis die Anlage scharf ist.",
+            "home_entry_delay": "Sekunden, die der Eingangsweg offen sein darf, bevor der Alarm losgeht.",
+            "away_exit_delay": "Sekunden nach dem Abschließen, bis die Anlage scharf ist.",
+            "away_entry_delay": "Sekunden, die der Eingangsweg offen sein darf, bevor der Alarm losgeht.",
+            "outage_alarm_sensors": "Türen, Fenster und Bewegungsmelder, die Einbruchalarm statt einer Störungsmeldung auslösen, wenn sie scharf nicht mehr antworten, nach der Zeit für Störungen in den Optionen. Nicht nach einem Neustart und nicht, wenn sie beim Schärfen schon weg waren. Fällt eine Zentrale aus, antworten alle ihre Melder nicht mehr."
+          }
+        },
+        "modes": {
+          "title": "Melder je Modus",
+          "description": "Welche Melder in einem Modus nicht zählen, etwa das Schlafzimmerfenster zu Hause und nachts. Sie lösen dort keinen Alarm aus und werden weder als offen noch als gestört gemeldet. Das Schloss schärft zu Hause oder abwesend; Nacht und Urlaub schärfst du am Panel oder per Automation.",
+          "data": {
+            "not_armed_home": "Zu Hause nicht scharf",
+            "not_armed_night": "Nachts nicht scharf",
+            "not_armed_away": "Abwesend nicht scharf",
+            "not_armed_vacation": "Im Urlaub nicht scharf"
+          },
+          "data_description": {
+            "not_armed_home": "Jemand ist zu Hause. Melder aus der Liste Innen stehen hier von Haus aus.",
+            "not_armed_night": "Verzögerungen, Sirenenschalter und Texte wie zu Hause.",
+            "not_armed_away": "Niemand ist zu Hause.",
+            "not_armed_vacation": "Verzögerungen, Sirenenschalter und Texte wie abwesend. Kommt jemand heim, ändert das den Modus nicht."
+          }
+        },
+        "confirm": {
+          "title": "Bestätigung durch mehrere Melder",
+          "description": "Die Melder einer Gruppe lösen erst dann Einbruchalarm aus, wenn mehrere in kurzer Zeit auslösen, etwa zwei Bewegungsmelder. Einer allein gibt keinen Alarm und keinen Push; er steht im Logbuch und bleibt ausgenommen, bis er schließt. Zwei Melder desselben Geräts zählen einmal. Können zu wenige Melder einer Gruppe auslösen (im Modus nicht scharf, beim Schärfen offen, ohne Antwort), reichen die übrigen. Eine leere Gruppe wird nicht benutzt.",
+          "sections": {
+            "group_1": {
+              "name": "Gruppe 1",
+              "data": {
+                "sensors": "Melder",
+                "count": "So viele müssen auslösen",
+                "window": "Innerhalb von"
+              },
+              "data_description": {
+                "sensors": "Leer: Die Gruppe wird nicht benutzt. Ein Melder darf nur in einer Gruppe stehen.",
+                "count": "Geräte, nicht Melder: Zwei Kontakte eines Fensters zählen einmal.",
+                "window": "Die Zeit zwischen dem ersten und dem letzten. Liegt mehr dazwischen, lösen sie nie zusammen aus."
+              }
+            },
+            "group_2": {
+              "name": "Gruppe 2",
+              "data": {
+                "sensors": "Melder",
+                "count": "So viele müssen auslösen",
+                "window": "Innerhalb von"
+              },
+              "data_description": {
+                "sensors": "Leer: Die Gruppe wird nicht benutzt. Ein Melder darf nur in einer Gruppe stehen.",
+                "count": "Geräte, nicht Melder: Zwei Kontakte eines Fensters zählen einmal.",
+                "window": "Die Zeit zwischen dem ersten und dem letzten. Liegt mehr dazwischen, lösen sie nie zusammen aus."
+              }
+            },
+            "group_3": {
+              "name": "Gruppe 3",
+              "data": {
+                "sensors": "Melder",
+                "count": "So viele müssen auslösen",
+                "window": "Innerhalb von"
+              },
+              "data_description": {
+                "sensors": "Leer: Die Gruppe wird nicht benutzt. Ein Melder darf nur in einer Gruppe stehen.",
+                "count": "Geräte, nicht Melder: Zwei Kontakte eines Fensters zählen einmal.",
+                "window": "Die Zeit zwischen dem ersten und dem letzten. Liegt mehr dazwischen, lösen sie nie zusammen aus."
+              }
+            }
+          }
+        },
+        "push": {
+          "title": "Handys",
+          "description": "Handys für Einbruchalarme in diesem Alarmbereich. Beide leer lassen, um die des Hauses zu nehmen.",
+          "data": {
+            "intrusion_recipients": "Handys für Einbruchalarme",
+            "intrusion_acknowledgers": "Dürfen Einbruchalarme quittieren"
+          },
+          "data_description": {
+            "intrusion_recipients": "Bekommen auch offene Fenster beim Schärfen und Störungen der Melder dieses Alarmbereichs. Leer: die Handys des Hauses, und wer dort quittieren darf.",
+            "intrusion_acknowledgers": "Leer: jedes Handy, das den Alarm bekommt."
+          }
+        }
+      },
+      "error": {
+        "name_missing": "Einen Namen eingeben.",
+        "name_taken": "Diesen Namen gibt es schon.",
+        "no_sensors": "Mindestens einen Melder wählen.",
+        "duplicate_sensor": "Ein Melder darf nur in einer Liste stehen.",
+        "sensor_elsewhere": "Schon in einem anderen Alarmbereich: {taken}. Ein Melder darf nur in einem stehen.",
+        "acknowledger_not_recipient": "Quittieren können nur Handys, die den Alarm bekommen.",
+        "confirm_duplicate": "Ein Melder darf nur in einer Gruppe stehen.",
+        "confirm_too_few": "Eine Gruppe braucht mindestens so viele Geräte, wie auslösen müssen. Zwei Melder eines Geräts zählen einmal."
+      },
+      "abort": {
+        "reconfigure_successful": "Der Alarmbereich wurde geändert."
+      }
     }
   },
   "options": {
@@ -290,7 +451,7 @@
       },
       "texts": {
         "title": "Push-Texte",
-        "description": "Platzhalter: {room}, {sensor}, {time}, {people}. Ein unveränderter Text folgt dem eingebauten (auch bei einer anderen Sprache); ein leerer kehrt zu ihm zurück.",
+        "description": "Platzhalter: {room}, {sensor}, {time}, {people}, {partition}. Ein unveränderter Text folgt dem eingebauten (auch bei einer anderen Sprache); ein leerer kehrt zu ihm zurück.",
         "data": {
           "intrusion_home_title": "Einbruch, jemand zu Hause: Titel",
           "intrusion_home_message": "Einbruch, jemand zu Hause: Text",
@@ -329,7 +490,8 @@
       "home_window_incomplete": "Beide Uhrzeiten setzen oder keine.",
       "home_window_empty": "Die beiden Uhrzeiten müssen sich unterscheiden.",
       "confirm_duplicate": "Ein Melder darf nur in einer Gruppe stehen.",
-      "confirm_too_few": "Eine Gruppe braucht mindestens so viele Geräte, wie auslösen müssen. Zwei Melder eines Geräts zählen einmal."
+      "confirm_too_few": "Eine Gruppe braucht mindestens so viele Geräte, wie auslösen müssen. Zwei Melder eines Geräts zählen einmal.",
+      "sensor_elsewhere": "Schon in einem anderen Alarmbereich: {taken}. Ein Melder darf nur in einem stehen."
     }
   },
   "selector": {
@@ -348,6 +510,12 @@
         "carbon_monoxide": "Kohlenmonoxid",
         "gas": "Gas",
         "heat": "Hitze"
+      }
+    },
+    "armed_by": {
+      "options": {
+        "main": "Zusammen mit dem Haus",
+        "hand": "Nur von Hand oder per Automation"
       }
     }
   },
@@ -452,7 +620,7 @@
   "issues": {
     "missing_entities": {
       "title": "House Alarm fehlen Entitäten",
-      "description": "Diese konfigurierten Entitäten gibt es nicht mehr: {entities}. Bis sie ersetzt sind, überwacht House Alarm sie nicht. In den Optionen von House Alarm neu auswählen (etwa nach dem Umzug von Geräten in eine andere Integration)."
+      "description": "Diese konfigurierten Entitäten gibt es nicht mehr: {entities}. Bis sie ersetzt sind, überwacht House Alarm sie nicht. In den Optionen von House Alarm (oder im Alarmbereich, zu dem sie gehören) neu auswählen (etwa nach dem Umzug von Geräten in eine andere Integration)."
     },
     "test_mode": {
       "title": "House Alarm ist im Testmodus",
@@ -468,7 +636,7 @@
     },
     "no_phone": {
       "title": "House Alarm erreicht kein Handy",
-      "description": "Diese Alarme bekommt kein Handy: {kinds}. In den Optionen von House Alarm unter *Push-Benachrichtigungen* Handys dafür oder für Rauchalarme wählen."
+      "description": "Diese Alarme bekommt kein Handy: {kinds}. In den Optionen von House Alarm unter *Push-Benachrichtigungen* Handys dafür wählen. Für Kohlenmonoxid, Gas und Hitze reichen Handys für Rauchalarme, für einen Alarmbereich die für Einbruchalarme."
     }
   },
   "exceptions": {
@@ -483,16 +651,23 @@
     },
     "not_loaded": {
       "message": "House Alarm ist nicht eingerichtet oder nicht geladen."
+    },
+    "unknown_panel": {
+      "message": "{entity_id} ist kein Panel von House Alarm."
     }
   },
   "services": {
     "acknowledge": {
       "name": "Quittieren",
-      "description": "Quittiert alle aktiven Alarme: Die Sirene stoppt und die Pushes verschwinden. Die Anlage bleibt scharf.",
+      "description": "Quittiert alle aktiven Alarme oder die eines Alarmbereichs: Die Sirene stoppt und die Pushes verschwinden. Die Anlage bleibt scharf.",
       "fields": {
         "code": {
           "name": "Code",
           "description": "Nötig, wenn ein Code gesetzt ist."
+        },
+        "panel": {
+          "name": "Panel",
+          "description": "Das Panel eines Alarmbereichs, um nur dessen Alarme zu quittieren. Leer: alle Alarme."
         }
       }
     },
@@ -507,6 +682,10 @@
         "siren": {
           "name": "Sirene",
           "description": "Sirene 15 Sekunden ertönen lassen."
+        },
+        "panel": {
+          "name": "Panel",
+          "description": "Das Panel des Alarmbereichs, in dem ein Einbruchalarm getestet wird. Leer: das Haus. Die anderen Arten gehören immer zum Haus."
         }
       }
     }

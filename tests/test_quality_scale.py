@@ -105,11 +105,13 @@ async def test_statuses_and_comments() -> None:
 
 def _forms(texts: dict[str, Any]) -> Iterator[tuple[str, str, dict[str, Any]]]:
     """Yield flow, step and texts of every form; sections count as forms."""
-    for flow in ("config", "options"):
-        for step, form in texts[flow]["step"].items():
-            yield flow, step, form
-            for name, section in form.get("sections", {}).items():
-                yield flow, f"{step}.{name}", section
+    flows = {flow: texts[flow] for flow in ("config", "options")}
+    flows |= {f"config_subentries.{key}": flow for key, flow in texts["config_subentries"].items()}
+    for name, flow in flows.items():
+        for step, form in flow["step"].items():
+            yield name, step, form
+            for key, section in form.get("sections", {}).items():
+                yield name, f"{step}.{key}", section
 
 
 @pytest.mark.parametrize("path", TEXTS, ids=lambda path: path.name)

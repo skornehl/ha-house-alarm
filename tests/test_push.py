@@ -38,13 +38,13 @@ from custom_components.house_alarm.push import (
 from homeassistant.core import Context, EventOrigin, HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_capture_events,
 )
 
 from .conftest import (
+    IN_HOUSE,
     DOOR,
     LOCK,
     PERSON_A,
@@ -54,6 +54,7 @@ from .conftest import (
     WINDOW_A,
     WINDOW_B,
     TestPhone,
+    alarm_time,
     arm_away,
     entity,
     later,
@@ -76,10 +77,6 @@ def _options(house: dict[str, str], phones: dict[str, TestPhone], **changes: Any
     )
 
 
-def _now() -> str:
-    return dt_util.as_local(dt_util.utcnow()).strftime("%H:%M")
-
-
 def _press(hass: HomeAssistant, call: ServiceCall, **data: Any) -> None:
     action = call.data["data"]["actions"][0]["action"]
     hass.bus.async_fire(
@@ -96,6 +93,8 @@ async def test_alarm_push_and_button(
     phones: dict[str, TestPhone],
     freezer: FrozenDateTimeFactory,
 ) -> None:
+    # Armed after the exit delay, so the alarm is a minute later: 05:08 here.
+    freezer.move_to("2026-01-10T13:07:30+00:00")
     entry = await setup_alarm(hass, _options(house, phones))
     events = async_capture_events(hass, EVENT_ACKNOWLEDGED)
     await arm_away(hass, freezer)
@@ -106,7 +105,7 @@ async def test_alarm_push_and_button(
     push = a.calls[0].data
     incident = next(iter(entry.runtime_data.engine.incidents.values()))
     assert push["title"] == "🚔 BREAK-IN: Kitchen"
-    assert push["message"] == f"Kitchen window opened at {_now()}. Nobody at home, door locked."
+    assert push["message"] == "Kitchen window opened at 05:08. Nobody at home, door locked."
     assert push["data"] == {
         "tag": f"house_alarm_{incident.id}",
         "channel": "alarm_stream",
@@ -139,6 +138,7 @@ async def test_alarm_push_and_button(
         "by": "Test Phone B",
         "user_id": None,
         "device_id": b.device_id,
+        **IN_HOUSE,
     }
 
 
@@ -148,14 +148,14 @@ async def test_german_texts_and_people(
     phones: dict[str, TestPhone],
 ) -> None:
     hass.config.language = "de"
-    await setup_alarm(hass, _options(house, phones))
+    entry = await setup_alarm(hass, _options(house, phones))
     await set_state(hass, "person.test_a", "home")
     await set_state(hass, LOCK, "locked")
     await set_state(hass, WINDOW_B, "on")
     push = phones["a"].calls[0].data
     assert push["title"] == "🕵️ Potenzieller Einbruch: Kitchen"
     assert push["message"] == (
-        f"Kitchen window wurde um {_now()} geöffnet, die Haustür ist abgeschlossen. "
+        f"Kitchen window wurde um {alarm_time(entry)} geöffnet, die Haustür ist abgeschlossen. "
         "Zu Hause: Person A."
     )
     assert push["data"]["actions"][0]["title"] == "🔕 Alarm aus"
@@ -546,8 +546,6 @@ async def test_sensor_that_stops_answering(
         # A text of the user that says "open".
         "intrusion_home_message": "{sensor} is open!",
     }
-    # Not across a full minute: the texts name the time.
-    freezer.move_to("2026-01-10T13:00:00+00:00")
     entry = await setup_alarm(hass, _options(house, phones, **changes))
     triggered = async_capture_events(hass, EVENT_TRIGGERED)
     faults = async_capture_events(hass, EVENT_FAULT)
@@ -558,7 +556,7 @@ async def test_sensor_that_stops_answering(
     push = a.calls[-1].data
     assert push["title"] == "🚔 BREAK-IN: Kitchen"
     assert push["message"] == (
-        f"Kitchen window stopped answering while armed (alarm at {_now()}). Nobody at home."
+        f"Kitchen window stopped answering while armed (alarm at {alarm_time(entry)}). Nobody at home."
     )
     assert push["data"]["channel"] == "alarm_stream"
     assert len(siren["turn_on"]) == 1
@@ -574,7 +572,7 @@ async def test_sensor_that_stops_answering(
     await set_state(hass, WINDOW_B, "unavailable")
     await later(hass, freezer, 301)
     assert a.calls[-1].data["message"] == (
-        f"Kitchen window stopped answering while armed (alarm at {_now()}). At home: Person A."
+        f"Kitchen window stopped answering while armed (alarm at {alarm_time(entry)}). At home: Person A."
     )
     await set_state(hass, WINDOW_A, "on")
     assert a.calls[-1].data["message"] == (
@@ -628,6 +626,7 @@ async def test_unconfirmed_sensor_sends_no_push(
         "room": "Kitchen",
         "mode": "away",
         "reason": "open",
+        **IN_HOUSE,
     }
     assert [event.data for event in unconfirmed] == [data]
     # In the logbook by the event entity.

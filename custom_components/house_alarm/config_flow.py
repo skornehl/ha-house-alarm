@@ -1,11 +1,13 @@
 """Config and options flow for House Alarm.
 
 Setting up asks for the minimum (lock, persons, doors and windows); the
-options hold everything, like the core helpers do.
+options hold everything, like the core helpers do. Further partitions are
+sub-entries with their own form.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from abc import abstractmethod
+from collections.abc import Callable, Iterable, Mapping, Set as AbstractSet
 from datetime import time
 from typing import Any
 
@@ -14,12 +16,17 @@ import voluptuous as vol
 from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,
+    ConfigFlowContext,
     ConfigFlowResult,
+    ConfigSubentryFlow,
     OptionsFlow,
+    SubentryFlowContext,
+    SubentryFlowResult,
 )
 from homeassistant.components.siren.const import ATTR_AVAILABLE_TONES
+from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.data_entry_flow import section
+from homeassistant.data_entry_flow import FlowContext, FlowHandler, FlowResult, section
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.selector import (
     BooleanSelector,
@@ -43,6 +50,9 @@ from homeassistant.helpers.selector import (
 from .code import MIN_LENGTH, hash_code
 from .const import (
     ACKNOWLEDGERS,
+    ARMED_BY_HAND,
+    ARMED_BY_MAIN,
+    CONF_ARMED_BY,
     CONF_AWAY_ENTRY_DELAY,
     CONF_AWAY_EXIT_DELAY,
     CONF_CARBON_MONOXIDE_SENSORS,
@@ -84,16 +94,26 @@ from .const import (
     MAX_CONFIRM_GROUPS,
     MAX_DURATIONS,
     NOT_ARMED,
+    PARTITION_DEFAULTS,
     RECIPIENTS,
     ROLE_OPTIONS,
     SCRIPTS,
     SIRENS,
     SIREN_DURATIONS,
+    SUBENTRY_PARTITION,
     TEXT_KEYS,
     TITLE,
 )
-from .engine import ROLE_KIND, ROLE_MODES, EndPolicy, Kind, Role
-from .helpers import kinds, option, resolve, sensor_modes, stored_id, stored_ids
+from .engine import MAIN, ROLE_KIND, ROLE_MODES, EndPolicy, Kind, Role
+from .helpers import (
+    describe,
+    kinds,
+    option,
+    resolve,
+    sensor_modes,
+    stored_id,
+    stored_ids,
+)
 from .texts import text
 
 # Options that hold one entity or a list of them.
@@ -200,6 +220,35 @@ SENSORS_SCHEMA = vol.Schema(
 )
 
 
+PARTITION_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_NAME): TextSelector(),
+        vol.Required(CONF_ARMED_BY, default=ARMED_BY_MAIN): SelectSelector(
+            SelectSelectorConfig(
+                options=[ARMED_BY_MAIN, ARMED_BY_HAND],
+                mode=SelectSelectorMode.LIST,
+                translation_key="armed_by",
+            )
+        ),
+        vol.Optional(CONF_ENTRY_SENSORS, default=[]): CONTACTS,
+        vol.Optional(CONF_PERIMETER_SENSORS, default=[]): CONTACTS,
+        vol.Optional(CONF_INTERIOR_SENSORS, default=[]): CONTACTS,
+    }
+)
+
+
+def _delays_schema(intrusion: list[str]) -> vol.Schema:
+    return vol.Schema(
+        {
+            vol.Required(CONF_HOME_EXIT_DELAY): _number(600, "s"),
+            vol.Required(CONF_HOME_ENTRY_DELAY): _number(600, "s"),
+            vol.Required(CONF_AWAY_EXIT_DELAY): _number(600, "s"),
+            vol.Required(CONF_AWAY_ENTRY_DELAY): _number(600, "s"),
+            vol.Optional(CONF_OUTAGE_ALARM, default=[]): _pick(intrusion),
+        }
+    )
+
+
 def _intrusion_sensors(options: Mapping[str, Any]) -> dict[str, Role]:
     """Return the stored intrusion sensors and their roles."""
     return {
@@ -281,12 +330,16 @@ def _check_groups(
 PHONES = DeviceSelector(DeviceSelectorConfig(integration="mobile_app", multiple=True))
 
 
-def _push_schema(used: list[Kind]) -> vol.Schema:
-    fields: dict[vol.Marker, Any] = {
+def _phone_fields(used: Iterable[Kind]) -> dict[vol.Marker, Any]:
+    return {
         vol.Optional(key, default=[]): PHONES
         for kind in used
         for key in (RECIPIENTS[kind], ACKNOWLEDGERS[kind])
     }
+
+
+def _push_schema(used: list[Kind]) -> vol.Schema:
+    fields = _phone_fields(used)
     fields[vol.Required(CONF_CONFIRMATION)] = BooleanSelector()
     fields[vol.Required(CONF_CONFIRMATION_TIMEOUT)] = _number(600, "s", 15)
     return vol.Schema(fields)
@@ -351,14 +404,40 @@ def _tones(hass: HomeAssistant, siren: str | None) -> list[SelectOptionDict] | N
     return None
 
 
-def _check_sensors(user_input: Mapping[str, Any]) -> dict[str, str]:
-    """Every sensor may have one role only."""
+def _sensors_elsewhere(hass: HomeAssistant, entry: ConfigEntry, partition: str) -> set[str]:
+    """Return the entity IDs of the sensors in all other partitions."""
+    registry = er.async_get(hass)
+    settings = {MAIN: entry.options, **{key: s.data for key, s in entry.subentries.items()}}
+    return {
+        entity_id
+        for key, options in settings.items()
+        if key != partition
+        for role in ROLE_OPTIONS.values()
+        for stored in options.get(role, ())
+        if (entity_id := resolve(registry, stored))
+    }
+
+
+def _taken(
+    hass: HomeAssistant, user_input: Mapping[str, Any] | None, elsewhere: AbstractSet[str]
+) -> dict[str, str]:
+    """Name the picked sensors of other partitions, for the error text."""
+    picked = {s for key in ROLE_OPTIONS.values() for s in (user_input or {}).get(key, ())}
+    return {"taken": ", ".join(sorted(describe(hass, s).name for s in picked & elsewhere))}
+
+
+def _check_sensors(
+    user_input: Mapping[str, Any], elsewhere: AbstractSet[str] = frozenset()
+) -> dict[str, str]:
+    """Every sensor may have one role in one partition only."""
     seen: set[str] = set()
     for key in ROLE_OPTIONS.values():
         for entity_id in user_input.get(key, []):
             if entity_id in seen:
                 return {"base": "duplicate_sensor"}
             seen.add(entity_id)
+    if seen & elsewhere:
+        return {"base": "sensor_elsewhere"}
     return {}
 
 
@@ -430,6 +509,14 @@ class HouseAlarmConfigFlow(ConfigFlow, domain=DOMAIN):
         """Return the options flow."""
         return HouseAlarmOptionsFlow()
 
+    @classmethod
+    @callback
+    def async_get_supported_subentry_types(
+        cls, config_entry: ConfigEntry
+    ) -> dict[str, type[ConfigSubentryFlow]]:
+        """Further partitions are sub-entries."""
+        return {SUBENTRY_PARTITION: PartitionFlow}
+
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -452,9 +539,10 @@ class HouseAlarmConfigFlow(ConfigFlow, domain=DOMAIN):
         """Change what the setup asked for; the other options stay."""
         entry = self._get_reconfigure_entry()
         shown = _to_form(self.hass, entry.options)
+        elsewhere = _sensors_elsewhere(self.hass, entry, MAIN)
         errors: dict[str, str] = {}
         if user_input is not None:
-            errors = _check_sensors({**shown, **user_input})
+            errors = _check_sensors({**shown, **user_input}, elsewhere)
             if not errors:
                 options = {**entry.options, **_to_options(self.hass, user_input)}
                 return self.async_update_and_abort(
@@ -464,11 +552,152 @@ class HouseAlarmConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="reconfigure",
             data_schema=self.add_suggested_values_to_schema(USER_SCHEMA, user_input or shown),
             errors=errors,
+            description_placeholders=_taken(self.hass, user_input, elsewhere),
         )
 
 
-class HouseAlarmOptionsFlow(OptionsFlow):
+class _SettingsFlow[ContextT: FlowContext, ResultT: FlowResult[Any, Any], HandlerT](
+    FlowHandler[ContextT, ResultT, HandlerT]
+):
+    """Steps that the house and a further partition have in common."""
+
+    @property
+    @abstractmethod
+    def _settings(self) -> Mapping[str, Any]:
+        """The settings that are changed."""
+
+    @abstractmethod
+    def _finish(self, options: dict[str, Any]) -> ResultT:
+        """Store the changed settings."""
+
+    async def async_step_modes(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ResultT:
+        """Which intrusion sensors do not count in which armed mode.
+
+        One list per mode instead of a field per sensor. Only what differs
+        from the role is stored, so a sensor added later counts as usual.
+        """
+        registry = er.async_get(self.hass)
+        options = dict(self._settings)
+        modes = sensor_modes(options)
+        sensors = {
+            entity_id: (stored, role)
+            for stored, role in _intrusion_sensors(options).items()
+            if (entity_id := resolve(registry, stored))
+        }
+        if user_input is not None:
+            changed: dict[str, list[str]] = {}
+            for entity_id, (stored, role) in sensors.items():
+                counts = [m for m, key in NOT_ARMED.items() if entity_id not in user_input[key]]
+                if frozenset(counts) != ROLE_MODES[role]:
+                    changed[stored] = [mode.value for mode in counts]
+            options[CONF_SENSOR_MODES] = changed
+            return self._finish(options)
+        schema = vol.Schema(
+            {
+                vol.Optional(key, default=[]): _pick(list(sensors))
+                for key in NOT_ARMED.values()
+            }
+        )
+        suggested = {
+            key: [
+                entity_id
+                for entity_id, (stored, role) in sensors.items()
+                if mode not in modes.get(stored, ROLE_MODES[role])
+            ]
+            for mode, key in NOT_ARMED.items()
+        }
+        return self.async_show_form(
+            step_id="modes",
+            data_schema=self.add_suggested_values_to_schema(schema, suggested),
+        )
+
+    async def async_step_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ResultT:
+        """Groups of sensors that only raise an alarm together."""
+        registry = er.async_get(self.hass)
+        options = dict(self._settings)
+        errors: dict[str, str] = {}
+        suggested: dict[str, Any] = {}
+        if user_input is not None:
+            groups = [group for group in user_input.values() if group[CONF_SENSORS]]
+            errors = _check_groups(registry, groups)
+            if not errors:
+                options[CONF_CONFIRM_GROUPS] = [
+                    {
+                        CONF_SENSORS: stored_ids(registry, group[CONF_SENSORS]),
+                        CONF_COUNT: int(group[CONF_COUNT]),
+                        CONF_WINDOW: int(group[CONF_WINDOW]),
+                    }
+                    for group in groups
+                ]
+                return self._finish(options)
+            suggested = user_input
+        else:
+            for key, group in zip(GROUP_KEYS, options.get(CONF_CONFIRM_GROUPS, []), strict=False):
+                sensors = (resolve(registry, stored) for stored in group[CONF_SENSORS])
+                suggested[key] = {**group, CONF_SENSORS: [s for s in sensors if s]}
+        return self.async_show_form(
+            step_id="confirm",
+            data_schema=self.add_suggested_values_to_schema(
+                _confirm_schema(self._intrusion_entities()), suggested
+            ),
+            errors=errors,
+        )
+
+    def _intrusion_entities(self) -> list[str]:
+        registry = er.async_get(self.hass)
+        resolved = (resolve(registry, s) for s in _intrusion_sensors(self._settings))
+        return [entity_id for entity_id in resolved if entity_id]
+
+    def _step(
+        self,
+        step_id: str,
+        schema: vol.Schema,
+        user_input: dict[str, Any] | None,
+        check: Callable[[Mapping[str, Any]], dict[str, str]] | None = None,
+        *,
+        placeholders: dict[str, str] | None = None,
+    ) -> ResultT:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            errors = check(user_input) if check else {}
+            if not errors:
+                return self._save(schema, user_input)
+            suggested: Mapping[str, Any] = user_input
+        else:
+            suggested = _to_form(self.hass, self._settings)
+        return self.async_show_form(
+            step_id=step_id,
+            data_schema=self.add_suggested_values_to_schema(schema, suggested),
+            errors=errors,
+            description_placeholders=placeholders,
+        )
+
+    def _save(self, schema: vol.Schema, user_input: Mapping[str, Any]) -> ResultT:
+        """Replace the options of this step; a field left empty is removed."""
+        options = {
+            key: value
+            for key, value in self._settings.items()
+            if key not in {str(field) for field in schema.schema}
+        }
+        options |= _to_options(self.hass, user_input)
+        return self._finish(_without_removed_sensors(options))
+
+
+class HouseAlarmOptionsFlow(
+    _SettingsFlow[ConfigFlowContext, ConfigFlowResult, str], OptionsFlow
+):
     """Change everything; the update listener reloads the entry."""
+
+    @property
+    def _settings(self) -> Mapping[str, Any]:
+        return self.config_entry.options
+
+    def _finish(self, options: dict[str, Any]) -> ConfigFlowResult:
+        return self.async_create_entry(data=options)
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -499,83 +728,13 @@ class HouseAlarmOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Which sensors raise which alarm."""
-        return self._step("sensors", SENSORS_SCHEMA, user_input, _check_sensors)
-
-    async def async_step_modes(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Which intrusion sensors do not count in which armed mode.
-
-        One list per mode instead of a field per sensor. Only what differs
-        from the role is stored, so a sensor added later counts as usual.
-        """
-        registry = er.async_get(self.hass)
-        options = dict(self.config_entry.options)
-        modes = sensor_modes(options)
-        sensors = {
-            entity_id: (stored, role)
-            for stored, role in _intrusion_sensors(options).items()
-            if (entity_id := resolve(registry, stored))
-        }
-        if user_input is not None:
-            changed: dict[str, list[str]] = {}
-            for entity_id, (stored, role) in sensors.items():
-                counts = [m for m, key in NOT_ARMED.items() if entity_id not in user_input[key]]
-                if frozenset(counts) != ROLE_MODES[role]:
-                    changed[stored] = [mode.value for mode in counts]
-            options[CONF_SENSOR_MODES] = changed
-            return self.async_create_entry(data=options)
-        schema = vol.Schema(
-            {
-                vol.Optional(key, default=[]): _pick(list(sensors))
-                for key in NOT_ARMED.values()
-            }
-        )
-        suggested = {
-            key: [
-                entity_id
-                for entity_id, (stored, role) in sensors.items()
-                if mode not in modes.get(stored, ROLE_MODES[role])
-            ]
-            for mode, key in NOT_ARMED.items()
-        }
-        return self.async_show_form(
-            step_id="modes",
-            data_schema=self.add_suggested_values_to_schema(schema, suggested),
-        )
-
-    async def async_step_confirm(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Groups of sensors that only raise an alarm together."""
-        registry = er.async_get(self.hass)
-        options = dict(self.config_entry.options)
-        errors: dict[str, str] = {}
-        suggested: dict[str, Any] = {}
-        if user_input is not None:
-            groups = [group for group in user_input.values() if group[CONF_SENSORS]]
-            errors = _check_groups(registry, groups)
-            if not errors:
-                options[CONF_CONFIRM_GROUPS] = [
-                    {
-                        CONF_SENSORS: stored_ids(registry, group[CONF_SENSORS]),
-                        CONF_COUNT: int(group[CONF_COUNT]),
-                        CONF_WINDOW: int(group[CONF_WINDOW]),
-                    }
-                    for group in groups
-                ]
-                return self.async_create_entry(data=options)
-            suggested = user_input
-        else:
-            for key, group in zip(GROUP_KEYS, options.get(CONF_CONFIRM_GROUPS, []), strict=False):
-                sensors = (resolve(registry, stored) for stored in group[CONF_SENSORS])
-                suggested[key] = {**group, CONF_SENSORS: [s for s in sensors if s]}
-        return self.async_show_form(
-            step_id="confirm",
-            data_schema=self.add_suggested_values_to_schema(
-                _confirm_schema(self._intrusion_entities()), suggested
-            ),
-            errors=errors,
+        elsewhere = _sensors_elsewhere(self.hass, self.config_entry, MAIN)
+        return self._step(
+            "sensors",
+            SENSORS_SCHEMA,
+            user_input,
+            lambda picked: _check_sensors(picked, elsewhere),
+            placeholders=_taken(self.hass, user_input, elsewhere),
         )
 
     async def async_step_alarms(
@@ -626,7 +785,8 @@ class HouseAlarmOptionsFlow(OptionsFlow):
                 if value.strip() and value != text(self.hass, key)
             }
         # Shown as they are in the description.
-        placeholders = {key: f"{{{key}}}" for key in ("room", "sensor", "time", "people")}
+        keys = ("room", "sensor", "time", "people", "partition")
+        placeholders = {key: f"{{{key}}}" for key in keys}
         schema = _texts_schema(self._kinds())
         return self._step("texts", schema, user_input, placeholders=placeholders)
 
@@ -663,41 +823,102 @@ class HouseAlarmOptionsFlow(OptionsFlow):
     def _kinds(self) -> list[Kind]:
         return kinds(self.config_entry.options)
 
-    def _intrusion_entities(self) -> list[str]:
-        registry = er.async_get(self.hass)
-        resolved = (resolve(registry, s) for s in _intrusion_sensors(self.config_entry.options))
-        return [entity_id for entity_id in resolved if entity_id]
 
-    def _step(
-        self,
-        step_id: str,
-        schema: vol.Schema,
-        user_input: dict[str, Any] | None,
-        check: Callable[[Mapping[str, Any]], dict[str, str]] | None = None,
-        *,
-        placeholders: dict[str, str] | None = None,
-    ) -> ConfigFlowResult:
-        errors: dict[str, str] = {}
-        if user_input is not None:
-            errors = check(user_input) if check else {}
-            if not errors:
-                return self._save(schema, user_input)
-            suggested: Mapping[str, Any] = user_input
-        else:
-            suggested = _to_form(self.hass, self.config_entry.options)
-        return self.async_show_form(
-            step_id=step_id,
-            data_schema=self.add_suggested_values_to_schema(schema, suggested),
-            errors=errors,
-            description_placeholders=placeholders,
+class PartitionFlow(
+    _SettingsFlow[SubentryFlowContext, SubentryFlowResult, tuple[str, str]], ConfigSubentryFlow
+):
+    """Add or change a further partition; the update listener reloads the entry."""
+
+    @property
+    def _settings(self) -> Mapping[str, Any]:
+        return self._get_reconfigure_subentry().data
+
+    def _finish(self, options: dict[str, Any]) -> SubentryFlowResult:
+        title = options.pop(CONF_NAME, self._get_reconfigure_subentry().title)
+        return self.async_update_and_abort(
+            self._get_entry(), self._get_reconfigure_subentry(), data=options, title=title
         )
 
-    def _save(self, schema: vol.Schema, user_input: Mapping[str, Any]) -> ConfigFlowResult:
-        """Replace the options of this step; a field left empty is removed."""
-        options = {
-            key: value
-            for key, value in self.config_entry.options.items()
-            if key not in {str(field) for field in schema.schema}
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Name, how it is armed and its sensors; the rest has defaults."""
+        errors = self._check(user_input)
+        if user_input is not None and not errors:
+            data = {**PARTITION_DEFAULTS, **_to_options(self.hass, user_input)}
+            return self.async_create_entry(title=data.pop(CONF_NAME).strip(), data=data)
+        return self._form("user", user_input or {}, user_input, errors)
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Pick a section."""
+        return self.async_show_menu(
+            step_id="reconfigure",
+            menu_options=["sensors", "delays", "modes", "confirm", "push"],
+        )
+
+    async def async_step_sensors(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Name, how it is armed and its sensors."""
+        errors = self._check(user_input)
+        if user_input is not None and not errors:
+            user_input = {**user_input, CONF_NAME: user_input[CONF_NAME].strip()}
+            return self._save(PARTITION_SCHEMA, user_input)
+        shown = {
+            **_to_form(self.hass, self._settings),
+            CONF_NAME: self._get_reconfigure_subentry().title,
         }
-        options |= _to_options(self.hass, user_input)
-        return self.async_create_entry(data=_without_removed_sensors(options))
+        return self._form("sensors", user_input or shown, user_input, errors)
+
+    async def async_step_delays(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Exit and entry delays and what happens when a sensor stops answering."""
+        return self._step("delays", _delays_schema(self._intrusion_entities()), user_input)
+
+    async def async_step_push(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Phones of its own."""
+        schema = vol.Schema(_phone_fields([Kind.INTRUSION]))
+        return self._step("push", schema, user_input, _check_push)
+
+    @property
+    def _own_key(self) -> str | None:
+        return self.context.get("subentry_id")
+
+    def _check(self, user_input: Mapping[str, Any] | None) -> dict[str, str]:
+        if user_input is None:
+            return {}
+        entry = self._get_entry()
+        name = user_input[CONF_NAME].strip()
+        names = {
+            entry.title.casefold(),
+            *(s.title.casefold() for key, s in entry.subentries.items() if key != self._own_key),
+        }
+        if not name:
+            return {CONF_NAME: "name_missing"}
+        if name.casefold() in names:
+            return {CONF_NAME: "name_taken"}
+        if not _intrusion_sensors(user_input):
+            return {"base": "no_sensors"}
+        return _check_sensors(user_input, self._elsewhere())
+
+    def _elsewhere(self) -> set[str]:
+        return _sensors_elsewhere(self.hass, self._get_entry(), self._own_key or "")
+
+    def _form(
+        self,
+        step_id: str,
+        shown: Mapping[str, Any],
+        user_input: Mapping[str, Any] | None,
+        errors: dict[str, str],
+    ) -> SubentryFlowResult:
+        return self.async_show_form(
+            step_id=step_id,
+            data_schema=self.add_suggested_values_to_schema(PARTITION_SCHEMA, shown),
+            errors=errors,
+            description_placeholders=_taken(self.hass, user_input, self._elsewhere()),
+        )

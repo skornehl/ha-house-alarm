@@ -23,6 +23,7 @@ from homeassistant.exceptions import HomeAssistantError
 from pytest_homeassistant_custom_component.common import async_capture_events
 
 from .conftest import (
+    IN_HOUSE,
     HOOK,
     LOCK,
     SIREN,
@@ -75,6 +76,7 @@ async def test_siren_and_hook(
         "unavailable": [],
         "people": [],
         "started": incident.started.isoformat(),
+        **IN_HOUSE,
     }
     assert triggered[0].data == data
     assert siren["script"][0].data == {"entity_id": HOOK, "variables": data}
@@ -280,9 +282,9 @@ async def test_bus_events(
 
     await set_state(hass, WINDOW_A, "on")
     await set_state(hass, LOCK, "locked")
-    assert open_sensors[0].data == {"open": [WINDOW_A], "unavailable": []}
+    assert open_sensors[0].data == {"open": [WINDOW_A], "unavailable": [], **IN_HOUSE}
     await set_state(hass, LOCK, "jammed")
-    assert faults[0].data == {"entity_id": LOCK, "reason": "jammed"}
+    assert faults[0].data == {"entity_id": LOCK, "reason": "jammed", **IN_HOUSE}
 
     entry.runtime_data.trigger()
     entry.runtime_data.disarm()

@@ -11,7 +11,7 @@ from homeassistant.util import dt as dt_util
 
 from . import HouseAlarmConfigEntry
 from .engine import Mode
-from .entity import HouseAlarmEntity
+from .entity import HouseAlarmEntity, add_entities
 from .runtime import HouseAlarm
 
 PARALLEL_UPDATES = 0
@@ -24,9 +24,15 @@ async def async_setup_entry(
 ) -> None:
     """Add the switches."""
     alarm = entry.runtime_data
-    async_add_entities(
-        [SirenSwitch(alarm, Mode.HOME), SirenSwitch(alarm, Mode.AWAY), TestModeSwitch(alarm)]
+    add_entities(
+        alarm,
+        async_add_entities,
+        lambda partition: [
+            SirenSwitch(alarm, Mode.HOME, partition),
+            SirenSwitch(alarm, Mode.AWAY, partition),
+        ],
     )
+    async_add_entities([TestModeSwitch(alarm)])
 
 
 class SirenSwitch(HouseAlarmEntity, SwitchEntity):
@@ -34,23 +40,23 @@ class SirenSwitch(HouseAlarmEntity, SwitchEntity):
 
     _attr_entity_category = EntityCategory.CONFIG
 
-    def __init__(self, alarm: HouseAlarm, mode: Mode) -> None:
+    def __init__(self, alarm: HouseAlarm, mode: Mode, partition: str) -> None:
         """Create the switch."""
-        super().__init__(alarm, f"siren_{mode.value}")
+        super().__init__(alarm, f"siren_{mode.value}", partition)
         self._mode = mode
 
     @property
     def is_on(self) -> bool:
         """Return whether the siren is on for the mode."""
-        return self._alarm.engine.siren_enabled[self._mode]
+        return self._engine.siren_enabled[self._mode]
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Use the siren in this mode."""
-        self._alarm.set_siren_enabled(self._mode, True)
+        self._alarm.set_siren_enabled(self._mode, True, self._partition)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Push only in this mode."""
-        self._alarm.set_siren_enabled(self._mode, False)
+        self._alarm.set_siren_enabled(self._mode, False, self._partition)
 
 
 class TestModeSwitch(HouseAlarmEntity, SwitchEntity):

@@ -137,6 +137,34 @@ The times are local times and follow summer and winter time. An alarm that is
 acknowledged after the window ended leaves the house in standby. Test mode is
 not affected by the window.
 
+### Partitions (optional)
+
+A part of the property with a panel of its own, for example the garage, a shed
+or a flat. Without one nothing changes: House Alarm is the **main partition**
+then, with the door lock, presence and all detectors.
+
+Every further partition has its own doors, windows and motion sensors and is
+armed in one of two ways:
+
+| Arming | What happens |
+|---|---|
+| Together with the house | Locking the door, the main panel, presence and the home window arm and disarm it too, with its own delays. Its own panel can still disarm or arm it alone |
+| Only by hand or by an automation | Only its own panel. The door, presence and the home window have no say |
+
+- **Break-in alarms are per partition**: an alarm in the garage has its own
+  push, and **Alarm off** there leaves one in the house alone. Other partitions
+  stay armed as they are.
+- **Water, smoke and the other detectors, the siren, scripts, test mode and
+  the code belong to the whole house.** The siren stops once no partition
+  needs it any more.
+- When the house arms *away*, the push names every partition armed by hand
+  that is still off. It is not armed.
+- **Unlocking needs someone at home** concerns the main partition only: it
+  alone has the entry delay and the alarm for the door. A partition that
+  follows stays armed until someone is at home or the main panel is disarmed.
+- Everything told when arming comes in one push per phone, also for several
+  partitions.
+
 ## Supported devices
 
 Anything Home Assistant shows as one of these:
@@ -255,11 +283,32 @@ So each has its own text, script, phones, siren and end.
 With several alarms the siren runs until the time of the last one is over. A
 test alarm leaves a siren alone that sounds for a real alarm.
 
+### Partitions
+
+**Settings → Devices & services → House Alarm → Add partition**, then
+**⋮ → Change partition** for the rest. Renaming and deleting are there too.
+
+| Section | Meaning |
+|---|---|
+| Name, arming and sensors | Entry route, doors and windows, inside (motion). At least one; a sensor can be in one partition only |
+| Delays and outages | As for the house; the time until a sensor counts as not answering is the one of the house |
+| Sensors per mode, Confirmation by several sensors | As for the house, with the sensors of the partition |
+| Phones | Who gets its break-in alarms and may acknowledge them. Empty, or when none of them exists any more: the ones of the house |
+
+- To move a sensor, take it out of one partition first. Moving it raises no
+  alarm, armed or not; when it is open, it is left out until it closes and a
+  push names it. An entry delay it already started goes on: disarm first.
+- A new partition that follows arms at once when the house is armed.
+- Deleting a partition ends its alarm and removes its device, its entities and
+  its state. The rest of the house goes on.
+
 ### Push texts
 
 Title and text per kind (break-in with someone / nobody at home, water,
 smoke and the other detectors). Placeholders: `{room}`, `{sensor}`, `{time}`,
-`{people}`. A text left as it is follows the built-in English or German one.
+`{people}`, `{partition}`. A text left as it is follows the built-in English or
+German one. A changed break-in text is used in every partition; the built-in
+one leaves out the door of the house in further partitions.
 
 `{room}` is the area of the sensor, else the one of its device. `{sensor}` is
 the device name, else the entity name.
@@ -301,7 +350,7 @@ To run House Alarm next to existing alarm automations for a while:
 
 ## Entities
 
-One device, **House Alarm**:
+The device **House Alarm**:
 
 | Entity | What it does |
 |---|---|
@@ -316,12 +365,17 @@ One device, **House Alarm**:
 | Test alarm | A test break-in alarm without siren |
 | Alarm (event) | `intrusion`, `water`, `smoke`, `carbon_monoxide`, `gas`, `heat`, `unconfirmed`, `test`, `acknowledged`, `ended` |
 
+Every further partition is a device of its own with a panel, *Status*, *Last
+trigger*, *Last alarm*, *Intrusion alarm*, *Open doors and windows* and the two
+siren switches. *Alarm* and *Intrusion alarm* of **House Alarm** are on for an
+alarm in any partition, its other entities show the main partition.
+
 ## Actions
 
 | Action | Fields | What it does |
 |---|---|---|
-| `house_alarm.acknowledge` | `code` (if one is set) | Acknowledges every active alarm |
-| `house_alarm.test_alarm` | `kind`: `intrusion_home`, `intrusion_away`, `water`, `smoke`, `carbon_monoxide`, `gas`, `heat`; `siren` (default off) | A test alarm: push marked as test, hook script, and with `siren` 15 s of siren. The alarm state does not change |
+| `house_alarm.acknowledge` | `code` (if one is set), `panel` | Acknowledges every active alarm, or with the `panel` of a partition only its own |
+| `house_alarm.test_alarm` | `kind`: `intrusion_home`, `intrusion_away`, `water`, `smoke`, `carbon_monoxide`, `gas`, `heat`; `siren` (default off); `panel` | A test alarm (a break-in in the partition of `panel`): push marked as test, hook script, and with `siren` 15 s of siren. The alarm state does not change |
 
 ## Events
 
@@ -333,6 +387,9 @@ One device, **House Alarm**:
 | `house_alarm_open_sensors` | `open`, `unavailable` (when arming, and when a change of the mode makes open sensors count) |
 | `house_alarm_fault` | `entity_id`, `reason` (`unavailable`, `jammed`) |
 | `house_alarm_unconfirmed` | `entity_id`, `sensor`, `room`, `mode`, `reason` (`open`, `unavailable`) |
+
+Every event and hook script also has `partition_id` (`main`, or a fixed key for
+a further partition) and `partition` (its name).
 
 `mode` is `home`, `night`, `away` or `vacation` (break-in alarms only).
 `house_alarm_fault` also has the `reason` `missing`, see *When an entity is
@@ -447,6 +504,11 @@ lock, locking no longer arms and unlocking no longer disarms.
 - Locks that do not report who unlocked cannot tell the inside knob from a key.
   Someone who gets in without a sensor (a window without a contact) can unlock
   from inside; *Unlocking needs someone at home* narrows this.
+- Further partitions are for doors, windows and motion only, and only the main
+  one has a door lock. There is no panel that arms all of them.
+- After going back to a version without partitions, **further partitions are
+  not watched any more, and nothing says so**. The house itself
+  goes on. With this version again they are back.
 - Night and vacation have no delays, texts or siren switch of their own.
 - House Alarm cannot tell a jammed or stolen sensor from a hub that fails: with
   **Alarm when they stop answering** a hub outage longer than the fault delay
@@ -468,8 +530,9 @@ lock, locking no longer arms and unlocking no longer disarms.
 | A sensor or the lock does not answer | After the fault delay (a jammed lock at once): a warning in the log, a push and `house_alarm_fault`; an info line when it is back. The alarm keeps working |
 | Push "Missing in Home Assistant", repair issue "misses entities" | Pick the entity again in the options, for example after moving a device to another integration (see *When an entity is deleted*) |
 | Siren silent | Test mode is off and the siren switch of the mode is on. A tone the siren rejects is left out (see the log) |
-| Repair issue "reaches no phone" | Pick phones for carbon monoxide, gas or heat, or for smoke |
-| Anything else | Download the diagnostics (House Alarm → ⋮ → Download diagnostics). They leave out the code, texts, Wi-Fi names, people and phones |
+| Repair issue "reaches no phone" | Pick phones for carbon monoxide, gas or heat, or for smoke; for a partition, phones for break-in alarms |
+| "Already in another partition" | A sensor can be in one partition only: take it out of the other one first |
+| Anything else | Download the diagnostics (House Alarm → ⋮ → Download diagnostics). They leave out the code, texts, Wi-Fi names, people, phones and the names of partitions |
 
 ## Removal
 

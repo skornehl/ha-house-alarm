@@ -270,6 +270,8 @@ class Incident:
     detached: bool = False
     # Those of the sensors that stopped answering instead of opening.
     unanswered: tuple[str, ...] = ()
+    # Where it happened. Not stored: it is stored with its partition.
+    partition: str = MAIN
 
     def as_dict(self) -> dict[str, Any]:
         """Return the incident for storage."""
@@ -290,7 +292,7 @@ class Incident:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> Incident:
+    def from_dict(cls, data: Mapping[str, Any], partition: str = MAIN) -> Incident:
         """Build an incident from storage."""
         return cls(
             id=data["id"],
@@ -306,6 +308,7 @@ class Incident:
             manual=data.get("manual", False),
             detached=data.get("detached", False),
             unanswered=tuple(data.get("unanswered", ())),
+            partition=partition,
         )
 
 
@@ -373,6 +376,14 @@ class FaultReported:
 
 
 @dataclass(frozen=True, slots=True)
+class PartitionsOff:
+    """The house arms away, but partitions that are armed by hand are off."""
+
+    partitions: tuple[str, ...]
+    partition: str = MAIN
+
+
+@dataclass(frozen=True, slots=True)
 class SensorUnconfirmed:
     """A sensor of a confirmation group detected; alone it raises no alarm."""
 
@@ -398,6 +409,7 @@ type Effect = (
     | ArmingWarning
     | FaultReported
     | SensorUnconfirmed
+    | PartitionsOff
 )
 
 _EXIT = "exit"
@@ -420,6 +432,7 @@ class Engine:
         config: EngineConfig,
         *,
         token_factory: Callable[[], str] = _new_token,
+        partition: str = MAIN,
         test_mode_of: Callable[[datetime], bool] | None = None,
     ) -> None:
         """Start disarmed with nothing known.
@@ -427,6 +440,7 @@ class Engine:
         ``test_mode_of``: test mode of the house instead of one of its own.
         """
         self._config = config
+        self.partition = partition
         self._test_mode_of = test_mode_of
         self._new_token = token_factory
         self.status = Status.DISARMED
@@ -637,10 +651,13 @@ class Engine:
         if kind is not Kind.INTRUSION:
             return self._raise_hazard(kind, sensor, now)
         if previous is None and self.status is not Status.DISARMED:
-            # First report of a sensor (new in the options): no transition
-            # seen, so it is bypassed like at arming instead of triggering.
+            # First report of a sensor (new in the options, or moved here from
+            # another partition): no transition seen, so it is bypassed and
+            # named like at arming instead of triggering.
             self.bypassed.add(sensor)
-            return []
+            named = self._to_name({sensor})
+            self._named.update(named)
+            return [ArmingWarning(named, ())] if named else []
         return self._on_intrusion_open(sensor, now)
 
     def arm(self, mode: Mode, now: datetime) -> list[Effect]:
@@ -679,6 +696,7 @@ class Engine:
             test=True,
             siren=siren,
             detached=True,
+            partition=self.partition,
         )
         self._add(incident, now)
         return [AlarmRaised(incident)]
@@ -735,6 +753,15 @@ class Engine:
     def apply_sensor_modes(self, now: datetime) -> list[Effect]:
         """Treat sensors that count since a change of the options like a switch of the mode."""
         return self._switch_mode(self.mode, now) if self.mode is not None else []
+
+    def leave_lock(self) -> None:
+        """Go on without a lock: what is armed stays so until it is disarmed.
+
+        For a partition that no longer follows the main one.
+        """
+        self.lock = self.lock_position = None
+        self.held = False
+        self.forced = self.mode is not None
 
     def apply_home_window(self, now: datetime) -> None:
         """Follow a changed home window from the next ``tick`` on."""
@@ -808,14 +835,17 @@ class Engine:
             if self.sensors.get(sensor) is SensorState.UNAVAILABLE:
                 self._start_fault(sensor, now)
         self.bypassed |= added & set(self.open_sensors(Kind.INTRUSION))
-        # Motion clears on its own; whatever else is open has to be told.
-        named = tuple(
-            sensor
-            for sensor in self._config.sensors
-            if sensor in added & (self.bypassed - self._named - self._config.self_clearing)
-        )
+        named = self._to_name(added)
         self._named.update(named)
         return [ArmingWarning(named, ())] if named else []
+
+    def _to_name(self, sensors: set[str]) -> tuple[str, ...]:
+        """Return which of the sensors are left out without anybody knowing.
+
+        Motion clears on its own; whatever else is open has to be told.
+        """
+        unknown = self._counted & self.bypassed - self._named - self._config.self_clearing
+        return tuple(sensor for sensor in self._config.sensors if sensor in sensors & unknown)
 
     def _next_window_change(self, window: tuple[time, time], now: datetime) -> datetime:
         zone = self._config.time_zone
@@ -1050,6 +1080,7 @@ class Engine:
             siren=not test and self.siren_enabled[mode.base],
             manual=manual,
             unanswered=tuple(s for s in involved if s in unanswered),
+            partition=self.partition,
         )
         self._add(incident, now)
         self.status = Status.TRIGGERED
@@ -1290,6 +1321,7 @@ class Engine:
         data: Mapping[str, Any],
         *,
         token_factory: Callable[[], str] = _new_token,
+        partition: str = MAIN,
         test_mode_of: Callable[[datetime], bool] | None = None,
     ) -> Engine:
         """Restore the state; sensors that left the options are dropped.
@@ -1298,7 +1330,12 @@ class Engine:
         another kind of alarm. Only that is dropped then: a house that is not
         watched at all would be worse.
         """
-        engine = cls(config, token_factory=token_factory, test_mode_of=test_mode_of)
+        engine = cls(
+            config, token_factory=token_factory, partition=partition, test_mode_of=test_mode_of
+        )
+
+        def incident_of(item: Mapping[str, Any]) -> Incident:
+            return Incident.from_dict(item, partition)
 
         def read[T](build: Callable[[Any], T], value: Any, what: str) -> T | None:
             try:
@@ -1328,10 +1365,10 @@ class Engine:
         }
         engine.bypassed = {s for s in data.get("bypassed", ()) if s in known}
         for item in data.get("incidents", ()):
-            if incident := read(Incident.from_dict, item, "an active alarm"):
+            if incident := read(incident_of, item, "an active alarm"):
                 engine.incidents[incident.id] = incident
         if last := data.get("last"):
-            engine.last = read(Incident.from_dict, last, "the last alarm")
+            engine.last = read(incident_of, last, "the last alarm")
         for key, enabled in data.get("siren_enabled", {}).items():
             if switch := read(Mode, key, f"siren switch {key}"):
                 engine.siren_enabled[switch] = enabled

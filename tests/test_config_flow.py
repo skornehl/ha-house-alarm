@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from datetime import time, timedelta
 import json
-from pathlib import Path
 from typing import Any
 
 import voluptuous as vol
@@ -65,6 +64,7 @@ from homeassistant.data_entry_flow import FlowResultType, section
 from homeassistant.helpers import entity_registry as er
 
 from .conftest import (
+    STRINGS,
     DOOR,
     HOOK,
     LOCK,
@@ -83,8 +83,6 @@ from .conftest import (
     make_options,
     setup_alarm,
 )
-
-STRINGS = Path(__file__).parent.parent / "custom_components" / "house_alarm" / "strings.json"
 
 GONE = "0123456789abcdef0123456789abcdef"
 

@@ -15,14 +15,7 @@ from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN
-from .missing import ISSUE_MISSING
-from .runtime import (
-    ISSUE_DEFAULT_CODE,
-    ISSUE_NO_PHONE,
-    ISSUE_TEST_MODE,
-    HouseAlarm,
-    async_remove_store,
-)
+from .runtime import HouseAlarm, async_remove_store
 from .services import async_setup_services
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -61,6 +54,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HouseAlarmConfigEntry) -
 async def _async_entry_changed(hass: HomeAssistant, entry: HouseAlarmConfigEntry) -> None:
     """Start over with other settings; another title changes nothing."""
     if entry.runtime_data.settings_changed:
+        entry.runtime_data.async_end_deleted()
         hass.config_entries.async_schedule_reload(entry.entry_id)
 
 
@@ -75,5 +69,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: HouseAlarmConfigEntry) 
 async def async_remove_entry(hass: HomeAssistant, entry: HouseAlarmConfigEntry) -> None:
     """Delete the stored state and the repair issues."""
     await async_remove_store(hass, entry.entry_id)
-    for issue_id in (ISSUE_MISSING, ISSUE_DEFAULT_CODE, ISSUE_NO_PHONE, ISSUE_TEST_MODE):
-        ir.async_delete_issue(hass, DOMAIN, issue_id)
+    # There is one entry only, so all of them belong to it.
+    for domain, issue_id in list(ir.async_get(hass).issues):
+        if domain == DOMAIN:
+            ir.async_delete_issue(hass, DOMAIN, issue_id)

@@ -8,7 +8,8 @@ anywhere still needs the siren.
 
 A partition either follows the main one, so it gets the lock, presence, the
 home window and the arming and disarming by hand as well, or it is only armed
-by hand.
+by hand. With ``strict_unlock`` the main partition alone deals with the door;
+else every follower would raise an alarm of its own for it.
 """
 from __future__ import annotations
 
@@ -30,6 +31,7 @@ from .engine import (
     Kind,
     LockState,
     Mode,
+    PartitionsOff,
     SensorState,
     Status,
     _new_token,
@@ -52,9 +54,16 @@ class House:
         self.unread: list[str] = []
         self.main = Engine(config, token_factory=token_factory)
         self.partitions: dict[str, Engine] = {MAIN: self.main} | {
-            key: Engine(other, token_factory=token_factory, test_mode_of=self.test_mode)
+            key: Engine(
+                other, token_factory=token_factory, partition=key, test_mode_of=self.test_mode
+            )
             for key, other in (partitions or {}).items()
         }
+        # Whether the house was armed away after the last step.
+        self._away = False
+        # Followers that do not know the lock yet, because they are new or were
+        # armed by hand so far; they take it over once the sensors are known.
+        self._adopting: set[str] = set()
 
     # Views
 
@@ -158,12 +167,19 @@ class House:
         return self._finish(effects, now)
 
     def tick(self, now: datetime) -> list[Effect]:
-        """Run every deadline that is due.
+        """Run every deadline that is due."""
+        return self._finish(self._each(lambda engine: engine.tick(now)), now)
 
-        Also the last step of a start: the sensors are known now, so a new
-        partition can arm behind a locked door.
-        """
-        return self._finish(self._each(lambda engine: engine.tick(now)), now, adopt=True)
+    def started(self, now: datetime) -> list[Effect]:
+        """Finish a start: the sensors are known, so a new partition can arm."""
+        self._adopting.clear()
+        return self.tick(now)
+
+    def remove(self, partition: str, now: datetime) -> list[Effect]:
+        """End everything in a partition that is being deleted."""
+        engine = self.partitions[partition]
+        effects = engine.disarm(now) + engine.acknowledge(None, None, now)
+        return self._finish(self._tag(partition, effects), now)
 
     def set_test_mode(self, enabled: bool, now: datetime) -> None:
         """Switch test mode of the house."""
@@ -216,26 +232,55 @@ class House:
             for effect in self._tag(key, action(engine))
         ]
 
-    def _finish(
-        self, effects: list[Effect], now: datetime, *, adopt: bool = False
-    ) -> list[Effect]:
-        """Pass the lock on to the followers, and keep the siren if it is needed."""
+    def _finish(self, effects: list[Effect], now: datetime) -> list[Effect]:
+        """Pass the lock on to the followers, and settle what is shared."""
         for key, follower in self._followers():
-            if adopt or follower.lock_position is not None:
+            if key not in self._adopting:
                 effects = effects + self._tag(key, self._pass_lock_on(follower, now))
+        return self._settle_siren(effects + self._partitions_off())
+
+    @property
+    def _is_away(self) -> bool:
+        mode = self.main.mode
+        return (
+            mode is not None
+            and mode.base is Mode.AWAY
+            and self.main.status is not Status.DISARMED
+        )
+
+    def _partitions_off(self) -> list[Effect]:
+        """Tell which partitions are off when the house starts to be armed away.
+
+        Only those armed by hand, the others follow. Not when one is disarmed
+        later: whoever does that knows.
+        """
+        was_away, self._away = self._away, self._is_away
+        if was_away or not self._away:
+            return []
+        off = tuple(
+            key
+            for key, engine in self.partitions.items()
+            if key != MAIN and not engine.config.follows and engine.status is Status.DISARMED
+        )
+        return [PartitionsOff(off)] if off else []
+
+    def _settle_siren(self, effects: list[Effect]) -> list[Effect]:
+        """Turn the siren off once, and only if no partition needs it any more."""
         # A partition only knows its own alarms.
         sounding = {
             key
             for key, engine in self.partitions.items()
             if any(incident.siren for incident in engine.incidents.values())
         }
-        return [
-            replace(effect, siren_off=False)
-            if isinstance(effect, AlarmAcknowledged | AlarmEnded)
-            and sounding - {effect.partition}
-            else effect
-            for effect in effects
-        ]
+        result: list[Effect] = []
+        done = False
+        for effect in reversed(effects):
+            if isinstance(effect, AlarmAcknowledged | AlarmEnded) and effect.siren_off:
+                if done or sounding - {effect.partition}:
+                    effect = replace(effect, siren_off=False)
+                done = True
+            result.append(effect)
+        return result[::-1]
 
     def _pass_lock_on(self, follower: Engine, now: datetime) -> list[Effect]:
         """Lock or unlock a follower like the door of the main partition.
@@ -284,11 +329,19 @@ class House:
                     engine.config,
                     state,
                     token_factory=self._new_token,
+                    partition=key,
                     test_mode_of=None if key == MAIN else self.test_mode,
                 )
                 self.unread += engine.unread
             elif key != MAIN:
                 engine.anyone_home = self.main.anyone_home
+            if engine.config.follows:
+                if engine.lock_position is None:
+                    self._adopting.add(key)
+            elif key != MAIN and engine.lock_position is not None:
+                engine.leave_lock()
             self.partitions[key] = engine
             if key == MAIN:
                 self.main = engine
+        # Told before the restart.
+        self._away = self._is_away

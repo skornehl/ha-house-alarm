@@ -20,12 +20,15 @@ rules:
   config-flow:
     status: done
     comment: >-
-      Every field has a description, checked by a test. The push texts share
+      The options and the sub-entry of a partition included. Every field has a
+      description, checked by a test. The push texts share
       the one of their step: the same placeholders and the same meaning of an
       empty field for all of them.
   config-flow-test-coverage:
     status: done
-    comment: 100 % for config_flow.py, enforced in CI; every error with recovery.
+    comment: >-
+      100 % for config_flow.py, enforced in CI; every error with recovery, also
+      when adding and changing a partition.
   dependency-transparency:
     status: exempt
     comment: No requirements.
@@ -92,14 +95,18 @@ rules:
   # Gold
   devices:
     status: done
-    comment: One service device for the alarm system.
-  diagnostics: done
+    comment: One service device for the house and one per further partition.
+  diagnostics:
+    status: done
+    comment: The house and every partition, without names, codes and tokens.
   discovery:
     status: exempt
-    comment: No device of its own; it works on entities that are already set up.
+    comment: >-
+      Nothing on the network to find. It works on entities that are already set
+      up, and its own devices are partitions the user adds.
   discovery-update-info:
     status: exempt
-    comment: No device of its own; it works on entities that are already set up.
+    comment: No network address to keep up to date.
   docs-data-update: done
   docs-examples: done
   docs-known-limitations: done
@@ -108,15 +115,16 @@ rules:
   docs-troubleshooting: done
   docs-use-cases: done
   dynamic-devices:
-    status: exempt
-    comment: A single, static service device.
+    status: done
+    comment: A further partition is a sub-entry; adding one adds its device.
   entity-category: done
   entity-device-class: done
   entity-disabled-by-default:
     status: exempt
     comment: >-
-      Every entity serves the alarm card, the hook scripts or automations;
-      none is noisy.
+      Every entity is needed by a dashboard, the hook scripts or automations,
+      the eight of a partition too. None is noisy: they change when someone
+      arms, a door opens or an alarm starts or ends.
   entity-translations: done
   exception-translations: done
   icon-translations: done
@@ -124,15 +132,16 @@ rules:
     status: done
     comment: >-
       Changes what the setup asked for (lock, persons, entry route, doors and
-      windows); the other options stay.
+      windows); the other options stay. A partition has its own, for everything
+      it consists of.
   repair-issues:
     status: done
     comment: >-
       Missing entities, alarms that reach no phone, test mode, and a default
       code that would bypass the alarm code.
   stale-devices:
-    status: exempt
-    comment: A single, static service device.
+    status: done
+    comment: Deleting a partition removes its device, entities and state.
 
   # Platinum
   async-dependency:

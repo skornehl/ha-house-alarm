@@ -373,7 +373,12 @@ partition. That level is set once from its name and stays when it is renamed.
   sensors out. So `ARM_*` on a partition that is not disarmed needs a code that
   may disarm.
 - The codes count for the same lock as on the panels.
-- Retained commands are ignored: they would act again at every connection.
+- **Never send a command retained.** A running House Alarm gets it like any
+  other and carries it out once, but the broker keeps it, code and all, for
+  everybody who subscribes to the topic. House Alarm clears the command topic
+  after every command, so it is gone afterwards; one that arrives later as
+  retained, for example at a connection, is ignored and cleared. An empty
+  message on the command topic is ignored.
 - Nothing sent names a person or repeats a code, also not a command that was
   not understood.
 - After every connection, also after a restart of the broker, the states are

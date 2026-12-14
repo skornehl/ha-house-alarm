@@ -559,7 +559,7 @@
         },
         "data_description": {
           "mqtt_state": "Der Zustand jedes Panels, retained auf [topic]/state. Ausgeschaltet wird er gelöscht.",
-          "mqtt_commands": "ARM_HOME, ARM_NIGHT, ARM_AWAY, ARM_VACATION, DISARM und ACKNOWLEDGE auf [topic]/command, als Text oder als JSON mit den Schlüsseln command und code. Entschärfen und Quittieren brauchen immer einen Code; ohne Benutzer werden sie abgelehnt. Schärfen braucht nur einen, wenn die Option Code das verlangt, also kann jeder schärfen, der an deinen Broker senden darf. Retained Befehle werden ignoriert.",
+          "mqtt_commands": "ARM_HOME, ARM_NIGHT, ARM_AWAY, ARM_VACATION, DISARM und ACKNOWLEDGE auf [topic]/command, als Text oder als JSON mit den Schlüsseln command und code. Entschärfen und Quittieren brauchen immer einen Code; ohne Benutzer werden sie abgelehnt. Schärfen braucht nur einen, wenn die Option Code das verlangt, also kann jeder schärfen, der an deinen Broker senden darf. Nie retained senden: Der Broker behielte den Code; House Alarm leert das Befehls-Topic nach jedem Befehl.",
           "mqtt_topic": "Des Hauptbereichs, etwa house_alarm. Ohne # und +."
         }
       }

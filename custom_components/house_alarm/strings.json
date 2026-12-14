@@ -559,7 +559,7 @@
         },
         "data_description": {
           "mqtt_state": "The state of each panel, retained on [topic]/state. Switched off, it is cleared.",
-          "mqtt_commands": "ARM_HOME, ARM_NIGHT, ARM_AWAY, ARM_VACATION, DISARM and ACKNOWLEDGE on [topic]/command, as plain text or as JSON with the keys command and code. Disarming and acknowledging always need a code; without users they are refused. Arming needs one only if the option Code asks for it, so anybody who may send to your broker can arm. Retained commands are ignored.",
+          "mqtt_commands": "ARM_HOME, ARM_NIGHT, ARM_AWAY, ARM_VACATION, DISARM and ACKNOWLEDGE on [topic]/command, as plain text or as JSON with the keys command and code. Disarming and acknowledging always need a code; without users they are refused. Arming needs one only if the option Code asks for it, so anybody who may send to your broker can arm. Never send them retained: the broker would keep the code; House Alarm clears the command topic after every command.",
           "mqtt_topic": "Of the main partition, for example house_alarm. No # or +."
         }
       }

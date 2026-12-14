@@ -317,6 +317,27 @@ async def test_acknowledge_one_partition(
     assert {incident.partition for incident in alarm.house.incidents.values()} == {MAIN}
 
 
+async def test_commands_are_cleared_from_the_broker(
+    hass: HomeAssistant, house: dict[str, str], mqtt_mock: MagicMock
+) -> None:
+    entry = await setup_mqtt_house(hass, house, make_user("anna", "824193"))
+    await set_state(hass, LOCK, "locked")
+    mqtt_mock.async_publish.reset_mock()
+    # Sent retained by mistake: a live subscriber gets it like any other.
+    await command(hass, {"command": "DISARM", "code": "824193"})
+    assert entry.runtime_data.engine.status is Status.DISARMED
+    # Cleared at once, and that comes back empty without an answer or a loop.
+    assert sorted(sent(mqtt_mock)) == [
+        ("house_alarm/command", "", True),
+        ("house_alarm/command/result", '{"command": "DISARM", "result": "ok"}', False),
+        ("house_alarm/state", "disarmed", True),
+        ("house_alarm/test_cellar/state", "disarmed", True),
+    ]
+    mqtt_mock.async_publish.reset_mock()
+    await command(hass, "")
+    assert sent(mqtt_mock) == []
+
+
 async def test_retained_commands_are_ignored(
     hass: HomeAssistant,
     house: dict[str, str],
@@ -324,10 +345,13 @@ async def test_retained_commands_are_ignored(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     entry = await setup_mqtt_house(hass, house)
+    mqtt_mock.async_publish.reset_mock()
     await command(hass, "ARM_AWAY", retain=True)
     assert entry.runtime_data.engine.status is Status.DISARMED
     assert results(mqtt_mock) == []
     assert "Ignoring a retained command on house_alarm/command" in caplog.text
+    # And it is no longer left on the broker.
+    assert sent(mqtt_mock) == [("house_alarm/command", "", True)]
 
 
 async def test_the_lock_counts_mqtt_too(
@@ -394,6 +418,11 @@ async def test_a_failing_command_does_not_log_the_code(
         await command(hass, {"command": "DISARM", "code": "824193"})
     assert results(mqtt_mock)[-1] == {"command": "DISARM", "result": "error"}
     assert "Command DISARM on house_alarm/command failed" in caplog.text
+    # Nothing but the code, and something fails: not named either.
+    with patch.object(MqttLink, "_async_run", side_effect=RuntimeError("boom")):
+        await command(hass, "824193")
+    assert results(mqtt_mock)[-1] == {"command": None, "result": "error"}
+    assert "Command None on house_alarm/command failed" in caplog.text
     # Only the debug log of MQTT itself shows the messages.
     for record in caplog.records:
         if record.levelno > logging.DEBUG or "house_alarm" in record.name:

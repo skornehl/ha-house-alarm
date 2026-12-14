@@ -260,10 +260,12 @@ class MqttLink:
                 # MQTT was reloaded meanwhile and has forgotten it already.
                 continue
 
-    def _publish(self, topic: str, payload: str, *, retain: bool = False) -> None:
+    def _publish(
+        self, topic: str, payload: str, *, retain: bool = False, remember: bool = True
+    ) -> None:
         from homeassistant.components import mqtt  # noqa: PLC0415
 
-        if retain:
+        if retain and remember:
             self._sent[topic] = payload
 
         async def publish() -> None:
@@ -275,21 +277,26 @@ class MqttLink:
         self._alarm.entry.async_create_task(self.hass, publish(), "house_alarm mqtt")
 
     async def _async_on_command(self, partition: str, topic: str, msg: ReceiveMessage) -> None:
+        if not msg.payload:
+            # How a retained message is deleted, also by us below.
+            return
+        # A command sent retained stays on the broker, code and all, and comes
+        # again at every connection. Live subscribers cannot tell it apart, so
+        # it is cleared after every command, which arrives here empty.
+        self._publish(msg.topic, "", retain=True, remember=False)
         if msg.retain:
-            # Left on the broker by somebody: it would act at every connection.
             _LOGGER.warning("Ignoring a retained command on %s", msg.topic)
             return
         command, code = _parse(msg.payload)
+        # Not what was not understood: a keypad may have sent nothing but the code.
+        known = command if command in (*ARM, DISARM, ACKNOWLEDGE) else None
         try:
             result = await self._async_run(partition, command, code)
         except Exception:
             # MQTT would log the message, and the code with it.
-            _LOGGER.exception("Command %s on %s failed", command, msg.topic)
+            _LOGGER.exception("Command %s on %s failed", known, msg.topic)
             result = "error"
-        # The command and the result only. Not what was not understood: a
-        # keypad may have sent nothing but the code.
-        known = command in (*ARM, DISARM, ACKNOWLEDGE)
-        payload = json.dumps({"command": command if known else None, "result": result})
+        payload = json.dumps({"command": known, "result": result})
         self._publish(f"{topic}/command/result", payload)
 
     async def _async_run(self, partition: str, command: str | None, code: str | None) -> str:

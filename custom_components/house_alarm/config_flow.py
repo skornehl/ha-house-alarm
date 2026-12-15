@@ -62,6 +62,7 @@ from .const import (
     CONF_CODE_HASH,
     CONF_CONFIRMATION,
     CONF_CONFIRMATION_TIMEOUT,
+    CONF_CRITICAL,
     CONF_CONFIRM_GROUPS,
     CONF_COUNT,
     CONF_ENABLED,
@@ -351,6 +352,14 @@ def _phone_fields(used: Iterable[Kind]) -> dict[vol.Marker, Any]:
 
 def _push_schema(used: list[Kind]) -> vol.Schema:
     fields = _phone_fields(used)
+    fields[vol.Optional(CONF_CRITICAL, default=[])] = SelectSelector(
+        SelectSelectorConfig(
+            options=[kind.value for kind in used],
+            multiple=True,
+            mode=SelectSelectorMode.LIST,
+            translation_key="alarm_kind",
+        )
+    )
     fields[vol.Required(CONF_CONFIRMATION)] = BooleanSelector()
     fields[vol.Required(CONF_CONFIRMATION_TIMEOUT)] = _number(600, "s", 15)
     return vol.Schema(fields)
@@ -562,6 +571,9 @@ def _to_form(hass: HomeAssistant, options: Mapping[str, Any]) -> dict[str, Any]:
         shown[key] = [
             entity_id for stored in shown[key] if (entity_id := resolve(registry, stored))
         ]
+    # A kind whose sensors are gone is no choice any more.
+    used = {kind.value for kind in kinds(options)}
+    shown[CONF_CRITICAL] = [kind for kind in shown[CONF_CRITICAL] if kind in used]
     return shown
 
 

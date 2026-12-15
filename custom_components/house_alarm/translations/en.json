@@ -446,6 +446,7 @@
           "water_acknowledgers": "May acknowledge water alarms",
           "smoke_recipients": "Phones for smoke alarms",
           "smoke_acknowledgers": "May acknowledge smoke alarms",
+          "critical_alarms": "Critical pushes on iPhones",
           "confirmation": "Ask Android phones for a delivery receipt",
           "confirmation_timeout": "Send again without a receipt after",
           "carbon_monoxide_recipients": "Phones for carbon monoxide alarms",
@@ -462,6 +463,7 @@
           "water_acknowledgers": "Empty: every phone that gets the alarm.",
           "smoke_recipients": "They also get faults of the smoke detectors, and the alarms for carbon monoxide, gas and heat that have no phones of their own. Empty: a smoke alarm reaches no phone, only the siren and the script.",
           "smoke_acknowledgers": "Empty: every phone that gets the alarm.",
+          "critical_alarms": "These alarms sound on an iPhone even when it is muted or in a focus, at full volume: when the alarm starts, and when it starts again. iOS has to allow critical alerts for the app. Never in test mode and never for a test alarm. Android rings anyway.",
           "confirmation": "An alarm push without a receipt is sent again, at most twice. iPhones send no receipts and are left out.",
           "confirmation_timeout": "Only with delivery receipts. Too short sends pushes twice to a phone with a slow connection.",
           "carbon_monoxide_recipients": "Empty: the phones for smoke alarms, else the ones for break-in alarms, and who may acknowledge there.",
@@ -588,6 +590,16 @@
       "options": {
         "intrusion_home": "Break-in, someone at home",
         "intrusion_away": "Break-in, nobody at home",
+        "water": "Water",
+        "smoke": "Smoke",
+        "carbon_monoxide": "Carbon monoxide",
+        "gas": "Gas",
+        "heat": "Heat"
+      }
+    },
+    "alarm_kind": {
+      "options": {
+        "intrusion": "Break-in",
         "water": "Water",
         "smoke": "Smoke",
         "carbon_monoxide": "Carbon monoxide",

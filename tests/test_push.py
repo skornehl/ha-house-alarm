@@ -11,6 +11,7 @@ import pytest
 from custom_components.house_alarm.const import (
     CONF_CONFIRMATION,
     CONF_CONFIRM_GROUPS,
+    CONF_CRITICAL,
     CONF_ENTRY_SENSORS,
     CONF_INTERIOR_SENSORS,
     CONF_INTRUSION_ACKNOWLEDGERS,
@@ -80,13 +81,12 @@ def _options(house: dict[str, str], phones: dict[str, TestPhone], **changes: Any
     )
 
 
-def _press(hass: HomeAssistant, call: ServiceCall, **data: Any) -> None:
+def _press(
+    hass: HomeAssistant, call: ServiceCall, user_id: str | None = None, **data: Any
+) -> None:
     action = call.data["data"]["actions"][0]["action"]
     hass.bus.async_fire(
-        EVENT_ACTION,
-        {"action": action, **data},
-        EventOrigin.remote,
-        context=Context(user_id=data.pop("user_id", None)),
+        EVENT_ACTION, {"action": action, **data}, EventOrigin.remote, context=Context(user_id=user_id)
     )
 
 
@@ -204,6 +204,118 @@ async def test_the_button_is_checked(
     press({"action": action, "device_id": a.device_id}, EventOrigin.remote)
     await hass.async_block_till_done()
     assert len(a.calls) == calls
+
+
+async def test_a_phone_cannot_claim_to_be_another_one(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The app sends the device ID itself, Home Assistant adds whose phone it is."""
+    a, b = phones["a"], phones["b"]
+    entry = await setup_alarm(
+        hass, _options(house, phones, **{CONF_INTRUSION_ACKNOWLEDGERS: [a.device_id]})
+    )
+    await arm_away(hass, freezer)
+    await set_state(hass, WINDOW_B, "on")
+    _press(hass, b.calls[0], device_id=a.device_id, user_id=b.user_id)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.engine.status is Status.TRIGGERED
+    assert "claims to be Test Phone A, but another user sent it" in caplog.text
+    assert b.user_id not in caplog.text
+
+    _press(hass, a.calls[0], device_id=a.device_id, user_id=a.user_id)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.engine.display_status == "acknowledged"
+
+
+@pytest.mark.parametrize("case", ["no user", "changed user", "own phone"])
+async def test_the_button_works_for_every_honest_phone(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    freezer: FrozenDateTimeFactory,
+    case: str,
+) -> None:
+    """When in doubt, "Alarm off" has to work."""
+    a, b = phones["a"], phones["b"]
+    (app,) = [e for e in hass.config_entries.async_entries("mobile_app") if e.title == "Test Phone A"]
+    if case == "no user":
+        # Nobody knows whose phone it is.
+        data = {key: value for key, value in app.data.items() if key != "user_id"}
+        hass.config_entries.async_update_entry(app, data=data)
+    allowed = [a.device_id, b.device_id] if case == "own phone" else [a.device_id]
+    entry = await setup_alarm(
+        hass, _options(house, phones, **{CONF_INTRUSION_ACKNOWLEDGERS: allowed})
+    )
+    await arm_away(hass, freezer)
+    await set_state(hass, WINDOW_B, "on")
+    if case == "changed user":
+        # Signed in as somebody else while the alarm is on.
+        hass.config_entries.async_update_entry(app, data={**app.data, "user_id": b.user_id})
+    _press(hass, a.calls[0], device_id=a.device_id, user_id=b.user_id)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.engine.display_status == "acknowledged"
+
+
+CRITICAL = {
+    "interruption-level": "critical",
+    "sound": {"name": "default", "critical": 1, "volume": 1.0},
+}
+NORMAL = {"interruption-level": "time-sensitive"}
+
+
+async def test_critical_pushes_for_iphones(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """When an alarm starts, and when it starts again. iPhones replace no critical push."""
+    await setup_alarm(hass, _options(house, phones, **{CONF_CRITICAL: ["intrusion"]}))
+    a = phones["a"]
+    ios = lambda: [call.data["data"]["push"] for call in a.calls]  # noqa: E731
+    await arm_away(hass, freezer)
+    await set_state(hass, WINDOW_B, "on")
+    await set_state(hass, WINDOW_A, "on")
+    await set_state(hass, LOCK, "unlocked")
+    assert ios() == [CRITICAL, NORMAL, NORMAL]
+    await set_state(hass, LOCK, "locked")
+    await later(hass, freezer, 1000)
+    await set_state(hass, MOTION, "on")
+    assert ios()[3:] == [CRITICAL]
+    # Not picked.
+    await set_state(hass, WATER, "on")
+    assert ios()[4:] == [NORMAL]
+    # Nothing else is different.
+    first, water = a.calls[0].data["data"], a.calls[4].data["data"]
+    assert first.keys() == water.keys()
+    assert (first["channel"], first["sticky"]) == ("alarm_stream", True)
+
+
+@pytest.mark.parametrize("test_mode", [True, False])
+async def test_tests_are_never_critical(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    freezer: FrozenDateTimeFactory,
+    test_mode: bool,
+) -> None:
+    options = _options(house, phones, **{CONF_CRITICAL: [kind.value for kind in Kind]})
+    alarm = (await setup_alarm(hass, options)).runtime_data
+    await arm_away(hass, freezer)
+    alarm.set_test_mode(test_mode)
+    alarm.test_alarm(Kind.INTRUSION, None, False)
+    alarm.test_alarm(Kind.SMOKE, None, False)
+    if test_mode:
+        await set_state(hass, WINDOW_B, "on")
+        await set_state(hass, SMOKE, "on")
+    await hass.async_block_till_done()
+    quiet = {"sound": "none", "interruption-level": "passive"}
+    expected = [quiet] * 4 if test_mode else [NORMAL] * 2
+    assert [call.data["data"]["push"] for call in phones["a"].calls] == expected
 
 
 async def test_swiped_away_comes_back(
@@ -929,7 +1041,18 @@ async def test_phone_devices_old_and_new(
     with patch.object(dr.DeviceRegistry, "async_get", return_value=device):
         (found,) = find_phones(hass, ["any"])
     assert found.service == "mobile_app_test_phone_a"
-    assert found.user_id == phones["a"].user_id
+    assert found.user_ids == {phones["a"].user_id}
+
+
+async def test_two_apps_on_one_phone_may_have_two_users(
+    hass: HomeAssistant, phones: dict[str, TestPhone]
+) -> None:
+    """Before Home Assistant split such devices; which app sent an event is not known."""
+    entries = {entry.entry_id for entry in hass.config_entries.async_entries("mobile_app")}
+    device = SimpleNamespace(name="Old", name_by_user=None, config_entries=entries)
+    with patch.object(dr.DeviceRegistry, "async_get", return_value=device):
+        (found,) = find_phones(hass, ["any"])
+    assert found.user_ids == {phones["a"].user_id, phones["b"].user_id}
 
 
 async def test_only_phones_get_pushes(

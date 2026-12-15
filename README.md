@@ -294,6 +294,7 @@ reports clear again: one that burnt or lost its hub does not end the alarm.
 |---|---|---|
 | Phones per kind | – | Who gets break-in, water, smoke and the other alarms |
 | May acknowledge, per kind | every phone that gets it | Who may press **Alarm off** |
+| Critical pushes on iPhones, per kind | none | The push sounds at full volume even when the iPhone is muted or in a focus: when the alarm starts and when it starts again, not for a change in between. Never in test mode or for a test alarm. iOS has to allow critical alerts for the app |
 | Delivery receipts (Android) | off | A push without a receipt is sent again, at most twice |
 | Send again without a receipt after | 60 s | |
 
@@ -662,8 +663,9 @@ lock, locking no longer arms and unlocking no longer disarms.
 - **Alarm off only acknowledges.** A lost or unlocked phone can stop the siren
   but not disarm the house; the next sensor raises a new alarm.
 - The button carries a token of the active alarm. Old buttons do nothing, and
-  only phones allowed for that kind can use it (checked by device, else by the
-  app's user).
+  only phones allowed for that kind can use it. Which phone it is the app says
+  itself, so its user has to fit as well. Phones of the same user cannot be told
+  apart for sure.
 - Swiping the push away is not acknowledging: the push comes back, at most every
   2 seconds.
 - A short code of digits only slows somebody down who can read the files of
@@ -689,6 +691,9 @@ lock, locking no longer arms and unlocking no longer disarms.
 - Delivery receipts work on Android only; iPhones send none.
 - On iPhones an alarm push is time-sensitive: it gets through a focus, but not
   through the silent switch, and it does not come back when it is swiped away.
+  *Critical pushes on iPhones* sound then, too. They follow the documentation and
+  the code of the app; nobody has tried them on a real iPhone yet. iOS replaces no
+  critical push: an older one of the same alarm can stay after **Alarm off**.
   The alarm channel, staying on the phone and coming back are Android only.
 - Home Assistant only logs failed cloud pushes (timeouts, rate limits). House
   Alarm notices them only with delivery receipts.

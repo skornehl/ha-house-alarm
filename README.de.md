@@ -310,6 +310,7 @@ hat, beendet den Alarm nicht.
 |---|---|---|
 | Handys je Art | – | Wer Einbruch-, Wasser-, Rauch- und die anderen Alarme bekommt |
 | Dürfen quittieren, je Art | jedes Handy, das den Alarm bekommt | Wer **Alarm aus** drücken darf |
+| Kritische Pushes auf iPhones, je Art | keine | Der Push klingelt mit voller Lautstärke, auch wenn das iPhone stumm oder in einem Fokus ist: wenn der Alarm beginnt und wenn er neu startet, nicht bei einer Änderung dazwischen. Nie im Testmodus und nie bei einem Probealarm. iOS muss der App kritische Hinweise erlauben |
 | Empfangsbestätigung (Android) | aus | Ein Push ohne Bestätigung wird erneut gesendet, höchstens zweimal |
 | Ohne Bestätigung erneut senden nach | 60 s | |
 
@@ -698,8 +699,9 @@ nicht mehr unscharf.
   sich die Sirene stoppen, aber nicht das Haus entschärfen. Der nächste Melder
   löst neu aus.
 - Der Knopf trägt ein Token des laufenden Alarms. Alte Knöpfe tun nichts, und
-  nur Handys, die für diese Art erlaubt sind, können ihn nutzen (geprüft über
-  das Gerät, sonst über den Benutzer der App).
+  nur Handys, die für diese Art erlaubt sind, können ihn nutzen. Welches Handy es
+  ist, sagt die App selbst, deshalb muss auch ihr Benutzer passen. Handys
+  desselben Benutzers lassen sich nicht sicher unterscheiden.
 - Wegwischen ist nicht quittieren: Der Push kommt wieder, höchstens alle 2
   Sekunden.
 - Ein kurzer Code aus Ziffern bremst jemanden, der die Dateien von Home
@@ -728,7 +730,10 @@ nicht mehr unscharf.
 - Auf iPhones ist ein Alarm-Push zeitkritisch: Er kommt durch einen Fokus, aber
   nicht durch den Stummschalter, und er kommt nicht wieder, wenn du ihn
   wegwischst. Der Alarmkanal, das Bleiben auf dem Handy und das Wiederkommen gibt
-  es nur auf Android.
+  es nur auf Android. *Kritische Pushes auf iPhones* klingeln auch dann. Sie
+  folgen der Dokumentation und dem Code der App; auf einem echten iPhone hat sie
+  noch niemand ausprobiert. iOS ersetzt keinen kritischen Push: Ein älterer zum
+  selben Alarm kann nach **Alarm aus** stehen bleiben.
 - Home Assistant schreibt fehlgeschlagene Cloud-Pushes (Zeitüberschreitung,
   Mengenbegrenzung) nur ins Log. House Alarm bemerkt sie nur mit
   Empfangsbestätigung.

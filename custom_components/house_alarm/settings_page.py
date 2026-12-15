@@ -1,0 +1,300 @@
+"""The settings page: what it reads and how it stores changes.
+
+Only for administrators. It works on the config entry, so it also answers while
+House Alarm reloads. Neither codes nor their hashes ever leave Home Assistant
+here: the page gets the settings that are on it and nothing else.
+
+The page sends what was changed, and which state it has seen. If somebody else
+changed something in the meantime, nothing is stored and the page has to say so.
+"""
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+import hashlib
+import json
+import logging
+from typing import Any
+
+import voluptuous as vol
+
+from homeassistant.components.binary_sensor import BinarySensorDeviceClass
+from homeassistant.components.websocket_api import async_register_command
+from homeassistant.components.websocket_api.connection import ActiveConnection
+from homeassistant.components.websocket_api.const import ERR_NOT_FOUND
+from homeassistant.components.websocket_api.decorators import require_admin, websocket_command
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.selector import Selector
+
+from .const import (
+    ACKNOWLEDGERS,
+    ARMED_BY_MAIN,
+    CONF_ARMED_BY,
+    DOMAIN,
+    MAX_CONFIRM_GROUPS,
+    RECIPIENTS,
+    ROLE_OPTIONS,
+    SUBENTRY_PARTITION,
+)
+from .engine import MAIN, ROLE_MODES, Kind, Mode, Role
+from .helpers import describe, option, resolve, stored_id
+from .push import MOBILE_APP, phones
+from .settings import (
+    GROUP_FIELDS,
+    page_settings,
+    shown_settings,
+    stored_references,
+    text_options,
+    with_changes,
+)
+from .texts import text
+from .users import users
+
+_LOGGER = logging.getLogger(__name__)
+
+# Somebody else changed the settings since the page read them.
+ERR_CHANGED = "changed"
+
+# What a sensor is probably for, when it is not used yet.
+SUGGESTED_ROLES: Mapping[str, Role] = {
+    BinarySensorDeviceClass.DOOR: Role.PERIMETER,
+    BinarySensorDeviceClass.GARAGE_DOOR: Role.PERIMETER,
+    BinarySensorDeviceClass.OPENING: Role.PERIMETER,
+    BinarySensorDeviceClass.WINDOW: Role.PERIMETER,
+    BinarySensorDeviceClass.MOTION: Role.INTERIOR,
+    BinarySensorDeviceClass.OCCUPANCY: Role.INTERIOR,
+    BinarySensorDeviceClass.PRESENCE: Role.INTERIOR,
+    BinarySensorDeviceClass.MOISTURE: Role.WATER,
+    BinarySensorDeviceClass.SMOKE: Role.SMOKE,
+    BinarySensorDeviceClass.CO: Role.CARBON_MONOXIDE,
+    BinarySensorDeviceClass.GAS: Role.GAS,
+    BinarySensorDeviceClass.HEAT: Role.HEAT,
+}
+
+
+@callback
+def async_setup_settings_page(hass: HomeAssistant) -> None:
+    """Register the commands of the page, once per run."""
+    async_register_command(hass, websocket_get_settings)
+    async_register_command(hass, websocket_save_settings)
+
+
+@require_admin
+@websocket_command({vol.Required("type"): f"{DOMAIN}/settings/get"})
+@callback
+def websocket_get_settings(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Send the settings and what the page needs to show them."""
+    if (entry := _entry(hass, connection, msg)) is not None:
+        connection.send_result(msg["id"], _answer(hass, entry))
+
+
+@require_admin
+@websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/settings/save",
+        vol.Required("revision"): str,
+        vol.Required("changes"): {str: object},
+    }
+)
+@callback
+def websocket_save_settings(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Store changed settings; the update listener reloads the entry.
+
+    Nothing is awaited between the comparison and storing, so nobody can get in
+    between.
+    """
+    if (entry := _entry(hass, connection, msg)) is None:
+        return
+    if msg["revision"] != _revision(entry.options):
+        connection.send_error(msg["id"], ERR_CHANGED, "The settings were changed in the meantime")
+        return
+    options, errors = with_changes(hass, entry, msg["changes"])
+    if errors:
+        connection.send_result(
+            msg["id"],
+            {
+                "saved": False,
+                "errors": [
+                    {
+                        "step": error.step,
+                        "setting": error.setting,
+                        "error": error.error,
+                        "placeholders": dict(error.placeholders or {}),
+                    }
+                    for error in errors
+                ],
+            },
+        )
+        return
+    changed = sorted(
+        key
+        for key in options.keys() | entry.options.keys()
+        if options.get(key) != entry.options.get(key)
+    )
+    if changed:
+        # Names only: values say who gets which alarm.
+        _LOGGER.info("Changed on the settings page: %s", ", ".join(changed))
+        hass.config_entries.async_update_entry(entry, options=options)
+    connection.send_result(msg["id"], {"saved": True, "changed": changed, **_answer(hass, entry)})
+
+
+def _entry(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> ConfigEntry | None:
+    """Return the entry of House Alarm (there is one at most), or say that there is none."""
+    entries = hass.config_entries.async_entries(DOMAIN, include_ignore=False)
+    if not entries:
+        connection.send_error(msg["id"], ERR_NOT_FOUND, "House Alarm is not set up")
+        return None
+    return entries[0]
+
+
+def _revision(options: Mapping[str, Any]) -> str:
+    """Return what tells two states of the settings apart.
+
+    Only of what the page shows: another code is no reason to start over.
+    """
+    stored = json.dumps(shown_settings(options), sort_keys=True)
+    return hashlib.sha256(stored.encode()).hexdigest()
+
+
+def _answer(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
+    settings = shown_settings(entry.options)
+    loaded = entry.state is ConfigEntryState.LOADED
+    return {
+        "revision": _revision(entry.options),
+        "title": entry.runtime_data.partition_name(MAIN) if loaded else entry.title,
+        "settings": settings,
+        "fields": _fields(),
+        "texts": {key: text(hass, key) for key in text_options(Kind)},
+        "entities": {
+            stored: _entity(hass, entry, stored) for stored in sorted(stored_references(settings))
+        },
+        "available": _available(hass, entry),
+        "phones": _phones(hass, settings),
+        "partitions": [
+            {
+                "id": key,
+                "name": subentry.title,
+                "armed_by": subentry.data.get(CONF_ARMED_BY, ARMED_BY_MAIN),
+                "sensors": sum(len(option(subentry.data, role)) for role in ROLE_OPTIONS.values()),
+            }
+            for key, subentry in entry.subentries.items()
+            if subentry.subentry_type == SUBENTRY_PARTITION
+        ],
+        "users": [
+            {
+                "id": user.key,
+                "name": user.name,
+                "enabled": user.enabled,
+                "rights": sorted(user.rights),
+                "partitions": sorted(user.partitions),
+            }
+            for user in users(entry)
+        ],
+    }
+
+
+def _fields() -> dict[str, dict[str, Any]]:
+    """Return what can be entered where, from the same rules that check it."""
+    fields = {}
+    for key, setting in page_settings().items():
+        if isinstance(setting.validator, Selector):
+            fields[key] = {
+                "step": setting.step,
+                "optional": setting.optional,
+                **setting.validator.serialize()["selector"],
+            }
+        else:
+            fields[key] = {"step": setting.step, "optional": setting.optional}
+    fields["sensor_modes"]["modes"] = {
+        # What counts without an entry of its own.
+        ROLE_OPTIONS[role]: [mode.value for mode in Mode if mode in modes]
+        for role, modes in ROLE_MODES.items()
+    }
+    fields["confirm_groups"] |= {
+        "groups": MAX_CONFIRM_GROUPS,
+        **{
+            str(marker): validator.serialize()["selector"]
+            for marker, validator in GROUP_FIELDS.items()
+        },
+    }
+    return fields
+
+
+def _entity(hass: HomeAssistant, entry: ConfigEntry, stored: str) -> dict[str, Any]:
+    """Return what an entity in the settings is called, also when it is gone."""
+    registry = er.async_get(hass)
+    entity_id = resolve(registry, stored)
+    state = hass.states.get(entity_id) if entity_id else None
+    if entity_id is None or (state is None and registry.async_get(entity_id) is None):
+        name = stored
+        if entry.state is ConfigEntryState.LOADED:
+            name = entry.runtime_data.name(stored)
+        return {"entity_id": entity_id, "name": name, "room": None, "missing": True}
+    place = describe(hass, entity_id)
+    return {"entity_id": entity_id, "name": place.name, "room": place.room, "missing": False}
+
+
+def _available(hass: HomeAssistant, entry: ConfigEntry) -> list[dict[str, Any]]:
+    """Return the detectors that are in no partition yet, with what they are probably for."""
+    registry = er.async_get(hass)
+    used = {
+        stored_id(registry, stored)
+        for options in (entry.options, *(s.data for s in entry.subentries.values()))
+        for key in ROLE_OPTIONS.values()
+        for stored in options.get(key, ())
+    }
+    found = []
+    for state in hass.states.async_all("binary_sensor"):
+        role = SUGGESTED_ROLES.get(state.attributes.get("device_class", ""))
+        registered = registry.async_get(state.entity_id)
+        if role is None or stored_id(registry, state.entity_id) in used:
+            continue
+        if registered and (
+            registered.platform == DOMAIN or registered.hidden_by or registered.entity_category
+        ):
+            # Our own alarms, and what is not meant to be used.
+            continue
+        place = describe(hass, state.entity_id)
+        found.append(
+            {
+                "id": stored_id(registry, state.entity_id),
+                "entity_id": state.entity_id,
+                "name": place.name,
+                "room": place.room,
+                "role": ROLE_OPTIONS[role],
+            }
+        )
+    return sorted(found, key=lambda item: (item["name"].casefold(), item["entity_id"]))
+
+
+def _phones(hass: HomeAssistant, settings: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Return the phones with the companion app, and picked ones that are gone."""
+    devices = dr.async_get(hass)
+    picked = {
+        device_id
+        for keys in (RECIPIENTS, ACKNOWLEDGERS)
+        for key in keys.values()
+        for device_id in settings[key]
+    }
+    apps: Iterable[ConfigEntry] = hass.config_entries.async_entries(MOBILE_APP)
+    ids = {
+        device.id
+        for app in apps
+        for device in dr.async_entries_for_config_entry(devices, app.entry_id)
+    }
+    existing = [device_id for device_id in ids | picked if devices.async_get(device_id)]
+    found = {phone.device_id: phone.name for phone in phones(hass, existing)}
+    return [
+        *(
+            {"id": device_id, "name": name, "missing": False}
+            for device_id, name in sorted(found.items(), key=lambda item: item[1].casefold())
+        ),
+        *({"id": device_id, "name": None, "missing": True} for device_id in sorted(picked - found.keys())),
+    ]

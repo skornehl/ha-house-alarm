@@ -66,9 +66,18 @@ companion app) and adds no hardware of its own.
   and `house_alarm_triggered` start again as well: a false alarm in the morning
   does not silence the break-in in the evening. Without a siren the same time
   counts. Not while test mode is on.
-- So press **Alarm off** after a false alarm. Otherwise the siren stays silent if
-  a break-in comes through that very window, and it starts when you come home and
-  open the door before your phone is seen: unlocking does not end an alarm.
+- **Coming home to such an alarm**, you have the entry delay as always: the front
+  door starts that first, and motion waits with it. If somebody unlocks in that
+  time or is at home, the siren stays silent, whatever reports first. Otherwise
+  the alarm starts again. A window always starts it again at once, and so does
+  motion without the front door.
+- As long as somebody is at home or the door is unlocked after that, the front
+  door and motion start nothing again. After locking, the exit delay still
+  counts, then they can do it again, once per coming home. With *Unlocking needs
+  someone at home*, unlocking alone is not enough.
+- So press **Alarm off** after a false alarm: unlocking does not end an alarm.
+  Otherwise the siren stays silent if a break-in comes through that very window,
+  or through the front door while somebody is at home.
 - A lock that is briefly unavailable or jammed neither arms nor disarms: only
   a change between locked and unlocked counts.
 

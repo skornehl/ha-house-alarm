@@ -67,10 +67,18 @@ der Companion App. Eigene Hardware bringt es nicht mit.
   Alarms um, starten auch Sirene, Skript und `house_alarm_triggered` noch einmal:
   Ein Fehlalarm am Morgen macht den Einbruch am Abend nicht stumm. Ohne Sirene
   zählt dieselbe Zeit. Nicht, solange der Testmodus an ist.
-- Drück also nach einem Fehlalarm **Alarm aus**. Sonst bleibt die Sirene still,
-  wenn ein Einbruch durch genau dieses Fenster kommt, und sie geht an, wenn du
-  heimkommst und die Tür öffnest, bevor dein Handy erkannt wird: Aufschließen
-  beendet keinen Alarm.
+- **Wer zu so einem Alarm heimkommt**, hat wie sonst die Eingangsverzögerung:
+  Die Haustür startet erst sie, und Bewegung wartet mit. Schließt in der Zeit
+  jemand auf oder ist jemand zu Hause, bleibt die Sirene still, egal was zuerst
+  gemeldet wird. Sonst startet der Alarm neu. Ein Fenster startet ihn immer
+  sofort neu, Bewegung ohne die Haustür auch.
+- Solange danach jemand zu Hause oder die Tür aufgeschlossen ist, starten
+  Haustür und Bewegung nichts neu. Nach dem Abschließen gilt noch die
+  Ausgangsverzögerung, dann können sie es wieder, einmal je Heimkommen. Mit
+  *Aufschließen braucht jemanden zu Hause* reicht Aufschließen allein nicht.
+- Drück also nach einem Fehlalarm **Alarm aus**: Aufschließen beendet keinen
+  Alarm. Sonst bleibt die Sirene still, wenn ein Einbruch durch genau dieses
+  Fenster kommt, oder durch die Haustür, während jemand zu Hause ist.
 - Ist das Schloss kurz nicht erreichbar oder blockiert, wird weder scharf noch
   unscharf geschaltet. Nur ein Wechsel zwischen abgeschlossen und aufgeschlossen
   zählt.

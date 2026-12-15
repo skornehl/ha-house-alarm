@@ -59,8 +59,9 @@ def _state(alarm: HouseAlarm, engine: Engine) -> dict[str, Any]:
         if data is None:
             return None
         data = {key: value for key, value in data.items() if key != "token"}
-        for key in ("sensors", "unanswered"):
-            data[key] = [alarm.entity_id(stored) for stored in data[key]]
+        for key in ("sensors", "unanswered", "released"):
+            if key in data:
+                data[key] = [alarm.entity_id(stored) for stored in data[key]]
         return data
 
     state["incidents"] = [incident(data) for data in state["incidents"]]
@@ -72,8 +73,9 @@ def _state(alarm: HouseAlarm, engine: Engine) -> dict[str, Any]:
         state[key] = [alarm.entity_id(stored) for stored in state[key]]
     state["hits"] = {alarm.entity_id(stored): hit for stored, hit in state["hits"].items()}
     state["pending_more"] = [alarm.entity_id(stored) for stored in state["pending_more"]]
-    if state["pending_sensor"] is not None:
-        state["pending_sensor"] = alarm.entity_id(state["pending_sensor"])
+    for key in ("pending_sensor", "again_by"):
+        if state.get(key) is not None:
+            state[key] = alarm.entity_id(state[key])
 
     def deadline(key: str) -> str:
         name, _, stored = key.partition(":")

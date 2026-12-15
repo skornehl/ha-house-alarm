@@ -43,6 +43,8 @@ CELLAR = "cellar"
 CELLAR_WINDOW = "binary_sensor.test_cellar_window"
 GARAGE = "garage"
 GATE = "binary_sensor.test_gate"
+CELLAR_DOOR = "binary_sensor.test_cellar_door"
+SIDE_DOOR = "binary_sensor.test_side_door"
 
 OPEN, CLOSED, GONE = SensorState.OPEN, SensorState.CLOSED, SensorState.UNAVAILABLE
 
@@ -248,6 +250,69 @@ def test_a_partition_tells_that_it_sounds_again() -> None:
     (effect,) = house.set_sensor(side_door, OPEN, at(5000))
     assert isinstance(effect, AlarmRaised)
     assert (effect.partition, effect.repeated_by) == (GARAGE, side_door)
+
+
+def _with_doors() -> House:
+    """Return a house with an entry door in every partition, all in an old alarm."""
+    main, parts = configs()
+    cellar = replace(
+        parts[CELLAR], sensors={CELLAR_WINDOW: Role.PERIMETER, CELLAR_DOOR: Role.ENTRY}
+    )
+    garage = replace(parts[GARAGE], sensors={GATE: Role.PERIMETER, SIDE_DOOR: Role.ENTRY})
+    house = House(main, {CELLAR: cellar, GARAGE: garage})
+    for sensor in (DOOR, WINDOW, CELLAR_WINDOW, CELLAR_DOOR, GATE, SIDE_DOOR):
+        house.set_sensor(sensor, CLOSED, T0)
+    house.set_lock(LockState.LOCKED, T0)
+    house.arm(Mode.AWAY, T0, GARAGE)
+    house.tick(at(60))
+    for sensor in (WINDOW, CELLAR_WINDOW, GATE):
+        raised(house.set_sensor(sensor, OPEN, at(100)))
+    return house
+
+
+def _repeats(effects: list[Effect]) -> list[tuple[str, str | None]]:
+    return [(e.partition, e.repeated_by) for e in effects if isinstance(e, AlarmRaised)]
+
+
+def test_every_partition_waits_for_its_own_door() -> None:
+    house = _with_doors()
+    house.set_sensor(CELLAR_DOOR, OPEN, at(5000))
+    house.set_sensor(SIDE_DOOR, OPEN, at(5010))
+    # A window of the house does not end what the others wait for.
+    assert house.next_deadline() == at(5030)
+    assert _repeats(house.tick(at(5030))) == [(CELLAR, CELLAR_DOOR)]
+    assert _repeats(house.tick(at(5040))) == [(GARAGE, SIDE_DOOR)]
+
+
+def test_the_lock_counts_for_the_followers_and_somebody_at_home_for_all() -> None:
+    house = _with_doors()
+    for sensor in (DOOR, CELLAR_DOOR, SIDE_DOOR):
+        house.set_sensor(sensor, OPEN, at(5000))
+    house.set_lock(LockState.UNLOCKED, at(5010))
+    assert _repeats(house.tick(at(5030))) == [(GARAGE, SIDE_DOOR)]
+    house = _with_doors()
+    house.set_sensor(SIDE_DOOR, OPEN, at(5000))
+    house.set_presence(True, at(5010))
+    assert _repeats(house.tick(at(5030))) == []
+
+
+def test_the_waiting_of_a_partition_ends_with_its_alarm_and_survives_a_restart() -> None:
+    house = _with_doors()
+    house.set_sensor(CELLAR_DOOR, OPEN, at(5000))
+    house.set_sensor(SIDE_DOOR, OPEN, at(5000))
+    data = house.as_dict()
+    again = House(house.main.config, {k: house.partitions[k].config for k in (CELLAR, GARAGE)})
+    again.load(data)
+    assert again.as_dict() == data
+    again.acknowledge(None, None, at(5010), GARAGE)
+    assert _repeats(again.tick(at(5030))) == [(CELLAR, CELLAR_DOOR)]
+
+
+def test_test_mode_of_the_house_stops_the_waiting_of_a_partition() -> None:
+    house = _with_doors()
+    house.set_sensor(SIDE_DOOR, OPEN, at(5000))
+    house.set_test_mode(True, at(5010))
+    assert _repeats(house.tick(at(5030))) == []
 
 
 def test_a_lock_that_fails_is_told_once() -> None:

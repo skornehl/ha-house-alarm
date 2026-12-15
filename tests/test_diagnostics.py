@@ -22,6 +22,7 @@ from .conftest import (
     WINDOW_B,
     TestPhone,
     arm_away,
+    later,
     make_options,
     set_state,
     setup_alarm,
@@ -92,6 +93,23 @@ async def test_diagnostics_while_pending(
     result = await async_get_config_entry_diagnostics(hass, entry)
     assert result["state"]["pending_sensor"] == DOOR
     assert result["state"]["last"] is None
+
+
+async def test_diagnostics_while_the_front_door_waits(
+    hass: HomeAssistant, house: dict[str, str], freezer: FrozenDateTimeFactory
+) -> None:
+    entry = await setup_alarm(hass, make_options(house))
+    await arm_away(hass, freezer)
+    await set_state(hass, WINDOW_B, "on")
+    await later(hass, freezer, 1000)
+    await set_state(hass, DOOR, "on")
+    state = (await async_get_config_entry_diagnostics(hass, entry))["state"]
+    assert state["again_by"] == DOOR
+    assert "again" in state["deadlines"]
+    await set_state(hass, LOCK, "unlocked")
+    state = (await async_get_config_entry_diagnostics(hass, entry))["state"]
+    assert "again_by" not in state
+    assert state["incidents"][0]["released"] == [DOOR]
 
 
 async def test_missing_people_are_counted_not_named(

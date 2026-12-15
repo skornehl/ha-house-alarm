@@ -31,6 +31,7 @@ from .conftest import (
     IN_HOUSE,
     HOOK,
     LOCK,
+    MOTION,
     PERSON_A,
     SIREN,
     SMOKE,
@@ -692,35 +693,63 @@ async def test_another_window_after_a_restart(
     assert [event.data["repeated"] for event in events] == [False, True]
 
 
-@pytest.mark.parametrize("order", ["unlock first", "door first"])
-async def test_coming_home_to_an_alarm_nobody_acknowledged(
-    hass: HomeAssistant, house: dict[str, str], freezer: FrozenDateTimeFactory, order: str
+@pytest.mark.parametrize(
+    ("steps", "repeated"),
+    [
+        ([(LOCK, "unlocked"), (DOOR, "on"), (MOTION, "on")], False),
+        ([(DOOR, "on"), (LOCK, "unlocked"), (MOTION, "on")], False),
+        ([(DOOR, "on"), (MOTION, "on"), (PERSON_A, "home")], False),
+        ([(PERSON_A, "home"), (DOOR, "on"), (LOCK, "unlocked")], False),
+        ([(DOOR, "on"), (MOTION, "on")], True),
+    ],
+    ids=["unlock first", "door first", "phone in time", "phone first", "nobody"],
+)
+async def test_the_front_door_during_an_alarm_nobody_acknowledged(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    freezer: FrozenDateTimeFactory,
+    steps: list[tuple[str, str]],
+    repeated: bool,
 ) -> None:
-    """Unlocking does not end an alarm, so the front door is another device."""
+    """Whoever comes home has the entry delay; a burglar starts everything again after it."""
     siren = _Siren(hass)
-    await setup_alarm(hass, _options(house))
-    await arm_away(hass, freezer)
-    await set_state(hass, WINDOW_B, "on")
-    await later(hass, freezer, 8 * 3600)
-    steps = [(LOCK, "unlocked"), (DOOR, "on")]
-    for entity_id, state in steps if order == "unlock first" else reversed(steps):
-        await set_state(hass, entity_id, state)
-    assert siren.calls == ["on", "off", "on"]
-
-
-async def test_coming_home_with_the_phone_seen_first(
-    hass: HomeAssistant, house: dict[str, str], freezer: FrozenDateTimeFactory
-) -> None:
-    """Somebody is at home then: no siren."""
-    siren = _Siren(hass)
+    script = async_mock_service(hass, "script", "turn_on")
+    hass.states.async_set(HOOK, "off")
     await setup_alarm(hass, _options(house))
     events = async_capture_events(hass, EVENT_TRIGGERED)
     await arm_away(hass, freezer)
     await set_state(hass, WINDOW_B, "on")
     await later(hass, freezer, 8 * 3600)
-    await set_state(hass, PERSON_A, "home")
-    await set_state(hass, LOCK, "unlocked")
-    await set_state(hass, DOOR, "on")
-    assert siren.calls == ["on", "off"]
-    assert [(e.data["repeated"], e.data["mode"]) for e in events] == [(False, "away"), (True, "home")]
+    for entity_id, state in steps:
+        await set_state(hass, entity_id, state)
+        await later(hass, freezer, 5)
+    assert (siren.calls, len(script), len(events)) == (["on", "off"], 1, 1)
+    await later(hass, freezer, 30)
+    if not repeated:
+        assert (siren.calls, len(script), len(events)) == (["on", "off"], 1, 1)
+        return
+    assert (siren.calls, len(script), len(events)) == (["on", "off", "on"], 2, 2)
+    data = events[1].data
+    assert (data["repeated"], data["entity_id"]) == (True, DOOR)
+    assert data["sensors"] == [WINDOW_B, DOOR, MOTION]
 
+
+@pytest.mark.parametrize("down", ["reload", "unlocked meanwhile", "too long"])
+async def test_the_front_door_waits_over_a_restart(
+    hass: HomeAssistant, house: dict[str, str], freezer: FrozenDateTimeFactory, down: str
+) -> None:
+    siren = _Siren(hass)
+    entry = await setup_alarm(hass, _options(house))
+    await arm_away(hass, freezer)
+    await set_state(hass, WINDOW_B, "on")
+    await later(hass, freezer, 8 * 3600)
+    await set_state(hass, DOOR, "on")
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    if down == "unlocked meanwhile":
+        hass.states.async_set(LOCK, "unlocked")
+    freezer.tick(5 if down == "reload" else 600)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert siren.calls == ["on", "off", "on"][: 3 if down == "too long" else 2]
+    await later(hass, freezer, 26)
+    assert siren.calls == ["on", "off", "on"][: 2 if down == "unlocked meanwhile" else 3]

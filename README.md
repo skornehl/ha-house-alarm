@@ -59,6 +59,16 @@ companion app) and adds no hardware of its own.
 - After **Alarm off** the house stays armed. Whatever is still open stays out
   until it closes, and a push names it if none did before; anything else raises
   a new alarm.
+- An alarm raised by hand (action `alarm_control_panel.alarm_trigger`) while the
+  house was disarmed leaves it disarmed after **Alarm off**, also behind a locked
+  door. Locking the door during the alarm arms it afterwards, as always.
+- A water, smoke, carbon monoxide, gas or heat detector that still detects after
+  **Alarm off** raises no new alarm until it was clear once, also when it stops
+  answering in between, for example during a restart. Only after more than 15
+  minutes without an answer does it raise one again: nobody knows then whether
+  it is the same leak or fire. The time Home Assistant was off counts. Other
+  detectors of the kind raise an alarm at once. **Alarm off** in test mode only
+  counts until test mode is over.
 - One device raises an alarm once: two sensors of the same water sensor count
   once, and when the same device detects again, only the push may change.
 - **Another device during an alarm nobody acknowledged** joins it, and the push

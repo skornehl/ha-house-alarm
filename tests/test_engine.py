@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from custom_components.house_alarm.engine import (
+    ROLE_KIND,
     AlarmAcknowledged,
     AlarmEnded,
     AlarmRaised,
@@ -588,6 +589,80 @@ def test_manual_trigger_acknowledged_with_door_unlocked_stays_disarmed() -> None
     assert engine.status is Status.DISARMED
 
 
+def off_by_hand(**changes: object) -> Engine:
+    """Return an engine somebody at home disarmed on the panel behind the locked door."""
+    engine = armed(Mode.HOME, **changes)
+    engine.disarm(at(70))
+    return engine
+
+
+def test_manual_trigger_while_disarmed_behind_a_locked_door_stays_disarmed() -> None:
+    engine = off_by_hand()
+    raised(engine.trigger(at(100)))
+    assert [type(e) for e in engine.acknowledge(None, None, at(110))] == [AlarmAcknowledged]
+    assert (engine.status, engine.mode, engine.display_status) == (
+        Status.DISARMED, None, "disarmed",
+    )
+    assert engine.set_sensor(WIN_A, OPEN, at(120)) == []
+    # Also when everybody leaves, like without an alarm.
+    engine.set_presence(False, at(130))
+    assert engine.status is Status.DISARMED
+
+
+def test_unlocking_during_a_manual_alarm_stays_disarmed() -> None:
+    engine = off_by_hand()
+    engine.trigger(at(100))
+    engine.set_lock(LockState.UNLOCKED, at(105))
+    engine.acknowledge(None, None, at(110))
+    assert engine.status is Status.DISARMED
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_locking_during_a_manual_alarm_arms_after_it(restart: bool) -> None:
+    """Whoever locked the door and left counts on it."""
+    engine = off_by_hand()
+    engine.trigger(at(100))
+    engine.set_lock(LockState.UNLOCKED, at(105))
+    engine.set_presence(False, at(106))
+    engine.set_lock(LockState.LOCKED, at(107))
+    if restart:
+        engine = Engine.from_dict(engine.config, engine.as_dict())
+    engine.acknowledge(None, None, at(110))
+    assert engine.status is Status.ARMING and engine.mode is Mode.AWAY
+    # Only for this alarm.
+    engine.disarm(at(120))
+    engine.trigger(at(130))
+    engine.acknowledge(None, None, at(140))
+    assert engine.status is Status.DISARMED
+
+
+def test_locked_and_unlocked_again_during_a_manual_alarm_stays_disarmed() -> None:
+    engine = make()
+    engine.trigger(at(100))
+    engine.set_lock(LockState.LOCKED, at(105))
+    engine.set_lock(LockState.UNLOCKED, at(106))
+    engine.acknowledge(None, None, at(110))
+    assert engine.status is Status.DISARMED
+
+
+def test_disarming_ends_a_manual_alarm_for_good() -> None:
+    engine = off_by_hand()
+    engine.trigger(at(100))
+    engine.set_lock(LockState.UNLOCKED, at(105))
+    engine.set_lock(LockState.LOCKED, at(106))
+    engine.disarm(at(110))
+    assert engine.status is Status.DISARMED
+    assert "arms_later" not in engine.as_dict()
+
+
+def test_a_manual_alarm_of_a_test_leaves_the_house_disarmed() -> None:
+    engine = off_by_hand()
+    engine.set_test_mode(True, at(90))
+    engine.trigger(at(100))
+    assert [type(e) for e in engine.set_test_mode(False, at(110))] == [AlarmEnded]
+    assert engine.status is Status.DISARMED
+
+
 def test_manual_trigger_while_arming() -> None:
     engine = make()
     engine.set_lock(LockState.LOCKED, T0)
@@ -1053,6 +1128,195 @@ def test_water_is_not_cleared_while_the_sensor_that_saw_it_is_gone() -> None:
     assert engine.set_sensor(WATER_B, CLOSED, at(42)) == []
     incident = engine.active(Kind.WATER)
     assert incident is not None and not incident.cleared
+
+
+# An acknowledged sensor that still detects
+
+
+LIMIT = 15 * 60
+
+
+def wet(*sensors: str, **changes: object) -> Engine:
+    """Return an engine whose water sensors still detect after "Alarm off"."""
+    engine = make(**changes)
+    for sensor in sensors or (WATER_A,):
+        engine.set_sensor(sensor, OPEN, at(0))
+    engine.acknowledge(None, None, at(10))
+    return engine
+
+
+@pytest.mark.parametrize("role", [r for r in Role if ROLE_KIND[r] is not Kind.INTRUSION])
+def test_a_short_outage_of_an_acknowledged_sensor_is_no_new_alarm(role: Role) -> None:
+    engine = wet(WATER_A, sensors={WATER_A: role, WATER_B: role})
+    assert engine.set_sensor(WATER_A, GONE, at(100)) == []
+    assert engine.set_sensor(WATER_A, OPEN, at(130)) == []
+    assert engine.incidents == {}
+    # Another one of the kind raises an alarm at once, for itself only.
+    assert raised(engine.set_sensor(WATER_B, OPEN, at(140))).sensors == (WATER_B,)
+
+
+def test_an_acknowledged_sensor_counts_again_once_it_was_clear() -> None:
+    engine = wet()
+    engine.set_sensor(WATER_A, GONE, at(100))
+    assert engine.set_sensor(WATER_A, CLOSED, at(130)) == []
+    assert raised(engine.set_sensor(WATER_A, OPEN, at(140))).sensors == (WATER_A,)
+
+
+def test_after_a_long_outage_an_acknowledged_sensor_raises_an_alarm() -> None:
+    """Nobody knows whether it is the same leak. Every outage counts for itself."""
+    engine = wet()
+    for start in (100, 2000):
+        engine.set_sensor(WATER_A, GONE, at(start))
+        assert engine.set_sensor(WATER_A, OPEN, at(start + LIMIT)) == []
+    engine.set_sensor(WATER_A, GONE, at(4000))
+    assert raised(engine.set_sensor(WATER_A, OPEN, at(4001 + LIMIT))).sensors == (WATER_A,)
+
+
+def test_an_acknowledged_sensor_stays_out_of_the_next_alarm() -> None:
+    engine = wet()
+    engine.set_sensor(WATER_A, GONE, at(100))
+    alarm = raised(engine.set_sensor(WATER_B, OPEN, at(110)))
+    assert engine.set_sensor(WATER_A, OPEN, at(500)) == []
+    assert engine.active(Kind.WATER) == alarm
+
+
+def test_both_sensors_of_an_acknowledged_device_are_dealt_with() -> None:
+    """The alarm names one per device."""
+    engine = wet(WATER_A, WATER_A_LEVEL)
+    for sensor in (WATER_A, WATER_A_LEVEL):
+        engine.set_sensor(sensor, GONE, at(100))
+        assert engine.set_sensor(sensor, OPEN, at(130)) == []
+
+
+def test_another_kind_in_the_same_device_is_not_dealt_with() -> None:
+    engine = make(
+        sensors={SMOKE_A: Role.SMOKE, SMOKE_B: Role.HEAT},
+        groups={SMOKE_A: "device_s", SMOKE_B: "device_s"},
+        kinds={Kind.HEAT: KindSettings(end_policy=EndPolicy.AUTO)},
+    )
+    smoke = raised(engine.set_sensor(SMOKE_A, OPEN, at(0)))
+    engine.set_sensor(SMOKE_B, OPEN, at(1))
+    engine.acknowledge(smoke.id, None, at(10))
+    assert [type(e) for e in engine.tick(at(1000))] == [AlarmEnded]
+    assert engine.incidents == {}
+    for sensor, alarms in ((SMOKE_A, 0), (SMOKE_B, 1)):
+        engine.set_sensor(sensor, GONE, at(2000))
+        assert len(engine.set_sensor(sensor, OPEN, at(2010))) == alarms
+
+
+def test_acknowledged_while_the_sensor_does_not_answer() -> None:
+    """A detector that stopped in the alarm: the time runs from the acknowledgement."""
+    for back, quiet in ((1000 + LIMIT, True), (1001 + LIMIT, False)):
+        engine = make()
+        engine.set_sensor(SMOKE_A, OPEN, at(0))
+        engine.set_sensor(SMOKE_A, GONE, at(30))
+        engine.acknowledge(None, None, at(1000))
+        assert (engine.set_sensor(SMOKE_A, OPEN, at(back)) == []) is quiet
+
+
+def test_what_nobody_acknowledged_raises_an_alarm_after_an_outage() -> None:
+    engine = make()
+    engine.set_sensor(SMOKE_A, OPEN, at(0))
+    (ended,) = engine.tick(at(LIMIT))
+    assert isinstance(ended, AlarmEnded) and ended.reason is EndReason.TIMEOUT
+    # Another alarm that is acknowledged does not name it.
+    engine.set_sensor(SMOKE_B, OPEN, at(1000))
+    engine.acknowledge(None, None, at(1010))
+    engine.set_sensor(SMOKE_A, GONE, at(1020))
+    assert raised(engine.set_sensor(SMOKE_A, OPEN, at(1030))).sensors == (SMOKE_A,)
+
+
+def test_acknowledged_in_test_mode_counts_only_for_the_test() -> None:
+    engine = make()
+    engine.set_test_mode(True, at(0))
+    engine.set_sensor(WATER_A, OPEN, at(10))
+    engine.acknowledge(None, None, at(20))
+    engine.set_sensor(WATER_A, GONE, at(30))
+    assert engine.set_sensor(WATER_A, OPEN, at(40)) == []
+    assert engine.set_test_mode(False, at(50)) == []
+    engine.set_sensor(WATER_A, GONE, at(60))
+    real = raised(engine.set_sensor(WATER_A, OPEN, at(70)))
+    assert (real.test, real.siren) == (False, True)
+
+
+def test_the_end_of_test_mode_raises_nothing_for_an_acknowledged_sensor() -> None:
+    engine = wet()
+    engine.set_test_mode(True, at(20))
+    engine.set_sensor(WATER_B, OPEN, at(30))
+    ended, real = engine.set_test_mode(False, at(40))
+    assert isinstance(ended, AlarmEnded) and isinstance(real, AlarmRaised)
+    assert real.incident.sensors == (WATER_B,)
+
+
+def test_a_test_alarm_that_is_acknowledged_silences_no_sensor() -> None:
+    engine = make()
+    engine.test_alarm(Kind.WATER, None, False, at(0))
+    engine.acknowledge(None, None, at(10))
+    assert raised(engine.set_sensor(WATER_A, OPEN, at(20))).sensors == (WATER_A,)
+
+
+def restarted(engine: Engine, stored: datetime | None) -> Engine:
+    """Return the engine after a restart; it was stored last at ``stored``."""
+    again = Engine.from_dict(engine.config, engine.as_dict())
+    again.stored_at = stored
+    return again
+
+
+@pytest.mark.parametrize(
+    ("stored", "quiet"),
+    # Home Assistant runs again at 2000, the sensor is back 60 s later.
+    [(at(2060 - LIMIT), True), (at(2059 - LIMIT), False), (None, False)],
+)
+def test_an_acknowledged_sensor_after_a_restart(stored: datetime | None, quiet: bool) -> None:
+    """What Home Assistant was off counts, and unknown is too long."""
+    engine = restarted(wet(), stored)
+    engine.set_sensor(WATER_A, GONE, at(2000), unloaded=True)
+    assert (engine.set_sensor(WATER_A, OPEN, at(2060)) == []) is quiet
+
+
+def test_an_acknowledged_sensor_that_detects_right_after_a_restart() -> None:
+    """No outage was seen, like before. The next one counts from its own start."""
+    engine = restarted(wet(), at(20))
+    assert engine.set_sensor(WATER_A, OPEN, at(5000), unloaded=True) == []
+    engine.set_sensor(WATER_A, GONE, at(6000))
+    assert engine.set_sensor(WATER_A, OPEN, at(6030)) == []
+
+
+def test_home_assistant_stops_again_before_the_sensors_are_known() -> None:
+    """The time of the first stop counts, not the one of the second."""
+    engine = restarted(wet(), at(100))
+    assert engine.last_heard(at(5000)) == at(100)
+    engine.set_sensor(WATER_A, OPEN, at(5001), unloaded=True)
+    assert engine.last_heard(at(5002)) == at(5002)
+
+
+def test_an_outage_goes_on_over_a_restart() -> None:
+    engine = wet()
+    engine.set_sensor(WATER_A, GONE, at(100))
+    engine = restarted(engine, at(900))
+    engine.set_sensor(WATER_A, GONE, at(930), unloaded=True)
+    again = restarted(engine, at(940))
+    assert again.set_sensor(WATER_A, OPEN, at(100 + LIMIT)) == []
+    again = restarted(engine, at(940))
+    raised(again.set_sensor(WATER_A, OPEN, at(101 + LIMIT)))
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_an_acknowledged_sensor_that_was_missing(late: bool) -> None:
+    """Without a registry entry it may only be late after a start."""
+    engine = restarted(wet(), at(20))
+    engine.set_missing(WATER_A, at(60))
+    engine = restarted(engine, at(70))
+    back = engine.set_sensor(WATER_A, OPEN, at((21 if late else 20) + LIMIT), unloaded=True)
+    assert (back != []) is late
+
+
+def test_an_acknowledged_sensor_that_left_the_options_is_forgotten() -> None:
+    engine = wet()
+    sensors = {s: r for s, r in SENSORS.items() if s != WATER_A}
+    again = Engine.from_dict(replace(engine.config, sensors=sensors), engine.as_dict())
+    assert "handled" in engine.as_dict()
+    assert "handled" not in again.as_dict()
 
 
 # Another device detects during an alarm nobody acknowledged
@@ -1976,6 +2240,44 @@ def test_home_window_end_keeps_a_running_alarm() -> None:
     assert engine.held is True
 
 
+@pytest.mark.parametrize("restart", [False, True])
+def test_home_window_standby_goes_on_after_a_manual_alarm(restart: bool) -> None:
+    engine = windowed()
+    engine.set_lock(LockState.LOCKED, berlin(1, 14))
+    engine.trigger(berlin(1, 15))
+    assert engine.display_status == "triggered"
+    if restart:
+        engine = Engine.from_dict(engine.config, engine.as_dict())
+    engine.acknowledge(None, None, berlin(1, 15, 1))
+    assert engine.display_status == "standby"
+    engine.set_presence(False, berlin(1, 15, 2))
+    assert engine.status is Status.ARMING and engine.mode is Mode.AWAY
+
+
+def test_home_window_leaving_during_a_manual_alarm_in_standby_arms_away() -> None:
+    engine = windowed()
+    engine.set_lock(LockState.LOCKED, berlin(1, 14))
+    engine.trigger(berlin(1, 15))
+    engine.set_presence(False, berlin(1, 15, 1))
+    assert engine.status is Status.TRIGGERED
+    engine.acknowledge(None, None, berlin(1, 15, 2))
+    assert engine.status is Status.ARMING and engine.mode is Mode.AWAY
+
+
+@pytest.mark.parametrize("someone_home", [True, False])
+def test_home_window_that_starts_during_a_manual_alarm(someone_home: bool) -> None:
+    """Disarmed by hand before. Its start arms the house only with someone at home."""
+    engine = windowed()
+    engine.set_lock(LockState.LOCKED, berlin(1, 14))
+    engine.disarm(berlin(1, 15))
+    engine.set_presence(someone_home, berlin(1, 16))
+    engine.trigger(berlin(1, 21, 59))
+    assert engine.tick(berlin(1, 22)) == []
+    assert engine.status is Status.TRIGGERED
+    engine.acknowledge(None, None, berlin(1, 22, 1))
+    assert engine.status is (Status.ARMED_HOME if someone_home else Status.DISARMED)
+
+
 def test_home_window_end_also_ends_an_entry_delay() -> None:
     # PENDING in home mode means someone at home opened the entry door just
     # before the end; the household is up, so it ends like armed home.
@@ -2494,8 +2796,10 @@ def test_outage_during_an_alarm_raised_by_hand_ends_with_it() -> None:
     engine.set_lock(LockState.LOCKED, T0)
     engine.disarm(at(1))
     engine.trigger(at(10))
+    engine.set_lock(LockState.UNLOCKED, at(11))
+    engine.set_lock(LockState.LOCKED, at(12))
     engine.set_sensor(WIN_A, GONE, at(20))
-    # Acknowledged: the locked door arms again, the window is gone already.
+    # Acknowledged: the door locked meanwhile arms, the window is gone already.
     effects = engine.acknowledge(None, None, at(300))
     assert effects[-1] == ArmingWarning((), (WIN_A,))
     assert engine.tick(at(330)) == []

@@ -30,6 +30,10 @@ STORAGE_FORMAT = 1
 # The partition of the config entry itself; water, smoke and the other hazards
 # of the whole house are in it as well.
 MAIN = "main"
+# How long a sensor may not answer and still be the same leak or fire when it
+# detects again after "Alarm off". Enough for a restart of a hub, the router or
+# Home Assistant; what happened in a longer time nobody knows.
+SAME_INCIDENT = timedelta(minutes=15)
 
 
 class Kind(StrEnum):
@@ -421,6 +425,16 @@ class _Hit:
     unanswered: bool
 
 
+@dataclass(frozen=True, slots=True)
+class _Handled:
+    """A water, smoke, ... sensor that still detected when its alarm was acknowledged."""
+
+    # Since when it does not answer, None: it does.
+    gone: datetime | None
+    # Acknowledged in test mode, so it says nothing about a real alarm.
+    test: bool
+
+
 type Effect = (
     AlarmRaised
     | AlarmUpdated
@@ -498,6 +512,10 @@ class Engine:
         # Detected when they last answered: a detector that stops answering
         # (burnt, battery, hub) still counts as detecting until it is clear.
         self._detected: set[str] = set()
+        # Raise no new alarm until they were clear, or gone for too long.
+        self._handled: dict[str, _Handled] = {}
+        # After a restart: ``last_heard`` as it was stored, None: not known.
+        self.stored_at: datetime | None = None
         # Open since before they counted: left out until they close. Holds
         # sensors that do not count in the mode as well, see ``left_out``.
         self.bypassed: set[str] = set()
@@ -532,6 +550,9 @@ class Engine:
         # Locked while someone is at home outside the home window: disarmed,
         # armed when the window starts or away when everybody has left.
         self.held = False
+        # An alarm raised by hand while disarmed is on, and what arms the house
+        # (locking, the home window, standby) has its turn after it.
+        self._arms_later = False
         # The home window the next change was planned for.
         self._window: tuple[time, time] | None = None
         # No longer in Home Assistant; told apart from the faults.
@@ -584,6 +605,15 @@ class Engine:
             if self.sensors.get(sensor) is SensorState.OPEN
             and (kind is None or ROLE_KIND[role] is kind)
         ]
+
+    def last_heard(self, now: datetime) -> datetime | None:
+        """Return the time to store: until then the acknowledged sensors were followed.
+
+        None without any. Not now while one has not reported since a restart.
+        """
+        if not self._handled:
+            return None
+        return self.stored_at if self._handled.keys() & self._unconfirmed else now
 
     def left_out(self) -> set[str]:
         """Return the bypassed sensors that would count otherwise."""
@@ -677,6 +707,8 @@ class Engine:
         if role is None:
             return []
         previous = self.sensors.get(sensor)
+        if state is SensorState.UNAVAILABLE:
+            self._keep_gone(sensor, now)
         self._unconfirmed.discard(sensor)
         if unloaded:
             self._outages.discard(sensor)
@@ -687,6 +719,7 @@ class Engine:
             self._detected.add(sensor)
         elif state is SensorState.CLOSED:
             self._detected.discard(sensor)
+            self._handled.pop(sensor, None)
         kind = ROLE_KIND[role]
         if state is SensorState.UNAVAILABLE:
             if self._fault_relevant(sensor):
@@ -709,6 +742,8 @@ class Engine:
                 return []
             return self._on_hazard_cleared(kind)
         if kind is not Kind.INTRUSION:
+            if self._same_incident(sensor, now):
+                return []
             return self._raise_hazard(kind, sensor, now)
         if previous is None and self.status is not Status.DISARMED:
             # First report of a sensor (new in the options, or moved here from
@@ -773,7 +808,9 @@ class Engine:
         for incident in targets:
             siren_off = self._remove(incident)
             effects.append(AlarmAcknowledged(incident, by, siren_off))
-            if incident.kind is Kind.INTRUSION and not incident.detached:
+            if incident.kind is not Kind.INTRUSION:
+                self._keep_handled(incident, now)
+            elif not incident.detached:
                 effects.extend(self._resume_after_alarm(incident, now))
         return effects
 
@@ -803,6 +840,7 @@ class Engine:
             # Nothing starts again in test mode, nor once it is over.
             self._stop_waiting()
             return []
+        self._handled = {s: h for s, h in self._handled.items() if not h.test}
         effects: list[Effect] = []
         for incident in list(self.incidents.values()):
             if not incident.test or incident.detached:
@@ -810,6 +848,8 @@ class Engine:
             effects.append(AlarmEnded(incident, EndReason.TEST_OVER, self._remove(incident)))
             if incident.kind is not Kind.INTRUSION:
                 for sensor in self.open_sensors(incident.kind):
+                    if sensor in self._handled:
+                        continue
                     if sensor in self._unconfirmed:
                         # Counts as new if it reports the same at the start.
                         del self.sensors[sensor]
@@ -831,7 +871,7 @@ class Engine:
         """Take over what is only known once Home Assistant has started."""
         self._config = config
 
-    def set_missing(self, entity: str) -> None:
+    def set_missing(self, entity: str, now: datetime) -> None:
         """The lock or a sensor no longer exists: it does not answer any more.
 
         Not a new state from outside, so nothing is raised, armed or ended.
@@ -839,6 +879,7 @@ class Engine:
         if entity == self._config.lock:
             self.lock = LockState.UNAVAILABLE
         else:
+            self._keep_gone(entity, now)
             self.sensors[entity] = SensorState.UNAVAILABLE
         self._clear_fault(entity)
         self._missing.add(entity)
@@ -971,12 +1012,13 @@ class Engine:
             self._deadlines[_WINDOW] = self._next_window_change(window, now)
         if self.in_home_window(now):
             if (
-                self.status is Status.DISARMED
-                and self.lock_position is LockState.LOCKED
+                self.lock_position is LockState.LOCKED
                 and self.anyone_home
                 and (self.held or window is not None)
             ):
-                return self._start_arming(None, now)
+                if self.status is Status.DISARMED:
+                    return self._start_arming(None, now)
+                self._arms_later = self.status is Status.TRIGGERED and self.mode is None
             return []
         if (
             not self.forced
@@ -995,6 +1037,7 @@ class Engine:
     def _on_locked(self, now: datetime) -> list[Effect]:
         if self.status is Status.DISARMED:
             return self._start_arming(None, now)
+        self._arms_later = self.status is Status.TRIGGERED and self.mode is None
         if self.status is Status.PENDING and self._pending_unlock:
             # Locked again within the strict entry delay: what unlocking did
             # is undone. An entry delay a door started goes on.
@@ -1304,6 +1347,7 @@ class Engine:
         involved = self._dedupe([*self._pending, *sensors])
         self._clear_pending()
         self._hits.clear()
+        self._arms_later = self.held
         self.held = False
         self._deadlines.pop(_EXIT, None)
         mode = self.mode or self._presence_mode()
@@ -1327,13 +1371,18 @@ class Engine:
         return [AlarmRaised(incident)]
 
     def _resume_after_alarm(self, incident: Incident, now: datetime) -> list[Effect]:
-        """Arm again after an acknowledged intrusion alarm (or disarm after a manual one)."""
+        """Arm again after an acknowledged intrusion alarm.
+
+        Raised by hand while disarmed, it leaves the house as it was: disarmed,
+        unless something would have armed it in the meantime.
+        """
         # What detected during the alarm confirms nothing after it.
         self._hits.clear()
+        arms_later, self._arms_later = self._arms_later, False
         if self.mode is None:
             self.status = Status.DISARMED
             self.acknowledged = False
-            if self.lock_position is LockState.LOCKED:
+            if arms_later and self.lock_position is LockState.LOCKED:
                 return self._start_arming(None, now)
             return []
         if not self.forced and self.mode is Mode.HOME and not self.in_home_window(now):
@@ -1359,6 +1408,7 @@ class Engine:
         self.forced = False
         self.acknowledged = False
         self.held = False
+        self._arms_later = False
         self.bypassed.clear()
         self._named.clear()
         self._hits.clear()
@@ -1367,6 +1417,45 @@ class Engine:
         return effects
 
     # Water, smoke, carbon monoxide, gas and heat
+
+    def _keep_handled(self, incident: Incident, now: datetime) -> None:
+        """Remember what still detects in an alarm that was acknowledged.
+
+        By device: the alarm names only one sensor of each.
+        """
+        devices = {self._config.device(sensor) for sensor in incident.sensors}
+        self._handled |= {
+            sensor: _Handled(
+                None if self.sensors.get(sensor) is SensorState.OPEN else now, incident.test
+            )
+            for sensor, role in self._config.sensors.items()
+            if ROLE_KIND[role] is incident.kind
+            and sensor in self._detected
+            and self._config.device(sensor) in devices
+        }
+
+    def _keep_gone(self, sensor: str, now: datetime) -> None:
+        """Keep since when an acknowledged sensor does not answer.
+
+        Not heard of since a restart: since before that, the time Home Assistant
+        was off counts. Not known how long that was: too long.
+        """
+        handled = self._handled.get(sensor)
+        if handled is None or handled.gone is not None:
+            return
+        since = self.stored_at if sensor in self._unconfirmed else now
+        if since is None:
+            del self._handled[sensor]
+        else:
+            self._handled[sensor] = replace(handled, gone=since)
+
+    def _same_incident(self, sensor: str, now: datetime) -> bool:
+        """Return whether a sensor only detects again what was acknowledged."""
+        handled = self._handled.pop(sensor, None)
+        if handled is None or (handled.gone and now - handled.gone > SAME_INCIDENT):
+            return False
+        self._handled[sensor] = replace(handled, gone=None)
+        return True
 
     def _raise_hazard(self, kind: Kind, sensor: str, now: datetime) -> list[Effect]:
         if (incident := self.active(kind)) is not None:
@@ -1571,6 +1660,9 @@ class Engine:
 
     def as_dict(self) -> dict[str, Any]:
         """Return the state for storage."""
+        handled = {
+            s: [h.gone.isoformat() if h.gone else None, h.test] for s, h in self._handled.items()
+        }
         return {
             "format": STORAGE_FORMAT,
             "status": self.status.value,
@@ -1606,6 +1698,8 @@ class Engine:
             "hits": {s: [h.when.isoformat(), h.unanswered] for s, h in self._hits.items()},
             "named": sorted(self._named),
             "detected": sorted(self._detected),
+            **({"arms_later": True} if self._arms_later else {}),
+            **({"handled": handled} if handled else {}),
         }
 
     @classmethod
@@ -1637,6 +1731,9 @@ class Engine:
             except (KeyError, IndexError, TypeError, ValueError):
                 engine.unread.append(what)
                 return None
+
+        def handled_of(item: Any) -> _Handled:
+            return _Handled(datetime.fromisoformat(item[0]) if item[0] else None, item[1])
 
         known = set(config.sensors) | {config.lock}
         stored_mode = data.get("mode")
@@ -1704,6 +1801,12 @@ class Engine:
         # Stored before this was kept: what is open detects.
         detected = data.get("detected", [s for s, v in engine.sensors.items() if v is SensorState.OPEN])
         engine._detected = {s for s in detected if s in known}
+        engine._arms_later = data.get("arms_later", False)
+        engine._handled = {
+            s: handled
+            for s, item in data.get("handled", {}).items()
+            if s in known and (handled := read(handled_of, item, f"acknowledged {s}"))
+        }
         alarm = engine.active(Kind.INTRUSION)
         unclear = status is None or (stored_mode and mode is None)
         if alarm is not None and unclear:

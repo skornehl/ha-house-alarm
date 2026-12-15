@@ -16,6 +16,7 @@ import math
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigSubentry
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback, valid_entity_id
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import (
@@ -238,6 +239,7 @@ class HouseAlarm:
         """Restore the state from the Store."""
         data = await self._store.async_load() or {}
         self.house.load(data)
+        self.engine.stored_at = dt_util.parse_datetime(data.get("last_heard", ""))
         unread = [*self.house.unread, *self.missing.load(data.get("missing", {}))]
         self._known = dict(data.get("known", {}))
         self._names = dict(data.get("names", {}))
@@ -272,6 +274,9 @@ class HouseAlarm:
         self.push.async_start()
         self.outputs.async_start()
         self._unsubs.append(async_at_started(self.hass, self._async_started))
+        self._unsubs.append(
+            self.hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, self._on_stop)
+        )
 
     async def _async_started(self, _hass: HomeAssistant) -> None:
         registry = er.async_get(self.hass)
@@ -309,7 +314,7 @@ class HouseAlarm:
             if (stored := options.get(key)) and (entity_id := track(stored))
         ]
         for stored in missing:
-            self.house.set_missing(stored)
+            self.house.set_missing(stored, dt_util.utcnow())
         self._logged_faults = self.house.faults
         self._follow_missing(missing)
 
@@ -618,6 +623,11 @@ class HouseAlarm:
 
     # Internals
 
+    @callback
+    def _on_stop(self, _event: Event[Any]) -> None:
+        """Store when Home Assistant stops, to know how long it was off."""
+        self.async_save_soon()
+
     def _anyone_home(self) -> bool:
         ssids = option(self.entry.options, CONF_HOME_SSIDS)
         return any(
@@ -774,6 +784,7 @@ class HouseAlarm:
         self._logged_faults = faults
 
     def _data(self) -> dict[str, Any]:
+        heard = self.engine.last_heard(dt_util.utcnow())
         return {
             **self.house.as_dict(),
             "known": self._known,
@@ -786,6 +797,8 @@ class HouseAlarm:
                     self._code_locked_until.isoformat() if self._code_locked_until else None
                 ),
             },
+            # What Home Assistant is off counts for acknowledged sensors.
+            **({"last_heard": heard.isoformat()} if heard else {}),
             # Keys, not names.
             **({"changed_by": self._changed_by} if self._changed_by else {}),
             **({"mqtt_topics": self.mqtt_topics} if self.mqtt_topics else {}),

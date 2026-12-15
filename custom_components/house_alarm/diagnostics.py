@@ -72,6 +72,10 @@ def _state(alarm: HouseAlarm, engine: Engine) -> dict[str, Any]:
     for key in ("bypassed", "counted", "faults"):
         state[key] = [alarm.entity_id(stored) for stored in state[key]]
     state["hits"] = {alarm.entity_id(stored): hit for stored, hit in state["hits"].items()}
+    if "handled" in state:
+        state["handled"] = {
+            alarm.entity_id(stored): item for stored, item in state["handled"].items()
+        }
     state["pending_more"] = [alarm.entity_id(stored) for stored in state["pending_more"]]
     for key in ("pending_sensor", "again_by"):
         if state.get(key) is not None:

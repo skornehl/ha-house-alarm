@@ -207,12 +207,12 @@ class House:
         """Treat sensors that count since a change of the options."""
         return self._finish(self._each(lambda engine: engine.apply_sensor_modes(now)), now)
 
-    def set_missing(self, entity: str) -> bool:
+    def set_missing(self, entity: str, now: datetime) -> bool:
         """The lock or a sensor no longer exists; return whether it is one."""
         engine = self.main if entity == self.main.config.lock else self.partition_of(entity)
         if engine is None:
             return False
-        engine.set_missing(entity)
+        engine.set_missing(entity, now)
         return True
 
     # Internals

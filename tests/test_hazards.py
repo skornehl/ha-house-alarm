@@ -6,11 +6,16 @@ the ones of smoke, else of break-ins.
 """
 from __future__ import annotations
 
+from copy import deepcopy
 from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry, async_capture_events
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_capture_events,
+    flush_store,
+)
 
 from custom_components.house_alarm.const import (
     ACKNOWLEDGERS,
@@ -28,13 +33,15 @@ from custom_components.house_alarm.diagnostics import async_get_config_entry_dia
 from custom_components.house_alarm.engine import Kind, Status
 from custom_components.house_alarm.push import ACK_PREFIX, EVENT_ACTION, EVENT_CLEARED
 from custom_components.house_alarm.runtime import ISSUE_NO_PHONE
-from homeassistant.core import EventOrigin, HomeAssistant, ServiceCall
+from homeassistant.const import EVENT_HOMEASSISTANT_FINAL_WRITE, EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import CoreState, EventOrigin, HomeAssistant, ServiceCall
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
     issue_registry as ir,
 )
+from homeassistant.util import dt as dt_util
 
 from .conftest import (
     HOOK,
@@ -51,6 +58,7 @@ from .conftest import (
     setup_alarm,
 )
 
+STORE_KEY = f"{DOMAIN}.alarm"
 SENSORS = {
     Kind.INTRUSION: WINDOW_B,
     Kind.WATER: WATER,
@@ -485,3 +493,49 @@ async def test_after_test_mode_alarms_are_real_again(
     assert len(siren["script"]) == 2
     assert _state(hass, kind) == "on"
 
+
+@pytest.mark.parametrize(("off", "alarms"), [(600, 0), (960, 1)])
+async def test_an_acknowledged_leak_after_home_assistant_was_off(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+    off: int,
+    alarms: int,
+) -> None:
+    """The sensor is back a minute after the start. What Home Assistant was off counts."""
+    entry = await setup_alarm(hass, make_options(house))
+    await set_state(hass, WATER, "on")
+    entry.runtime_data.acknowledge(None, None)
+    diagnostics = await async_get_config_entry_diagnostics(hass, entry)
+    assert diagnostics["state"]["handled"] == {WATER: [None, False]}
+    # Nothing happens for hours, then Home Assistant stops.
+    await flush_store(entry.runtime_data._store)
+    await later(hass, freezer, 5000)
+    hass.set_state(CoreState.stopping)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_FINAL_WRITE)
+    await hass.async_block_till_done()
+    hass.set_state(CoreState.running)
+    stored = deepcopy(hass_storage[STORE_KEY])
+    assert dt_util.parse_datetime(stored["data"]["last_heard"]) == dt_util.utcnow()
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    hass_storage[STORE_KEY] = stored
+    await set_state(hass, WATER, "unavailable")
+    freezer.tick(off)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    triggered = async_capture_events(hass, EVENT_TRIGGERED)
+    await later(hass, freezer, 60)
+    await set_state(hass, WATER, "on")
+    assert [event.data["kind"] for event in triggered] == ["water"] * alarms
+    # Clear once: the next leak is a new one either way.
+    entry.runtime_data.acknowledge(None, None)
+    await set_state(hass, WATER, "off")
+    await set_state(hass, WATER, "on")
+    assert len(triggered) == alarms + 1
+    entry.runtime_data.acknowledge(None, None)
+    await set_state(hass, WATER, "off")
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert "last_heard" not in hass_storage[STORE_KEY]["data"]

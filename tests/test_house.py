@@ -600,9 +600,9 @@ def test_a_running_entry_delay_goes_on_when_its_sensor_moves() -> None:
 
 def test_missing_entities_go_to_their_partition() -> None:
     house = armed()
-    assert house.set_missing(LOCK) is True
-    assert house.set_missing(GATE) is True
-    assert house.set_missing("person.test") is False
+    assert house.set_missing(LOCK, at(70)) is True
+    assert house.set_missing(GATE, at(70)) is True
+    assert house.set_missing("person.test", at(70)) is False
     assert house.main.lock is LockState.UNAVAILABLE
     assert house.partitions[GARAGE].sensors[GATE] is GONE
     assert house.kind_of(WATER) is Kind.WATER

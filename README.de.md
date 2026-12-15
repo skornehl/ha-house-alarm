@@ -59,6 +59,17 @@ der Companion App. Eigene Hardware bringt es nicht mit.
 - Nach **Alarm aus** bleibt das Haus scharf. Was noch offen ist, bleibt
   ausgenommen, bis es schließt. Ein Push nennt es, falls das noch keiner getan
   hat. Alles andere löst neu aus.
+- Ein Alarm, den jemand von Hand auslöst (Aktion
+  `alarm_control_panel.alarm_trigger`), während das Haus unscharf ist, lässt es
+  nach **Alarm aus** unscharf, auch hinter abgeschlossener Tür. Wird die Tür
+  während des Alarms abgeschlossen, schaltet das danach wie immer scharf.
+- Ein Melder für Wasser, Rauch, Kohlenmonoxid, Gas oder Hitze, der nach **Alarm
+  aus** weiter meldet, löst erst neu aus, wenn er einmal nichts gemeldet hat.
+  Das gilt auch, wenn er zwischendurch nicht antwortet, zum Beispiel bei einem
+  Neustart. Erst wenn er länger als 15 Minuten nicht geantwortet hat, löst er
+  wieder aus: Dann weiß niemand, ob es noch dasselbe Leck oder Feuer ist. Die
+  Zeit, in der Home Assistant aus war, zählt mit. Andere Melder der Art lösen
+  sofort aus. **Alarm aus** im Testmodus zählt nur, bis der Testmodus vorbei ist.
 - Ein Gerät löst einen Alarm nur einmal aus: Zwei Melder desselben
   Wassersensors zählen einmal, und meldet dasselbe Gerät noch einmal, ändert
   sich höchstens der Push.

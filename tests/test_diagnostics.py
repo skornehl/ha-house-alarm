@@ -92,3 +92,23 @@ async def test_diagnostics_while_pending(
     result = await async_get_config_entry_diagnostics(hass, entry)
     assert result["state"]["pending_sensor"] == DOOR
     assert result["state"]["last"] is None
+
+
+async def test_missing_people_are_counted_not_named(
+    hass: HomeAssistant, house: dict[str, str]
+) -> None:
+    entry = await setup_alarm(
+        hass,
+        make_options(
+            house,
+            persons=["person.test_missing"],
+            presence_sources=["device_tracker.test_missing_phone"],
+            water_sensors=["binary_sensor.test_missing_water"],
+        ),
+    )
+    result = await async_get_config_entry_diagnostics(hass, entry)
+    assert result["missing"] == ["binary_sensor.test_missing_water"]
+    assert result["missing_presence"] == 2
+    dumped = json.dumps(result)
+    assert "test_missing_phone" not in dumped and "person.test_missing" not in dumped
+

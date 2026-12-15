@@ -573,7 +573,8 @@
       "confirm_duplicate": "Ein Melder darf nur in einer Gruppe stehen.",
       "confirm_too_few": "Eine Gruppe braucht mindestens so viele Geräte, wie auslösen müssen. Zwei Melder eines Geräts zählen einmal.",
       "sensor_elsewhere": "Schon in einem anderen Alarmbereich: {taken}. Ein Melder darf nur in einem stehen.",
-      "invalid_topic": "Das kann kein Topic sein: kein # oder +, keine leere Ebene."
+      "invalid_topic": "Das kann kein Topic sein: kein # oder +, keine leere Ebene.",
+      "unknown_placeholder": "In geschweiften Klammern gehen nur {room}, {sensor}, {time}, {people} und {partition}, jeweils für sich."
     }
   },
   "selector": {

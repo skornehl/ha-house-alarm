@@ -195,9 +195,35 @@ class _Keep(dict[str, Any]):
         return f"{{{key}}}"
 
 
+PLACEHOLDERS = ("room", "sensor", "time", "people", "partition")
+
+
+def plain_placeholders(template: str) -> set[str] | None:
+    """Return the names in curly brackets, or None if one is more than a name.
+
+    ``{sensor[name]}`` or ``{sensor.upper}`` would reach into the values.
+    """
+    try:
+        fields = [
+            (name, spec, conversion)
+            for _, name, spec, conversion in Formatter().parse(template)
+            if name is not None
+        ]
+    except ValueError:
+        return None
+    if any(not name.isidentifier() or spec or conversion for name, spec, conversion in fields):
+        return None
+    return {name for name, _, _ in fields}
+
+
 def render(template: str, **values: Any) -> str:
-    """Fill in the placeholders; a broken template is sent as it is."""
+    """Fill in the placeholders; a template that cannot be filled in is sent as it is.
+
+    An alarm push has to go out, whatever a text of the user looks like.
+    """
+    if plain_placeholders(template) is None:
+        return template
     try:
         return template.format_map(_Keep(values))
-    except (ValueError, IndexError, AttributeError):
+    except Exception:  # noqa: BLE001
         return template

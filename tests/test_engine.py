@@ -773,6 +773,20 @@ def test_a_stored_alarm_of_a_test_that_is_over() -> None:
     assert (real.test, real.sensors) == (False, (WATER_A,))
 
 
+def test_a_stored_alarm_of_a_test_that_is_over_ends_when_clear() -> None:
+    """What the sensors said during the test is forgotten, also that they detected."""
+    engine = armed(Mode.AWAY)
+    engine.set_test_mode(True, at(100))
+    engine.set_sensor(WATER_A, OPEN, at(110))
+    again = Engine.from_dict(engine.config, engine.as_dict())
+    again.set_sensor(WATER_A, GONE, at(5000))
+    assert again.incidents == {}
+    real = raised(again.set_sensor(WATER_B, OPEN, at(5001)))
+    (update,) = again.set_sensor(WATER_B, CLOSED, at(5002))
+    assert isinstance(update, AlarmUpdated) and update.incident.id == real.id
+    assert update.reason is UpdateReason.CLEARED
+
+
 def test_test_alarms_leave_real_ones_alone() -> None:
     """The button and the action: next to a real alarm, also when test mode ends."""
     engine = armed(Mode.AWAY)
@@ -1011,6 +1025,34 @@ def test_acknowledge_all_and_unknown() -> None:
         AlarmAcknowledged(water, "service", siren_off=True),
     ]
     assert engine.status is Status.ARMED_AWAY
+
+
+def test_smoke_does_not_end_while_the_detector_that_saw_it_is_gone() -> None:
+    """A burnt detector says nothing; another one that is clear does not end the alarm."""
+    engine = make()
+    engine.set_sensor(SMOKE_A, OPEN, at(0))
+    engine.set_sensor(SMOKE_A, GONE, at(30))
+    engine.set_sensor(SMOKE_B, GONE, at(31))
+    assert engine.set_sensor(SMOKE_B, CLOSED, at(40)) == []
+    assert engine.active(Kind.SMOKE) is not None
+    # Also after a restart.
+    engine = Engine.from_dict(engine.config, engine.as_dict())
+    assert engine.set_sensor(SMOKE_B, OPEN, at(50)) != []
+    assert engine.set_sensor(SMOKE_B, CLOSED, at(60)) == []
+    # Back and clear: over.
+    (ended,) = engine.set_sensor(SMOKE_A, CLOSED, at(70))
+    assert isinstance(ended, AlarmEnded) and ended.reason is EndReason.CLEARED
+
+
+def test_water_is_not_cleared_while_the_sensor_that_saw_it_is_gone() -> None:
+    engine = make()
+    engine.set_sensor(WATER_A, OPEN, at(0))
+    engine.set_sensor(WATER_A, GONE, at(30))
+    assert engine.set_sensor(WATER_B, CLOSED, at(40)) == []
+    assert engine.set_sensor(WATER_B, OPEN, at(41)) != []
+    assert engine.set_sensor(WATER_B, CLOSED, at(42)) == []
+    incident = engine.active(Kind.WATER)
+    assert incident is not None and not incident.cleared
 
 
 # Strict unlock

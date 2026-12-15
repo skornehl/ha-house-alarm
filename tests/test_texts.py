@@ -15,7 +15,14 @@ import pytest
 from custom_components.house_alarm import texts
 from custom_components.house_alarm.const import CONF_SMOKE_RECIPIENTS
 from custom_components.house_alarm.frontend import CARD_FILE, websocket_card_texts
-from custom_components.house_alarm.texts import CARD, ENGLISH, placeholders, read_texts, text
+from custom_components.house_alarm.texts import (
+    CARD,
+    ENGLISH,
+    placeholders,
+    read_texts,
+    render,
+    text,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
@@ -258,3 +265,19 @@ async def test_only_changed_push_texts_are_kept(
     )
     kept = {key: value for key, value in entry.options.items() if key in OLD["de"]["push"]}
     assert kept == {"water_title": "Eigener Titel", "smoke_message": "Geändert"}
+
+
+def test_render_never_fails() -> None:
+    """An alarm push goes out whatever a text of the user looks like."""
+
+    class Broken:
+        def __format__(self, spec: str) -> str:
+            raise RuntimeError("cannot be shown")
+
+    assert render("Leak at {sensor}", sensor="Washing machine") == "Leak at Washing machine"
+    # Unknown names stay, so the text still says something.
+    assert render("{sensor} in {raum}", sensor="Sensor") == "Sensor in {raum}"
+    for template in ("{sensor[name]}", "{sensor.upper}", "{0}", "{}", "{sensor!r}", "{x:%H}", "{"):
+        assert render(template, sensor="Sensor") == template
+    assert render("Leak at {sensor}", sensor=Broken()) == "Leak at {sensor}"
+

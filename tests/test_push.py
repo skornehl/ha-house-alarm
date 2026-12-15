@@ -680,6 +680,19 @@ async def test_unconfirmed_sensor_sends_no_push(
     assert phones["a"].calls[-1].data["message"].startswith("Kitchen window, test_window_a opened")
 
 
+@pytest.mark.parametrize(
+    "template",
+    ["Leak at {sensor[name]}", "{sensor[0][1]}", "{time:%H}", "{sensor.upper}", "{0}", "{sensor!x}"],
+)
+async def test_a_custom_text_that_cannot_be_filled_in_is_sent_as_it_is(
+    hass: HomeAssistant, house: dict[str, str], phones: dict[str, TestPhone], template: str
+) -> None:
+    """Stored by an older version, which did not check them: the push goes out."""
+    await setup_alarm(hass, _options(house, phones, water_message=template))
+    await set_state(hass, WATER, "on")
+    assert phones["a"].calls[-1].data["message"] == template
+
+
 async def test_custom_texts_and_test_alarms(
     hass: HomeAssistant,
     house: dict[str, str],

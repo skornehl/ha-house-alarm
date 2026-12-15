@@ -423,6 +423,11 @@ _END = "end:"
 _FAULT = "fault:"
 
 
+def _window_of(edges: Any) -> tuple[time, time]:
+    start, end = edges
+    return time.fromisoformat(start), time.fromisoformat(end)
+
+
 def _new_token() -> str:
     return secrets.token_urlsafe(16)
 
@@ -461,6 +466,9 @@ class Engine:
         self.sensors: dict[str, SensorState] = {}
         # Their state is from before the restart; they have not reported since.
         self._unconfirmed: set[str] = set()
+        # Detected when they last answered: a detector that stops answering
+        # (burnt, battery, hub) still counts as detecting until it is clear.
+        self._detected: set[str] = set()
         # Open since before they counted: left out until they close. Holds
         # sensors that do not count in the mode as well, see ``left_out``.
         self.bypassed: set[str] = set()
@@ -642,6 +650,10 @@ class Engine:
         if previous is state:
             return []
         self.sensors[sensor] = state
+        if state is SensorState.OPEN:
+            self._detected.add(sensor)
+        elif state is SensorState.CLOSED:
+            self._detected.discard(sensor)
         kind = ROLE_KIND[role]
         if state is SensorState.UNAVAILABLE:
             if self._fault_relevant(sensor):
@@ -766,6 +778,7 @@ class Engine:
                     if sensor in self._unconfirmed:
                         # Counts as new if it reports the same at the start.
                         del self.sensors[sensor]
+                        self._detected.discard(sensor)
                     else:
                         effects += self._raise_hazard(incident.kind, sensor, now)
                 continue
@@ -1215,7 +1228,12 @@ class Engine:
 
     def _on_hazard_cleared(self, kind: Kind) -> list[Effect]:
         incident = self.active(kind)
-        if incident is None or self.open_sensors(kind):
+        detecting = (
+            sensor
+            for sensor, role in self._config.sensors.items()
+            if ROLE_KIND[role] is kind and sensor in self._detected
+        )
+        if incident is None or any(detecting):
             return []
         if self._config.kind_settings(kind).end_policy is EndPolicy.AUTO:
             siren_off = self._remove(incident)
@@ -1385,6 +1403,7 @@ class Engine:
             "counted": sorted(self._counted),
             "hits": {s: [h.when.isoformat(), h.unanswered] for s, h in self._hits.items()},
             "named": sorted(self._named),
+            "detected": sorted(self._detected),
         }
 
     @classmethod
@@ -1413,7 +1432,7 @@ class Engine:
         def read[T](build: Callable[[Any], T], value: Any, what: str) -> T | None:
             try:
                 return build(value)
-            except (KeyError, TypeError, ValueError):
+            except (KeyError, IndexError, TypeError, ValueError):
                 engine.unread.append(what)
                 return None
 
@@ -1447,7 +1466,7 @@ class Engine:
             if switch := read(Mode, key, f"siren switch {key}"):
                 engine.siren_enabled[switch] = enabled
         if until := data.get("test_mode_until"):
-            engine.test_mode_until = datetime.fromisoformat(until)
+            engine.test_mode_until = read(datetime.fromisoformat, until, "the end of test mode")
         # Stored before test mode could stay on: on whenever it had an end.
         engine.test_mode_on = data.get("test_mode", engine.test_mode_until is not None)
         if (seconds := data.get("test_mode_duration")) is not None:
@@ -1456,15 +1475,16 @@ class Engine:
             engine._pending = (sensor, *data.get("pending_more", ()))
         engine._pending_unlock = data.get("pending_unlock", False)
         engine._deadlines = {
-            key: datetime.fromisoformat(when)
+            key: moment
             for key, when in data.get("deadlines", {}).items()
-            if not key.startswith(_FAULT) or key.removeprefix(_FAULT) in known
+            if (not key.startswith(_FAULT) or key.removeprefix(_FAULT) in known)
+            and (moment := read(datetime.fromisoformat, when, f"deadline {key}"))
         }
         engine._faults = {f for f in data.get("faults", ()) if f in known}
         engine.held = data.get("held", False)
         if window := data.get("home_window"):
-            start, end = (time.fromisoformat(edge) for edge in window)
-            engine._window = (start, end)
+            # Read again from the options at the start if it cannot be read.
+            engine._window = read(_window_of, window, "the home window")
         counted = data.get("counted")
         # Stored before sensors had modes: nothing starts to count.
         engine._counted = engine._counting(engine.mode) if counted is None else set(counted)
@@ -1472,10 +1492,14 @@ class Engine:
         named = data.get("named", data.get("bypassed", ()))
         engine._named = {s for s in named if s in known}
         engine._hits = {
-            s: _Hit(datetime.fromisoformat(when), unanswered)
-            for s, (when, unanswered) in data.get("hits", {}).items()
+            s: hit
+            for s, item in data.get("hits", {}).items()
             if s in known
+            and (hit := read(lambda v: _Hit(datetime.fromisoformat(v[0]), v[1]), item, f"hit {s}"))
         }
+        # Stored before this was kept: what is open detects.
+        detected = data.get("detected", [s for s, v in engine.sensors.items() if v is SensorState.OPEN])
+        engine._detected = {s for s in detected if s in known}
         alarm = engine.active(Kind.INTRUSION)
         unclear = status is None or (stored_mode and mode is None)
         if alarm is not None and unclear:

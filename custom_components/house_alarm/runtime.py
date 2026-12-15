@@ -236,20 +236,23 @@ class HouseAlarm:
         """Restore the state from the Store."""
         data = await self._store.async_load() or {}
         self.house.load(data)
-        if unread := self.house.unread:
-            _LOGGER.warning(
-                "Part of the stored state was not read, a newer version may have written it: %s",
-                ", ".join(unread),
-            )
+        unread = [*self.house.unread, *self.missing.load(data.get("missing", {}))]
         self._known = dict(data.get("known", {}))
         self._names = dict(data.get("names", {}))
-        self.missing.load(data.get("missing", {}))
         self.mqtt_topics = list(data.get("mqtt_topics", []))
         code = data.get("code", {})
         self._code_failures = code.get("failures", 0)
         self._code_locks = code.get("locks", 0)
         if locked_until := code.get("locked_until"):
-            self._code_locked_until = datetime.fromisoformat(locked_until)
+            try:
+                self._code_locked_until = datetime.fromisoformat(locked_until)
+            except (TypeError, ValueError):
+                unread.append("the code lock")
+        if unread:
+            _LOGGER.warning(
+                "Part of the stored state was not read, a newer version may have written it: %s",
+                ", ".join(unread),
+            )
         self._changed_by = dict(data.get("changed_by", {}))
         self._modes = self._current_modes()
         self._logged_faults = self.house.faults

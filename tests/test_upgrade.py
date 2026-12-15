@@ -329,7 +329,8 @@ async def test_stores_the_same_as_before(
     stored = hass_storage[f"{DOMAIN}.alarm"]["data"]
     before = old["stored"]["alarm"]
     assert stored.keys() == before.keys()
-    assert stored["engine"] == {**before["engine"], "named": []}
+    # New since: what detected when it last answered; older versions skip it.
+    assert stored["engine"] == {**before["engine"], "named": [], "detected": [WINDOW_B]}
 
 
 async def test_old_alarms_of_test_mode_do_not_swallow_real_ones(
@@ -359,3 +360,35 @@ async def test_old_alarms_of_test_mode_do_not_swallow_real_ones(
     assert not any(event.data["test"] for event in triggered)
     assert [call.data["data"]["channel"] for call in calls[-2:]] == ["alarm_stream"] * 2
     assert len(siren["turn_on"]) == len(siren["script"]) == 2
+
+
+@pytest.mark.parametrize(
+    ("where", "value"),
+    [
+        (("engine", "deadlines"), {"exit": "not a time"}),
+        (("engine", "test_mode_until"), "not a time"),
+        (("engine", "home_window"), ["25:00:00", "06:00:00"]),
+        (("engine", "hits"), {WINDOW_A: "bad"}),
+        (("missing",), {WINDOW_A: {"since": "not a time", "told": True}}),
+        (("code",), {"failures": 0, "locks": 1, "locked_until": "not a time"}),
+    ],
+    ids=["deadline", "test_mode_until", "home_window", "hits", "missing", "code lock"],
+)
+async def test_one_value_that_cannot_be_read(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+    where: tuple[str, ...],
+    value: Any,
+) -> None:
+    """Only that part is dropped: a house that is not watched at all would be worse."""
+    old = _written_by(LATEST)
+    stored = old["stored"]["alarm"]
+    target = stored
+    for key in where[:-1]:
+        target = target[key]
+    target[where[-1]] = value
+    alarm, _ = await _update(hass, hass_storage, old, "alarm")
+    assert alarm.engine.status is Status.TRIGGERED
+    assert "was not read" in caplog.text
+

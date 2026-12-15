@@ -67,12 +67,17 @@ class MissingEntities:
             for stored, gone in self._gone.items()
         }
 
-    def load(self, data: Mapping[str, Any]) -> None:
-        """Restore what was missing and told."""
-        self._gone = {
-            stored: _Gone(datetime.fromisoformat(gone["since"]), gone["told"])
-            for stored, gone in data.items()
-        }
+    def load(self, data: Mapping[str, Any]) -> list[str]:
+        """Restore what was missing and told; return what could not be read."""
+        self._gone = {}
+        unread = []
+        for stored, gone in data.items():
+            try:
+                self._gone[stored] = _Gone(datetime.fromisoformat(gone["since"]), gone["told"])
+            except (KeyError, TypeError, ValueError):
+                # Counts as missing since this start.
+                unread.append(f"missing {stored}")
+        return unread
 
     @callback
     def async_stop(self) -> None:

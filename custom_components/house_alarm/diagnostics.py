@@ -25,6 +25,7 @@ from .const import (
     TEXT_KEYS,
 )
 from .engine import Engine
+from .helpers import option
 from .runtime import HouseAlarm
 from .users import users
 
@@ -87,6 +88,10 @@ async def async_get_config_entry_diagnostics(
 ) -> dict[str, Any]:
     """Return the settings and the state of the alarm."""
     alarm = entry.runtime_data
+    presence = {
+        *option(entry.options, CONF_PERSONS),
+        *option(entry.options, CONF_PRESENCE_SOURCES),
+    }
     return {
         "entry": {
             "version": entry.version,
@@ -110,6 +115,10 @@ async def async_get_config_entry_diagnostics(
             }
             for user in users(entry)
         ],
-        "missing": sorted(alarm.entity_id(stored) for stored in alarm.missing),
+        # People are counted, not named.
+        "missing": sorted(
+            alarm.entity_id(stored) for stored in alarm.missing if stored not in presence
+        ),
+        "missing_presence": len(presence.intersection(alarm.missing)),
         "people_home": len(alarm.people_home()),
     }

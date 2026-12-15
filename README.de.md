@@ -281,6 +281,10 @@ ihre Handys, ihre Sirene und ihr Ende.
 | Alarm, wenn sie nicht mehr antworten | – | Türen, Fenster und Bewegungsmelder, die dann Alarm statt einer Störung auslösen (siehe *So entscheidet House Alarm*) |
 | Testmodus schaltet sich ab nach | 60 min | 0 lässt ihn an, bis du ihn ausschaltest (siehe *Testmodus*) |
 
+Ein Melder, der nach einer Meldung nicht mehr antwortet, zählt als meldend, bis
+er wieder „frei“ meldet: Einer, der verbrannt ist oder seine Zentrale verloren
+hat, beendet den Alarm nicht.
+
 ### Push-Benachrichtigungen
 
 | Option | Standard | Bedeutung |
@@ -329,7 +333,8 @@ umbenennen und löschen.
 
 Titel und Text je Art (Einbruch, jemand / niemand zu Hause, Wasser, Rauch und
 die anderen Melder). Platzhalter: `{room}`, `{sensor}`, `{time}`, `{people}`,
-`{partition}`. Ein unveränderter Text folgt dem eingebauten in der Sprache von
+`{partition}`, jeder für sich; alles andere in geschweiften Klammern wird beim
+Speichern abgelehnt. Ein unveränderter Text folgt dem eingebauten in der Sprache von
 Home Assistant (siehe *Sprachen*). Ein geänderter Einbruchstext gilt in jedem
 Alarmbereich; der eingebaute erwähnt in weiteren Alarmbereichen die Haustür
 nicht.

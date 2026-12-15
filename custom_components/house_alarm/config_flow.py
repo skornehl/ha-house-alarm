@@ -125,7 +125,7 @@ from .helpers import (
     stored_ids,
 )
 from .mqtt_link import unique_name
-from .texts import text
+from .texts import PLACEHOLDERS, plain_placeholders, text
 from .users import Right, async_copy_code, users
 
 # Options that hold one entity or a list of them.
@@ -565,6 +565,15 @@ def _to_form(hass: HomeAssistant, options: Mapping[str, Any]) -> dict[str, Any]:
     return shown
 
 
+
+def _check_placeholders(user_input: Mapping[str, Any]) -> dict[str, str]:
+    """Only the known names, each alone in curly brackets."""
+    return {
+        key: "unknown_placeholder"
+        for key, value in user_input.items()
+        if (found := plain_placeholders(value)) is None or not found <= set(PLACEHOLDERS)
+    }
+
 class HouseAlarmConfigFlow(ConfigFlow, domain=DOMAIN):
     """Add House Alarm (one per Home Assistant, see single_config_entry)."""
 
@@ -853,10 +862,11 @@ class HouseAlarmOptionsFlow(
                 if value.strip() and value != text(self.hass, key)
             }
         # Shown as they are in the description.
-        keys = ("room", "sensor", "time", "people", "partition")
-        placeholders = {key: f"{{{key}}}" for key in keys}
+        placeholders = {key: f"{{{key}}}" for key in PLACEHOLDERS}
         schema = _texts_schema(self._kinds())
-        return self._step("texts", schema, user_input, placeholders=placeholders)
+        return self._step(
+            "texts", schema, user_input, _check_placeholders, placeholders=placeholders
+        )
 
     async def async_step_code(
         self, user_input: dict[str, Any] | None = None

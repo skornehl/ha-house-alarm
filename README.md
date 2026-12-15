@@ -267,6 +267,9 @@ So each has its own text, script, phones, siren and end.
 | Alarm when they stop answering | – | Doors, windows and motion sensors that raise an alarm instead of a fault (see *How it decides*) |
 | Test mode switches itself off after | 60 min | 0 keeps it on until it is switched off (see *Test mode*) |
 
+A detector that stops answering after it detected counts as detecting until it
+reports clear again: one that burnt or lost its hub does not end the alarm.
+
 ### Push notifications
 
 | Option | Default | Meaning |
@@ -311,7 +314,8 @@ test alarm leaves a siren alone that sounds for a real alarm.
 
 Title and text per kind (break-in with someone / nobody at home, water,
 smoke and the other detectors). Placeholders: `{room}`, `{sensor}`, `{time}`,
-`{people}`, `{partition}`. A text left as it is follows the built-in one in the
+`{people}`, `{partition}`, each on its own; anything else in curly brackets is
+refused when saving. A text left as it is follows the built-in one in the
 language of Home Assistant (see *Languages*). A changed break-in text is used in
 every partition; the built-in one leaves out the door of the house in further
 partitions.

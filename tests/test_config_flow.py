@@ -5,6 +5,7 @@ from datetime import time, timedelta
 import json
 from typing import Any
 
+import pytest
 import voluptuous as vol
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -676,6 +677,37 @@ async def test_options_texts(hass: HomeAssistant, house: dict[str, str]) -> None
     assert "water_title" not in entry.options
     assert "smoke_title" not in entry.options
     assert entry.options["smoke_message"] == "Smoke in {room}!"
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        "Leak at {sensor[name]}",
+        "{raum}",
+        "{0}",
+        "{}",
+        "Leak {",
+        "{sensor.name}",
+        "{sensor!r}",
+        "{time:%H}",
+    ],
+)
+async def test_options_texts_with_other_placeholders(
+    hass: HomeAssistant, house: dict[str, str], broken: str
+) -> None:
+    """They would end up as they are in the push, or keep it from being sent."""
+    entry = await setup_alarm(hass, make_options(house))
+    result = await _open(hass, entry, "texts")
+    shown = suggested(result)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {**shown, "water_message": broken}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"water_message": "unknown_placeholder"}
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {**shown, "water_message": "{sensor}: {sensor} at {time}"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
 async def test_options_code(hass: HomeAssistant, house: dict[str, str]) -> None:

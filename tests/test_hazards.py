@@ -400,3 +400,52 @@ async def test_missing_detector_is_told_to_the_phones_of_the_kind(
 
 def test_hazards_are_everything_but_break_ins() -> None:
     assert set(HAZARDS) == set(Kind) - {Kind.INTRUSION}
+
+
+@pytest.mark.parametrize("kind", list(Kind))
+async def test_after_test_mode_alarms_are_real_again(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    siren: dict[str, list[ServiceCall]],
+    freezer: FrozenDateTimeFactory,
+    kind: Kind,
+) -> None:
+    """An alarm of test mode that nobody acknowledged would swallow them."""
+    a = phones["a"]
+    phone_options = {f"{k.value}_recipients": [a.device_id] for k in Kind}
+    hooks = {f"{k.value}_script": HOOK for k in Kind}
+    entry = await setup_alarm(
+        hass,
+        make_options(house, **_later(*LATER_KINDS), siren=SIREN, **phone_options, **hooks),
+    )
+    alarm = entry.runtime_data
+    await arm_away(hass, freezer)
+    triggered = async_capture_events(hass, "house_alarm_triggered")
+    ended = async_capture_events(hass, "house_alarm_ended")
+    alarm.set_test_mode(True)
+    await set_state(hass, SENSORS[kind], "on")
+    await set_state(hass, SENSORS[kind], "off")
+    assert [e.data["test"] for e in triggered] == [True]
+    alarm.set_test_mode(False)
+    await hass.async_block_till_done()
+    if kind is Kind.SMOKE:
+        # Ends on its own once it is clear.
+        assert [e.data["reason"] for e in ended] == ["cleared"]
+    else:
+        assert [e.data["reason"] for e in ended] == ["test_over"]
+        assert a.calls[-1].data["message"].startswith("Test mode is over: ")
+    assert alarm.house.incidents == {}
+    assert alarm.engine.status is Status.ARMED_AWAY
+    event = hass.states.get(entity(hass, "event", "alarm"))
+    assert event is not None and event.attributes["event_type"] == "ended"
+
+    await set_state(hass, SENSORS[kind], "on")
+    assert [e.data["test"] for e in triggered] == [True, False]
+    push = a.calls[-1].data
+    assert push["title"] == TITLES[kind]
+    assert (push["data"]["channel"], push["message"].startswith("TEST")) == ("alarm_stream", False)
+    assert len(siren["turn_on"]) == 1
+    assert len(siren["script"]) == 2
+    assert _state(hass, kind) == "on"
+

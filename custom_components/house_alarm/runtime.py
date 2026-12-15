@@ -528,8 +528,7 @@ class HouseAlarm:
     @callback
     def set_test_mode(self, enabled: bool) -> None:
         """Switch test mode."""
-        self.house.set_test_mode(enabled, dt_util.utcnow())
-        self._handle([])
+        self._handle(self.house.set_test_mode(enabled, dt_util.utcnow()))
 
     # Views
 

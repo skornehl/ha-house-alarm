@@ -144,6 +144,8 @@ class EndReason(StrEnum):
     DISARMED = "disarmed"
     CLEARED = "cleared"
     TIMEOUT = "timeout"
+    # Raised in test mode, which is over now.
+    TEST_OVER = "test_over"
 
 
 class UpdateReason(StrEnum):
@@ -457,6 +459,8 @@ class Engine:
         self.lock_position: LockState | None = None
         self.anyone_home = False
         self.sensors: dict[str, SensorState] = {}
+        # Their state is from before the restart; they have not reported since.
+        self._unconfirmed: set[str] = set()
         # Open since before they counted: left out until they close. Holds
         # sensors that do not count in the mode as well, see ``left_out``.
         self.bypassed: set[str] = set()
@@ -619,10 +623,20 @@ class Engine:
         ``unloaded``: unavailable because Home Assistant or the integration of
         the sensor starts, not because the sensor stopped answering.
         """
+        # First, so nothing joins an alarm of a test that is over.
+        return [
+            *self.end_test_alarms(now),
+            *self._set_sensor(sensor, state, now, unloaded=unloaded),
+        ]
+
+    def _set_sensor(
+        self, sensor: str, state: SensorState, now: datetime, *, unloaded: bool
+    ) -> list[Effect]:
         role = self._config.sensors.get(sensor)
         if role is None:
             return []
         previous = self.sensors.get(sensor)
+        self._unconfirmed.discard(sensor)
         if unloaded:
             self._outages.discard(sensor)
         if previous is state:
@@ -722,7 +736,7 @@ class Engine:
         """Switch the intrusion siren of a mode on or off."""
         self.siren_enabled[mode] = enabled
 
-    def set_test_mode(self, enabled: bool, now: datetime) -> None:
+    def set_test_mode(self, enabled: bool, now: datetime) -> list[Effect]:
         """Switch test mode on (for the configured time, 0 = no end) or off."""
         self._deadlines.pop(_TEST_MODE, None)
         self.test_mode_on = enabled
@@ -732,6 +746,38 @@ class Engine:
         if enabled and duration > timedelta(0):
             self.test_mode_until = now + duration
             self._deadlines[_TEST_MODE] = self.test_mode_until
+        return self.end_test_alarms(now)
+
+    def end_test_alarms(self, now: datetime) -> list[Effect]:
+        """End what was raised in test mode once that is over.
+
+        Such an alarm is quiet and without siren. A real one of the same kind
+        would join it and be the same. What still detects now is real.
+        """
+        if self.test_mode(now):
+            return []
+        effects: list[Effect] = []
+        for incident in list(self.incidents.values()):
+            if not incident.test or incident.detached:
+                continue
+            effects.append(AlarmEnded(incident, EndReason.TEST_OVER, self._remove(incident)))
+            if incident.kind is not Kind.INTRUSION:
+                for sensor in self.open_sensors(incident.kind):
+                    if sensor in self._unconfirmed:
+                        # Counts as new if it reports the same at the start.
+                        del self.sensors[sensor]
+                    else:
+                        effects += self._raise_hazard(incident.kind, sensor, now)
+                continue
+            # Its push named what is open, as after "Alarm off".
+            left_out = self._resume_after_alarm(incident, now)
+            # Nobody acknowledged it.
+            self.acknowledged = False
+            if incident.unlocked and self.lock_position is LockState.UNLOCKED:
+                effects += self._on_unlocked(now)
+            if self.status is not Status.DISARMED:
+                effects += left_out
+        return effects
 
     def update_config(self, config: EngineConfig) -> None:
         """Take over what is only known once Home Assistant has started."""
@@ -797,7 +843,7 @@ class Engine:
             _, key = min(due)
             del self._deadlines[key]
             effects.extend(self._on_deadline(key, now))
-        return effects
+        return [*effects, *self.end_test_alarms(now)]
 
     # Intrusion
 
@@ -1377,6 +1423,7 @@ class Engine:
             for s, v in data.get("sensors", {}).items()
             if s in known and (state := read(SensorState, v, f"sensor state {v}"))
         }
+        engine._unconfirmed = set(engine.sensors)
         engine.bypassed = {s for s in data.get("bypassed", ()) if s in known}
         for item in data.get("incidents", ()):
             if incident := read(incident_of, item, "an active alarm"):

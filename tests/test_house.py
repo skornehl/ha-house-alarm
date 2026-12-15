@@ -200,6 +200,21 @@ def test_test_mode_is_for_the_whole_house() -> None:
     assert raised(again.set_sensor(CELLAR_WINDOW, OPEN, at(160)))[1].test is False
 
 
+@pytest.mark.parametrize("over", ["switched off", "ran out"])
+def test_alarms_of_test_mode_end_in_every_partition(over: str) -> None:
+    house = armed()
+    house.set_test_mode(True, at(40))
+    house.set_sensor(GATE, OPEN, at(100))
+    house.set_sensor(GATE, CLOSED, at(101))
+    house.set_sensor(CELLAR_WINDOW, OPEN, at(102))
+    house.set_sensor(CELLAR_WINDOW, CLOSED, at(103))
+    effects = house.set_test_mode(False, at(110)) if over == "switched off" else house.tick(at(3700))
+    assert {(type(e), e.partition) for e in effects} == {(AlarmEnded, GARAGE), (AlarmEnded, CELLAR)}
+    assert house.incidents == {}
+    partition, incident = raised(house.set_sensor(GATE, OPEN, at(4000)))
+    assert (partition, incident.test, incident.siren) == (GARAGE, False, True)
+
+
 def test_a_lock_that_fails_is_told_once() -> None:
     house = armed()
     assert house.set_lock(LockState.JAMMED, at(100)) == [FaultReported(LOCK, FaultReason.JAMMED)]
@@ -602,7 +617,9 @@ def test_random_sequences(strict: bool) -> None:
                     effects += house.acknowledge(None, None, now)
                     by_hand = statuses(house)[2]
                 case "m":
-                    house.set_test_mode(rnd.random() < 0.5, now)
+                    effects += house.set_test_mode(rnd.random() < 0.5, now)
+                    # Its alarms end with it, also the one of the garage.
+                    by_hand = statuses(house)[2]
                 case "r":
                     again = House(main, parts)
                     again.load(house.as_dict())
@@ -613,6 +630,8 @@ def test_random_sequences(strict: bool) -> None:
             # The lock, presence and the window never touch the garage.
             if by_hand is not Status.ARMING:
                 assert statuses(house)[2] is by_hand, where
+            if not house.test_mode(now):
+                assert not any(i.test for i in house.incidents.values()), where
             if not strict:
                 assert house.main.display_status == house.partitions[CELLAR].display_status, where
             elif house.main.status is Status.DISARMED and not house.main.held:

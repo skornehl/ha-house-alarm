@@ -412,6 +412,8 @@ class Pusher:
             return render(text(self.hass, "ended_disarmed"), alarm=alarm)
         if effect.reason is EndReason.CLEARED:
             return render(text(self.hass, "ended_cleared"), alarm=alarm)
+        if effect.reason is EndReason.TEST_OVER:
+            return render(text(self.hass, "ended_test_over"), alarm=alarm)
         minutes = round((dt_util.utcnow() - effect.incident.started).total_seconds() / 60)
         message = render(text(self.hass, "ended_timeout"), alarm=alarm, minutes=minutes)
         if effect.still_active:

@@ -64,14 +64,11 @@ def test_the_code_has_the_same_english_texts() -> None:
 @pytest.mark.parametrize("language", ["en", "de"])
 def test_texts_are_the_ones_of_0_8_0(language: str) -> None:
     found = read_texts(language)
-    assert {k: v for k, v in found.items() if not k.startswith(CARD)} == {
-        # The space behind it is in the code now.
-        key: value.strip()
-        for key, value in OLD[language]["push"].items()
-    }
-    assert {k.removeprefix(CARD): v for k, v in found.items() if k.startswith(CARD)} == OLD[
-        language
-    ]["card"]
+    for key, value in OLD[language]["push"].items():
+        # The space behind the prefix of a test is in the code now.
+        assert found[key] == value.strip()
+    for key, value in OLD[language]["card"].items():
+        assert found[f"{CARD}{key}"] == value
 
 
 # Looking up a language

@@ -660,6 +660,137 @@ def test_test_mode_off() -> None:
     assert engine.next_deadline() is None
 
 
+@pytest.mark.parametrize("over", ["switched off", "ran out"])
+def test_alarms_of_test_mode_end_with_it(over: str) -> None:
+    """A real detection later must not join them: quiet, without siren and script."""
+    engine = armed(Mode.AWAY)
+    engine.set_test_mode(True, at(100))
+    water = raised(engine.set_sensor(WATER_A, OPEN, at(110)))
+    engine.set_sensor(WATER_A, CLOSED, at(120))
+    window = raised(engine.set_sensor(WIN_A, OPEN, at(130)))
+    engine.set_sensor(WIN_A, CLOSED, at(140))
+    assert engine.status is Status.TRIGGERED
+    effects = engine.set_test_mode(False, at(150)) if over == "switched off" else engine.tick(at(3700))
+    assert [(type(e), e.incident.id, e.reason, e.siren_off) for e in effects] == [
+        (AlarmEnded, water.id, EndReason.TEST_OVER, False),
+        (AlarmEnded, window.id, EndReason.TEST_OVER, False),
+    ]
+    # Armed as before, not "acknowledged": nobody did.
+    assert engine.incidents == {}
+    assert engine.display_status == "armed_away"
+    real = raised(engine.set_sensor(WATER_A, OPEN, at(8000)))
+    assert (real.test, real.siren) == (False, True)
+    real = raised(engine.set_sensor(WIN_A, OPEN, at(8010)))
+    assert (real.test, real.siren) == (False, True)
+
+
+def test_what_still_detects_after_test_mode_is_real() -> None:
+    engine = armed(Mode.AWAY)
+    engine.set_test_mode(True, at(100))
+    engine.set_sensor(WATER_A, OPEN, at(110))
+    engine.set_sensor(WATER_B, OPEN, at(111))
+    engine.set_sensor(WIN_A, OPEN, at(112))
+    effects = engine.set_test_mode(False, at(120))
+    assert [type(e) for e in effects] == [AlarmEnded, AlarmRaised, AlarmUpdated, AlarmEnded]
+    real = engine.active(Kind.WATER)
+    assert real is not None
+    assert (real.test, real.siren, real.sensors) == (False, True, (WATER_A, WATER_B))
+    # The open window stays out, like after "Alarm off": its push named it.
+    assert engine.status is Status.ARMED_AWAY
+    assert engine.left_out() == {WIN_A}
+
+
+def test_unlocked_during_a_test_alarm() -> None:
+    """Unlocking does not end an alarm; once the test is over it counts."""
+    engine = armed(Mode.AWAY)
+    engine.set_test_mode(True, at(100))
+    engine.set_sensor(WIN_A, OPEN, at(110))
+    engine.set_sensor(WIN_B, OPEN, at(111))
+    engine.set_lock(LockState.UNLOCKED, at(120))
+    assert engine.status is Status.TRIGGERED
+    assert [type(e) for e in engine.set_test_mode(False, at(130))] == [AlarmEnded]
+    assert engine.status is Status.DISARMED
+    assert engine.set_sensor(DOOR, OPEN, at(140)) == []
+
+
+def test_unlocked_during_a_test_alarm_with_nobody_at_home() -> None:
+    """Strict unlocking: the door still needs somebody at home, or the code."""
+    engine = armed(Mode.AWAY, strict_unlock=True)
+    engine.set_test_mode(True, at(100))
+    engine.set_sensor(WIN_A, OPEN, at(110))
+    engine.set_lock(LockState.UNLOCKED, at(120))
+    assert [type(e) for e in engine.set_test_mode(False, at(130))] == [AlarmEnded]
+    assert engine.status is Status.PENDING
+    engine.set_presence(True, at(135))
+    assert engine.status is Status.DISARMED
+
+
+def test_armed_by_hand_with_an_open_lock_stays_armed_after_the_test() -> None:
+    engine = make()
+    engine.arm(Mode.AWAY, at(0))
+    engine.tick(at(60))
+    engine.set_test_mode(True, at(100))
+    engine.set_sensor(WIN_A, OPEN, at(110))
+    engine.set_test_mode(False, at(130))
+    assert engine.status is Status.ARMED_AWAY
+
+
+def test_detection_before_test_mode_was_told_to_be_over() -> None:
+    """Between the end of test mode and the next ``tick``, as after a restart."""
+    engine = armed(Mode.AWAY)
+    engine.set_test_mode(True, at(100))
+    engine.set_sensor(WATER_A, OPEN, at(110))
+    engine.set_sensor(WATER_A, CLOSED, at(111))
+    engine.set_sensor(WIN_A, OPEN, at(112))
+    effects = engine.set_sensor(WIN_B, OPEN, at(5000))
+    assert [type(e) for e in effects] == [AlarmEnded, AlarmEnded, AlarmRaised]
+    assert effects[-1].incident.sensors == (WIN_B,)
+    assert effects[-1].incident.test is False
+    assert engine.status is Status.TRIGGERED
+
+
+def test_a_stored_test_goes_on_after_a_restart() -> None:
+    engine = armed(Mode.AWAY)
+    engine.set_test_mode(True, at(100))
+    water = raised(engine.set_sensor(WATER_A, OPEN, at(110)))
+    again = Engine.from_dict(engine.config, engine.as_dict())
+    assert again.set_sensor(WATER_A, OPEN, at(200)) == []
+    assert again.incidents == {water.id: water}
+    (update,) = again.set_sensor(WATER_A, CLOSED, at(210))
+    assert isinstance(update, AlarmUpdated) and update.reason is UpdateReason.CLEARED
+
+
+def test_a_stored_alarm_of_a_test_that_is_over() -> None:
+    """The stored states are old: only what reports again at the start is real."""
+    engine = armed(Mode.AWAY)
+    engine.set_test_mode(True, at(100))
+    engine.set_sensor(WATER_A, OPEN, at(110))
+    engine.set_sensor(WATER_B, OPEN, at(111))
+    again = Engine.from_dict(engine.config, engine.as_dict())
+    (ended,) = again.set_sensor(WATER_B, CLOSED, at(5000))
+    assert isinstance(ended, AlarmEnded) and ended.reason is EndReason.TEST_OVER
+    real = raised(again.set_sensor(WATER_A, OPEN, at(5000)))
+    assert (real.test, real.sensors) == (False, (WATER_A,))
+
+
+def test_test_alarms_leave_real_ones_alone() -> None:
+    """The button and the action: next to a real alarm, also when test mode ends."""
+    engine = armed(Mode.AWAY)
+    water = raised(engine.set_sensor(WATER_A, OPEN, at(100)))
+    window = raised(engine.set_sensor(WIN_A, OPEN, at(101)))
+    for kind in (Kind.WATER, Kind.INTRUSION):
+        engine.test_alarm(kind, None, False, at(110))
+    engine.set_test_mode(True, at(120))
+    assert engine.set_test_mode(False, at(130)) == []
+    assert {water.id, window.id} < engine.incidents.keys()
+    assert engine.active(Kind.WATER) == water and engine.active(Kind.INTRUSION) == window
+    # A detection joins the real one, in test mode as well.
+    engine.set_test_mode(True, at(140))
+    (update,) = engine.set_sensor(WATER_B, OPEN, at(150))
+    assert isinstance(update, AlarmUpdated)
+    assert (update.incident.id, update.incident.test) == (water.id, False)
+
+
 def test_test_mode_without_an_end() -> None:
     engine = armed(Mode.AWAY, test_mode_duration=timedelta(0))
     engine.set_test_mode(True, at(100))

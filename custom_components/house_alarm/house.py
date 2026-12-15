@@ -181,9 +181,12 @@ class House:
         effects = engine.disarm(now) + engine.acknowledge(None, None, now)
         return self._finish(self._tag(partition, effects), now)
 
-    def set_test_mode(self, enabled: bool, now: datetime) -> None:
-        """Switch test mode of the house."""
-        self.main.set_test_mode(enabled, now)
+    def set_test_mode(self, enabled: bool, now: datetime) -> list[Effect]:
+        """Switch test mode of the house; its alarms end with it, in every partition."""
+        effects = self.main.set_test_mode(enabled, now)
+        return self._finish(
+            effects + self._each(lambda engine: engine.end_test_alarms(now)), now
+        )
 
     # After a start
 

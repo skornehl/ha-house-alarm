@@ -7,7 +7,7 @@ from datetime import time, timedelta
 from typing import Any
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
-from homeassistant.config_entries import ConfigSubentry
+from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.const import (
     ATTR_DEVICE_CLASS,
     ATTR_RESTORED,
@@ -44,6 +44,7 @@ from .const import (
     CONF_TEST_MODE_DURATION,
     CONF_WINDOW,
     DEFAULT_OPTIONS,
+    DOMAIN,
     ENDS,
     HAZARDS,
     LATER_KINDS,
@@ -51,6 +52,7 @@ from .const import (
     ROLE_OPTIONS,
     SIREN_DURATIONS,
     SIRENS,
+    TITLE,
 )
 from .engine import (
     ROLE_KIND,
@@ -156,6 +158,20 @@ def is_present(state: State | None, home_ssids: Iterable[str]) -> bool:
         return state.state == STATE_ON
     # A Wi-Fi sensor of the companion app: connected to a home network.
     return state.state in set(home_ssids)
+
+
+def house_name(hass: HomeAssistant, entry: ConfigEntry) -> str:
+    """Return what the user calls the house, the main partition.
+
+    It has the name of its device, unless the user gave the entry another one.
+    """
+    if entry.title != TITLE:
+        return entry.title
+    house = (DOMAIN, entry.entry_id)
+    devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    return next(
+        (d.name_by_user or d.name or TITLE for d in devices if house in d.identifiers), TITLE
+    )
 
 
 @dataclass(frozen=True, slots=True)

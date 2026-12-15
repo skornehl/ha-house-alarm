@@ -22,7 +22,7 @@ from .mqtt_link import async_name_partition_topics
 from .push import async_update_phone_ids
 from .runtime import HouseAlarm, async_remove_store
 from .services import async_setup_services
-from .settings_page import async_setup_settings_page
+from .settings_page import async_register_page, async_setup_settings_page
 from .texts import async_setup_texts
 from .users import async_copy_code, async_take_over_code
 
@@ -53,6 +53,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         except Exception:
             # The house is watched without its card, too.
             _LOGGER.exception("Could not set up the dashboard card")
+        try:
+            await async_register_page(hass)
+        except Exception:
+            _LOGGER.exception("Could not set up the settings page")
     return True
 
 

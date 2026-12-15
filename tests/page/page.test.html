@@ -1,0 +1,623 @@
+<!doctype html>
+<!--
+  Tests of the settings page in a browser, with a made-up Home Assistant.
+  tests/test_settings_ui.py fills in the script and what House Alarm answers,
+  opens it in headless Chromium and reads #result.
+-->
+<html>
+<head><meta charset="utf-8"></head>
+<body>
+<pre id="result">running</pre>
+<script src="__SCRIPT__"></script>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+const DATA = JSON.parse(document.getElementById("data").textContent);
+const { answer: ANSWER, texts: TEXTS, states: STATES, ids: ID } = DATA;
+const results = [];
+function check(name, ok, detail) {
+  results.push({ name, ok: Boolean(ok), detail: detail === undefined ? "" : typeof detail === "string" ? detail : JSON.stringify(detail) });
+}
+const is = (name, found, wanted) => check(name, JSON.stringify(found) === JSON.stringify(wanted), { found, wanted });
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const copy = (value) => JSON.parse(JSON.stringify(value));
+
+/** What House Alarm does: keep the settings, refuse an old page. */
+class Server {
+  constructor(changes = {}) {
+    this.answer = copy(ANSWER);
+    Object.assign(this.answer.settings, copy(changes));
+    this.revision = 1;
+    this.saved = [];
+    this.errors = null;
+  }
+  get() {
+    return { ...copy(this.answer), revision: String(this.revision) };
+  }
+  /** Somebody else stores something. */
+  other(changes) {
+    Object.assign(this.answer.settings, copy(changes));
+    this.revision += 1;
+  }
+  save({ revision, changes }) {
+    if (revision !== String(this.revision)) throw { code: "changed", message: "The settings were changed in the meantime" };
+    this.saved.push(copy(changes));
+    if (this.errors) return { saved: false, errors: this.errors };
+    this.other(changes);
+    return { saved: true, changed: Object.keys(changes), ...this.get() };
+  }
+}
+
+function makeHass(server, { language = "en", states = {}, fail = null } = {}) {
+  const calls = [];
+  const asked = [];
+  return {
+    calls,
+    asked,
+    locale: { language },
+    states: { ...copy(STATES), ...states },
+    entities: { [ANSWER.controls.alarm]: { platform: "house_alarm" } },
+    formatEntityState: (state) => `«${state.state}»`,
+    async callWS(message) {
+      asked.push(message);
+      await tick();
+      const command = message.type.replace("house_alarm/settings/", "");
+      if (command === "texts") return TEXTS[message.language];
+      if (server.down) throw { code: "unknown_command", message: "Unknown command." };
+      if (command === "get" && server.lost) throw new Error("Connection lost");
+      return command === "get" ? server.get() : server.save(message);
+    },
+    async callService(domain, service, data) {
+      calls.push([`${domain}.${service}`, data]);
+      await tick();
+      if (fail) throw new Error(fail);
+    },
+  };
+}
+
+/** The page, opened like Home Assistant does it. */
+class Page {
+  static async open(options = {}) {
+    const page = new Page();
+    page.server = options.server || new Server(options.settings);
+    page.hass = makeHass(page.server, options);
+    await page.show();
+    return page;
+  }
+  async show() {
+    this.node = document.createElement("house-alarm-settings");
+    document.body.append(this.node);
+    this.node.hass = this.hass;
+    await this.settle();
+  }
+  async settle() {
+    for (let i = 0; i < 6; i++) await tick();
+  }
+  /** Leave the page: what is not saved is kept. */
+  leave() {
+    this.node.remove();
+  }
+  close() {
+    this.node._discard();
+    this.leave();
+  }
+  get root() { return this.node.shadowRoot; }
+  get text() { return this.root.querySelector("main").textContent; }
+  get bar() { return this.root.querySelector(".bar").textContent; }
+  get draft() { return Object.fromEntries(this.node._draft); }
+  at(focus) {
+    const found = this.root.querySelector(`[data-focus="${CSS.escape(focus)}"]`);
+    if (!found) throw new Error(`nothing to press: ${focus} in ${[...this.root.querySelectorAll("[data-focus]")].map((n) => n.dataset.focus).join(", ")}`);
+    return found;
+  }
+  has(focus) { return Boolean(this.root.querySelector(`[data-focus="${CSS.escape(focus)}"]`)); }
+  async press(...focuses) {
+    for (const focus of focuses) {
+      this.at(focus).click();
+      await this.settle();
+    }
+  }
+  async type(focus, value) {
+    const input = this.at(focus);
+    input.value = value;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await this.settle();
+  }
+  async pick(focus, value) {
+    const select = this.at(focus);
+    select.value = value;
+    if (select.value !== value) throw new Error(`${focus} has no ${value}: ${[...select.options].map((o) => o.value)}`);
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await this.settle();
+  }
+  go(tab) { return this.press(`tab:${tab}`); }
+  async save() {
+    await this.press("save");
+    return this.server.saved.at(-1);
+  }
+}
+
+const TESTS = {
+  async "every setting is somewhere, and every text is there"() {
+    for (const language of ["en", "de"]) {
+      const ends = Object.fromEntries(Object.keys(ANSWER.settings).filter((key) => key.endsWith("_end") && key !== "home_window_end").map((key) => [key, "auto"]));
+      // A detector of every kind, so every kind has its card.
+      const kinds = Object.fromEntries(["carbon_monoxide", "gas", "heat"].map((kind) => [`${kind}_sensors`, [ID[kind]]]));
+      const page = await Page.open({ language, settings: { ...ends, ...kinds, siren_volume: 50, siren: ID.siren, home_window_start: "22:00:00", home_window_end: "06:00:00" } });
+      const found = new Set();
+      for (const tab of ["overview", "sensors", "alarms", "arming", "people", "more"]) {
+        await page.go(tab);
+        // Everything that can be unfolded, also what comes with it.
+        for (let again = true; again; ) {
+          const closed = [...page.root.querySelectorAll('main [aria-expanded="false"]')];
+          again = closed.length > 0;
+          if (again) await page.press(closed[0].dataset.focus);
+        }
+        for (const node of page.root.querySelectorAll("[data-setting]")) found.add(node.dataset.setting);
+        const shown = page.root.textContent + [...page.root.querySelectorAll("[aria-label]")].map((n) => n.getAttribute("aria-label")).join();
+        is(`${language}/${tab}: no text is missing`, shown.replace(/<style>.*<\/style>/s, "").match(/⟨\w+⟩/g) || [], []);
+        check(`${language}/${tab}: no label is a key`, !/\b\w+_(sensors|recipients|duration|delay|script)\b/.test(page.text.replace(/binary_sensor\.\w+/g, "")), page.text.match(/\b\w+_(sensors|recipients|duration|delay|script)\b/g));
+        const unnamed = [...page.root.querySelectorAll("main button, main input, main select, main textarea")].filter((n) => !n.textContent.trim() && !n.getAttribute("aria-label") && !n.getAttribute("aria-labelledby") && !n.closest("label"));
+        is(`${language}/${tab}: every control has a name`, unnamed.map((n) => n.outerHTML.slice(0, 80)), []);
+      }
+      is(`${language}: every setting is on the page`, [...found].sort(), Object.keys(ANSWER.fields).sort());
+      is(`${language}: looking changes nothing`, page.draft, {});
+      // The tab an error belongs to is the one its setting is on.
+      for (const key of found) {
+        await page.go(page.node._tabOf(key));
+        if (!page.root.querySelector(`[data-setting="${key}"]`)) check(`${language}: ${key} is on the tab ${page.node._tabOf(key)}`, false);
+      }
+      page.close();
+    }
+  },
+
+  async "only the changes are stored"() {
+    const page = await Page.open();
+    check("nothing to save", page.root.querySelector(".bar").classList.contains("empty"));
+    await page.go("sensors");
+    await page.press(`mode:${ID.window}:home`);
+    is("mode off", page.draft, { sensor_modes: { ...ANSWER.settings.sensor_modes, [ID.window]: ["night", "away", "vacation"] } });
+    check("says how many", page.bar.includes("1 change") && !page.bar.includes("1 changes"), page.bar);
+    await page.press(`mode:${ID.window}:home`);
+    is("and on again: no change", page.draft, {});
+    await page.press(`mode:${ID.motion}:night`);
+    await page.go("more");
+    await page.type("number:fault_delay", "9");
+    const sent = await page.save();
+    is("sent", sent, { sensor_modes: { ...ANSWER.settings.sensor_modes, [ID.motion]: ["night", "away", "vacation"] }, fault_delay: 9 });
+    is("with what was seen", page.hass.asked.at(-1).revision, "1");
+    check("says so", page.bar.includes("Saved."), page.bar);
+    is("nothing left", page.draft, {});
+    await page.type("number:fault_delay", "10");
+    await page.save();
+    is("goes on from there", page.hass.asked.at(-1).revision, "2");
+    page.close();
+  },
+
+  async "sensors: role, outage and groups"() {
+    const page = await Page.open({ settings: { sensor_modes: {}, confirm_groups: [], outage_alarm_sensors: [] } });
+    await page.go("sensors");
+    await page.press(`sensor:${ID.window}`, `sensor:${ID.motion}`, `choice:role:${ID.window}:entry_sensors`);
+    is("role", page.draft, { perimeter_sensors: ANSWER.settings.perimeter_sensors.filter((id) => id !== ID.window), entry_sensors: [...ANSWER.settings.entry_sensors, ID.window] });
+    check("says what it does", page.at(`sensor:${ID.window}`).textContent.includes("starts the entry delay"));
+    await page.press(`choice:role:${ID.window}:perimeter_sensors`);
+    is("back: no change, whatever the order", page.draft, {});
+    await page.press(`choice:outage:${ID.window}:alarm`, `choice:group:${ID.window}:new`);
+    is("outage and a new group", page.draft, { outage_alarm_sensors: [ID.window], confirm_groups: [{ sensors: [ID.window], count: 2, window: 60 }] });
+    check("alone in it: says so", page.text.includes("Nobody else is in this group yet"));
+    check("no second group only for it", !page.has(`choice:group:${ID.window}:new`));
+    await page.press(`choice:group:${ID.motion}:0`);
+    await page.type(`group:${ID.motion}:window`, "30");
+    is("both", page.draft.confirm_groups, [{ sensors: [ID.window, ID.motion], count: 2, window: 30 }]);
+    check("names the other one", page.text.includes(`Together with: ${ANSWER.entities[ID.window].name}`));
+    await page.press(`choice:group:${ID.motion}:none`, `choice:group:${ID.window}:none`);
+    is("a group without sensors is gone", page.draft, { outage_alarm_sensors: [ID.window] });
+    page.close();
+  },
+
+  async "sensors: what is missing, and removing"() {
+    const modes = { [ID.gone]: ["away"], [ID.window]: ["away"] };
+    const group = { count: 2, window: 60 };
+    const page = await Page.open({
+      settings: { perimeter_sensors: [ID.window, ID.gone], sensor_modes: modes, outage_alarm_sensors: [ID.window], confirm_groups: [{ sensors: [ID.window, ID.motion, ID.door], ...group }] },
+    });
+    await page.go("sensors");
+    const first = page.root.querySelector(".row.gone");
+    check("missing: first in the list, and said", first === page.root.querySelector(".card .row") && first.textContent.includes("missing in Home Assistant"), first?.textContent);
+    // Adding another one does not lose it.
+    await page.press(`add:${ID.free}`);
+    is("added, the missing one stays", page.draft, { perimeter_sensors: [ID.window, ID.gone, ID.free] });
+    check("unfolded, and no longer offered", page.at(`sensor:${ID.free}`).getAttribute("aria-expanded") === "true" && !page.has(`add:${ID.free}`));
+    await page.press(`remove:${ID.gone}`);
+    is("removed with its modes", page.draft, { perimeter_sensors: [ID.window, ID.free], sensor_modes: { [ID.window]: ["away"] } });
+    await page.press(`sensor:${ID.window}`, `remove:${ID.window}`);
+    is("removed with everything", page.draft, { perimeter_sensors: [ID.free], sensor_modes: {}, outage_alarm_sensors: [], confirm_groups: [{ sensors: [ID.motion, ID.door], ...group }] });
+    check("offered again", page.has(`add:${ID.window}`));
+    await page.press("discard");
+    is("discarded", page.draft, {});
+    page.close();
+  },
+
+  async "sensors: never armed, other kinds, and a search"() {
+    const page = await Page.open({ settings: { sensor_modes: {} } });
+    await page.go("sensors");
+    await page.press(...["home", "night", "away", "vacation"].map((mode) => `mode:${ID.window}:${mode}`));
+    is("no mode at all", page.draft, { sensor_modes: { [ID.window]: [] } });
+    check("says never", page.at(`sensor:${ID.window}`).textContent.includes("never armed"));
+    await page.press("discard", `sensor:${ID.smoke}`);
+    await page.pick(`select:kind:${ID.smoke}`, "heat_sensors");
+    is("another kind", page.draft, { smoke_sensors: [], heat_sensors: [ID.smoke] });
+    await page.press("discard", "search:sensor");
+    check("the search has the focus", page.root.activeElement?.dataset.focus === "find:sensor");
+    const hits = () => [...page.root.querySelectorAll(".hit span")].map((n) => n.textContent);
+    check("neither used ones nor our own", !hits().includes(ANSWER.entities[ID.window].entity_id) && !hits().includes(ANSWER.controls.alarm), hits());
+    await page.type("find:sensor", "PLAIN test");
+    is("found", hits(), ["binary_sensor.test_plain"]);
+    page.root.querySelector(".hit").click();
+    await page.settle();
+    is("picked", page.draft, { perimeter_sensors: [...ANSWER.settings.perimeter_sensors, "binary_sensor.test_plain"] });
+    check("named", page.text.includes("A plain test sensor"));
+    page.close();
+  },
+
+  async "alarms: phones and who may stop it"() {
+    const [a, b] = ANSWER.phones.filter((phone) => !phone.missing).map((phone) => phone.id);
+    const page = await Page.open({ settings: { water_recipients: [a], water_acknowledgers: [], critical_alarms: [], smoke_recipients: [], intrusion_recipients: [] } });
+    await page.go("alarms");
+    const card = (kind) => page.root.querySelector(`[data-kind="${kind}"] .head`).textContent;
+    check("water: one phone", card("water").includes("1 phone ·"), card("water"));
+    check("smoke: nobody", card("smoke").includes("No phone picked"), card("smoke"));
+    check("siren", card("water").includes("siren 3 min") && card("intrusion").includes("siren 3 min, only when nobody is at home"), card("intrusion"));
+    check("no card for what nobody watches", !page.root.querySelector('[data-kind="gas"]') && page.text.includes("Shown here once a sensor for it is added: Carbon monoxide, Gas, Heat."), page.text);
+    await page.press("alarm:water");
+    await page.pick("select:water_recipients", b);
+    await page.press(`ack:water:${b}`);
+    is("two, one may stop it", page.draft, { water_recipients: [a, b], water_acknowledgers: [b] });
+    await page.press(`remove:water_recipients:${b}`);
+    is("who does not get it cannot stop it", page.draft, {});
+    await page.press("switch:critical:water");
+    is("critical", page.draft, { critical_alarms: ["water"] });
+    await page.press("switch:critical:water");
+    await page.press(`remove:water_recipients:${a}`);
+    check("nobody left", page.draft.water_recipients.length === 0 && page.text.includes("Pick a phone first"));
+    page.close();
+  },
+
+  async "alarms: what is not there"() {
+    const page = await Page.open({ settings: { siren: null, gas_sensors: [ID.gas], gas_recipients: [], smoke_recipients: ["gone"], smoke_siren: true } });
+    check("a phone that is gone gets nothing", page.text.includes("Smoke: no phone is picked"), page.text);
+    await page.go("alarms");
+    const card = (kind) => page.root.querySelector(`[data-kind="${kind}"] .head`).textContent;
+    check("without a siren none is promised", card("smoke").includes("no siren") && card("intrusion").includes("no siren"), card("smoke"));
+    await page.press("alarm:smoke", "alarm:intrusion");
+    check("nor a switch that looks as if there was one", !page.has("switch:smoke_siren") && !page.has("number:smoke_siren_duration") && !page.has("switch:test-siren:smoke") && !page.has("siren_away"));
+    check("but where to pick one", page.root.querySelector('[data-kind="smoke"] .form').textContent.includes("No siren is picked"));
+    is("what is stored stays", page.draft, {});
+    await page.press("choose:more:smoke");
+    check("goes there", page.at("tab:more").getAttribute("aria-selected") === "true");
+    await page.go("alarms");
+    check("gas uses the ones of break-ins", card("gas").includes("Phones like Break-in"), card("gas"));
+    page.close();
+  },
+
+  async "alarms: end, siren, script and texts"() {
+    const page = await Page.open({ settings: { water_end: "button", water_title: null, water_message: "Wet!", water_script: null, siren: ID.siren } });
+    await page.go("alarms");
+    await page.press("alarm:water");
+    check("no maximum with the button", !page.root.querySelector('[data-setting="water_max_duration"]'));
+    await page.press("choice:water_end:auto");
+    check("but when it ends on its own", page.root.querySelector('[data-setting="water_max_duration"]'));
+    await page.type("number:water_siren_duration", "120");
+    check("in minutes, too", page.root.querySelector('[data-setting="water_siren_duration"] .unit').textContent === "s = 2 min");
+    await page.press("switch:water_siren");
+    await page.pick("select:water_script", ID.script);
+    check("own text", page.text.includes("Own text"));
+    await page.press("texts:water");
+    await page.type("text:water_title", "Wet: {room}");
+    is("all of it", page.draft, { water_end: "auto", water_siren_duration: 120, water_siren: false, water_script: ID.script, water_title: "Wet: {room}" });
+    await page.type("text:water_title", ANSWER.texts.water_title);
+    check("the built-in text is no own one", !("water_title" in page.draft));
+    await page.type("text:water_message", "  ");
+    is("an empty one neither", page.draft.water_message, null);
+    await page.press("default:water");
+    check("back to the built-in text", page.at("text:water_message").value === ANSWER.texts.water_message);
+    page.close();
+  },
+
+  async "arming and more"() {
+    const page = await Page.open({ settings: { strict_unlock: false, home_window_start: null, home_window_end: null, home_ssids: ["old"], siren: null, siren_tone: null, siren_volume: null } });
+    await page.go("arming");
+    check("unlocking is enough", page.at("switch:strict_unlock").getAttribute("aria-checked") === "true");
+    await page.press("switch:strict_unlock", "switch:home-window");
+    await page.type("time:home_window_start", "23:15");
+    await page.type("number:away_exit_delay", "45");
+    await page.type("ssid", " new ");
+    await page.press("ssid-add", "remove:ssid:old");
+    await page.press(`remove:persons:${ANSWER.settings.persons[0]}`);
+    is("arming", page.draft, {
+      strict_unlock: true, home_window_start: "23:15:00", home_window_end: "06:00:00", away_exit_delay: 45, home_ssids: ["new"], persons: ANSWER.settings.persons.slice(1),
+    });
+    await page.press("switch:home-window");
+    check("no window again", !("home_window_start" in page.draft) && !("home_window_end" in page.draft));
+    await page.press("discard");
+    await page.go("more");
+    await page.pick("select:siren", ID.siren);
+    await page.pick("select:siren_tone", DATA.tones[1]);
+    await page.press("switch:volume");
+    await page.type("number:siren_volume", "");
+    is("siren", page.draft, { siren: ID.siren, siren_tone: DATA.tones[1] });
+    await page.type("number:siren_volume", "70");
+    await page.press("switch:mqtt_state");
+    await page.type("mqtt_topic", "home/alarm");
+    is("more", page.draft, { siren: ID.siren, siren_tone: DATA.tones[1], siren_volume: 70, mqtt_state: true, mqtt_topic: "home/alarm" });
+    page.close();
+  },
+
+  async "what cannot be stored is said where it is"() {
+    const page = await Page.open();
+    await page.go("more");
+    await page.type("number:fault_delay", "500");
+    await page.go("people");
+    page.server.errors = [{ step: "alarms", setting: "fault_delay", error: "invalid_value", placeholders: {} }];
+    await page.save();
+    check("goes there", page.at("tab:more").getAttribute("aria-selected") === "true");
+    const field = page.root.querySelector('[data-setting="fault_delay"]');
+    check("says the limits", field.textContent.includes("Enter a number from 1 to 60."), field.textContent);
+    check("for screen readers, too", page.at("number:fault_delay").getAttribute("aria-invalid") === "true" && page.root.activeElement?.classList.contains("message"));
+    check("the change is still there", page.at("number:fault_delay").value === "500" && page.bar.includes("Not saved."));
+    await page.type("number:fault_delay", "50");
+    await page.go("more");
+    check("corrected: no error any more", !page.root.querySelector(".error, [aria-invalid], nav .wrong"));
+    page.server.errors = [{ step: "push", setting: null, error: "acknowledger_not_recipient", placeholders: {} }];
+    await page.save();
+    check("several settings", page.at("tab:alarms").getAttribute("aria-selected") === "true" && page.text.includes("Only phones that get an alarm can acknowledge it."), page.text.slice(0, 200));
+    page.server.errors = [{ step: "sensors", setting: null, error: "sensor_elsewhere", placeholders: { taken: "Gate <b>1</b>" } }];
+    await page.save();
+    check("with names", page.text.includes("Already in another partition: Gate <b>1</b>."), page.text.slice(0, 200));
+    page.server.errors = null;
+    await page.save();
+    check("then it works", page.bar.includes("Saved.") && !page.root.querySelector(".error"));
+    page.close();
+  },
+
+  async "somebody else was faster"() {
+    const page = await Page.open({ settings: { fault_delay: 5, siren_volume: 10, persons: ["person.a", "person.b"], sensor_modes: {} } });
+    await page.go("more");
+    await page.type("number:fault_delay", "7");
+    await page.type("number:siren_volume", "20");
+    await page.go("arming");
+    await page.press("remove:persons:person.a");
+    page.server.other({ fault_delay: 9, persons: ["person.a", "person.b", "person.c"], strict_unlock: true });
+    const before = page.server.saved.length;
+    await page.save();
+    is("nothing is stored", page.server.saved.length, before);
+    check("says so", page.bar.includes("Somebody else has saved in the meantime."), page.bar);
+    is("mine is still there, lists go together", page.draft, { fault_delay: 7, siren_volume: 20, persons: ["person.b", "person.c"] });
+    check("both values", page.text.includes("Saved now: 9 min") && page.text.includes("Yours: 7 min"), page.text.slice(0, 400));
+    check("only where both changed something", !page.text.includes("Volume") || !page.has("theirs:siren_volume"));
+    await page.press("theirs:fault_delay");
+    is("took theirs", page.draft, { siren_volume: 20, persons: ["person.b", "person.c"] });
+    is("now it is stored", await page.save(), { siren_volume: 20, persons: ["person.b", "person.c"] });
+    is("their other change stays", page.server.answer.settings.strict_unlock, true);
+    // The same change twice.
+    await page.go("more");
+    await page.type("number:fault_delay", "12");
+    page.server.other({ fault_delay: 12 });
+    await page.save();
+    check("nothing left to save", page.bar.includes("There is nothing left to save.") && !page.has("save"), page.bar);
+    page.close();
+  },
+
+  async "the connection is lost while saving"() {
+    const page = await Page.open({ settings: { fault_delay: 5 } });
+    await page.go("more");
+    await page.type("number:fault_delay", "7");
+    page.server.other({ fault_delay: 9 });
+    page.server.lost = true;
+    await page.save();
+    check("says so, and keeps the change", page.bar.includes("Not saved. Connection lost") && page.draft.fault_delay === 7, page.bar);
+    page.server.lost = false;
+    check("can be pressed again", !page.at("save").disabled);
+    await page.save();
+    check("then goes on", page.text.includes("Saved now: 9 min"), page.bar);
+    page.close();
+  },
+
+  async "modes of two people go together"() {
+    const start = { [ID.window]: ["away"], [ID.motion]: ["away"], [ID.door]: ["home"] };
+    const page = await Page.open({ settings: { sensor_modes: start } });
+    await page.go("sensors");
+    await page.press(`mode:${ID.window}:night`);
+    page.server.other({ sensor_modes: { [ID.window]: ["away"], [ID.motion]: ["home"] } });
+    await page.save();
+    is("each for their sensors", page.draft, { sensor_modes: { [ID.window]: ["night", "away"], [ID.motion]: ["home"] } });
+    page.close();
+  },
+
+  async "groups of two people do not go together"() {
+    const group = (sensors, window) => ({ sensors, count: 2, window });
+    const page = await Page.open({ settings: { confirm_groups: [group([ID.window, ID.motion], 60)] } });
+    await page.go("sensors");
+    await page.press(`sensor:${ID.window}`);
+    await page.type(`group:${ID.window}:window`, "90");
+    page.server.other({ confirm_groups: [group([ID.window, ID.motion], 30), group([ID.door, ID.free], 60)] });
+    await page.save();
+    is("mine is kept as it is", page.draft, { confirm_groups: [group([ID.window, ID.motion], 90)] });
+    check("and both are named", page.text.includes("Saved now: 2 groups") && page.text.includes("Yours: 1 group"), page.text.slice(0, 300));
+    page.close();
+  },
+
+  async "changes survive leaving the page"() {
+    const page = await Page.open({ settings: { fault_delay: 5 } });
+    await page.go("more");
+    await page.type("number:fault_delay", "8");
+    const leaving = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(leaving);
+    check("warns before the browser closes it", leaving.defaultPrevented);
+    page.leave();
+    page.server.other({ fault_delay: 6 });
+    await page.show();
+    is("still there", page.draft, { fault_delay: 8 });
+    check("on the same tab, and both values", page.at("tab:more").getAttribute("aria-selected") === "true" && page.text.includes("Saved now: 6 min"));
+    await page.press("discard");
+    page.leave();
+    await page.show();
+    is("discarded for good", page.draft, {});
+    page.close();
+    const calm = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(calm);
+    check("no warning without a change", !calm.defaultPrevented);
+  },
+
+  async "overview: what to look at before test mode ends"() {
+    const on = { [ANSWER.controls.test_mode]: { entity_id: ANSWER.controls.test_mode, state: "on", attributes: {} } };
+    const [a] = ANSWER.phones.filter((phone) => !phone.missing).map((phone) => phone.id);
+    const fine = { water_recipients: [a], smoke_recipients: [], intrusion_recipients: [a], siren: null };
+    const page = await Page.open({ settings: fine, states: on });
+    check("test mode", page.text.includes("Test mode is on"), page.text.slice(0, 100));
+    check("no stray numbers", ![...page.root.querySelectorAll(".card")].some((card) => [...card.childNodes].some((n) => n.nodeType === 3)));
+    check("smoke reaches nobody", page.text.includes("Smoke: no phone is picked") && !page.text.includes("Water: no phone"), page.text);
+    check("no siren", page.text.includes("No siren is picked"));
+    await page.press("choose:alarms:alarm:smoke");
+    check("goes to the card", page.at("alarm:smoke").getAttribute("aria-expanded") === "true");
+    await page.go("overview");
+    await page.press("test-mode");
+    is("asks first", page.hass.calls, []);
+    check("calm", !page.root.querySelector(".confirm.danger"));
+    await page.press("end-no");
+    check("cancelled", !page.has("end-yes") && page.hass.calls.length === 0);
+    // A detector reports, and an alarm runs.
+    const states = { ...page.hass.states };
+    const wet = ANSWER.entities[ID.water].entity_id;
+    states[wet] = { ...states[wet], state: "on" };
+    states[ANSWER.controls.alarm] = { ...states[ANSWER.controls.alarm], state: "on" };
+    states[ANSWER.controls.panel] = { ...states[ANSWER.controls.panel], attributes: { alarms: ["water"] } };
+    page.node.hass = { ...page.hass, states };
+    await page.settle();
+    check("seen at once", page.text.includes("Detecting right now"));
+    await page.press("test-mode");
+    check("warns", page.root.querySelector(".confirm.danger")?.textContent.includes("An alarm is on: Water") && page.text.includes("That can raise a real alarm at once."), page.text);
+    await page.press("end-yes");
+    is("then it ends", page.hass.calls, [["switch.turn_off", { entity_id: ANSWER.controls.test_mode }]]);
+    page.close();
+  },
+
+  async "overview: sensors that do not answer"() {
+    const id = ANSWER.entities[ID.window].entity_id;
+    const page = await Page.open({ settings: { perimeter_sensors: [ID.window, ID.gone] }, states: { [id]: { entity_id: id, state: "unavailable", attributes: {} }, [ANSWER.entities[ANSWER.settings.lock].entity_id]: undefined } });
+    check("names it", page.text.includes(`1 sensor does not answer${ANSWER.entities[ID.window].name}`), page.text);
+    check("and the missing one", page.text.includes("1 sensor is missing in Home Assistant"));
+    check("and the lock", page.text.includes("The door lock does not answer"));
+    check("test mode off", page.text.includes("Alarms are real"));
+    page.close();
+  },
+
+  async "test alarms"() {
+    const page = await Page.open({ settings: { water_sensors: [ID.water] } });
+    await page.press("test-alarm");
+    await page.pick("select:test:any", "water");
+    await page.press("switch:test-siren:any", "test:any");
+    is("with siren", page.hass.calls, [["house_alarm.test_alarm", { kind: "water", siren: true }]]);
+    check("says so", page.bar.includes("Test alarm sent."));
+    await page.go("alarms");
+    await page.press("alarm:intrusion", "test:intrusion");
+    is("of one kind", page.hass.calls.at(-1), ["house_alarm.test_alarm", { kind: "intrusion_home", siren: false }]);
+    page.close();
+    const broken = await Page.open({ fail: "No phone" });
+    await broken.press("test-alarm", "test:any");
+    check("what went wrong", broken.bar.includes("That did not work: No phone"), broken.bar);
+    broken.close();
+  },
+
+  async "names are only text"() {
+    const evil = '<img src=x onerror="window.hacked = true"><b>x</b>';
+    const server = new Server();
+    for (const entity of Object.values(server.answer.entities)) entity.name = evil;
+    for (const list of ["available", "phones", "partitions", "users"]) for (const item of server.answer[list]) item.name = evil;
+    server.answer.title = evil;
+    const states = Object.fromEntries(Object.entries(STATES).map(([id, state]) => [id, { ...state, attributes: { ...state.attributes, friendly_name: evil } }]));
+    const page = await Page.open({ server, states });
+    for (const tab of ["overview", "sensors", "alarms", "arming", "people", "more"]) {
+      await page.go(tab);
+      for (const node of [...page.root.querySelectorAll('main [aria-expanded="false"]')].map((n) => n.dataset.focus)) await page.press(node);
+      if (tab === "sensors") await page.press("search:sensor");
+      check(`${tab}: shown as it is`, page.root.textContent.includes(evil) && !page.root.querySelector("img, main b b"));
+    }
+    check("nothing ran", !window.hacked);
+    page.close();
+  },
+
+  async "keyboard and typing"() {
+    const page = await Page.open();
+    page.at("tab:overview").focus();
+    page.at("tab:overview").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    await page.settle();
+    check("arrow keys change the tab", page.at("tab:sensors").getAttribute("aria-selected") === "true" && page.root.activeElement === page.at("tab:sensors"));
+    page.at("tab:sensors").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    page.at("tab:overview").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    await page.settle();
+    check("around the end", page.root.activeElement === page.at("tab:more"));
+    const input = page.at("number:fault_delay");
+    input.focus();
+    await page.type("number:fault_delay", "11");
+    // Home Assistant updates the page all the time.
+    page.node.hass = { ...page.hass, states: { ...page.hass.states, "sun.sun": { state: "x", attributes: {} } } };
+    await page.settle();
+    check("the field stays the same while typing", page.at("number:fault_delay") === input && page.root.activeElement === input);
+    page.at("switch:confirmation").focus();
+    await page.press("switch:confirmation");
+    check("a switch keeps the focus", page.root.activeElement === page.at("switch:confirmation"));
+    page.close();
+  },
+
+  async "room for the status bar of a phone"() {
+    const style = document.documentElement.style;
+    style.setProperty("--safe-area-inset-top", "47px");
+    const result = document.getElementById("result");
+    result.hidden = true;
+    document.body.style.margin = "0";
+    // Older versions of Home Assistant leave no room, newer ones a padding.
+    for (const padding of ["0px", "47px"]) {
+      document.body.style.paddingTop = padding;
+      const page = await Page.open();
+      await page.go("sensors");
+      const top = (selector) => Math.round(page.root.querySelector(selector).getBoundingClientRect().top);
+      is(`${padding}: below it`, [top("header"), top("nav")], [47, 47 + 56]);
+      window.scrollTo(0, 300);
+      is(`${padding}: also when scrolled`, [window.scrollY, top("header"), top("nav")], [300, 47, 47 + 56]);
+      window.scrollTo(0, 0);
+      page.close();
+    }
+    for (const name of ["margin", "padding-top"]) document.body.style.removeProperty(name);
+    style.removeProperty("--safe-area-inset-top");
+    result.hidden = false;
+  },
+
+  async "without an answer"() {
+    const server = new Server();
+    server.down = true;
+    const page = await Page.open({ server });
+    check("says why", page.text.includes("Unknown command."), page.text);
+    page.leave();
+    const loading = new Server();
+    for (const name of Object.keys(loading.answer.controls)) loading.answer.controls[name] = null;
+    const early = await Page.open({ server: loading });
+    check("while House Alarm loads", early.text.includes("House Alarm is loading") && !early.has("test-mode"));
+    early.close();
+  },
+};
+
+(async () => {
+  for (const [name, test] of Object.entries(TESTS)) {
+    try {
+      await test();
+      check(`${name}: ran`, true);
+    } catch (err) {
+      check(`${name}: ran`, false, String(err?.stack || err?.message || JSON.stringify(err)));
+    }
+    document.querySelectorAll("house-alarm-settings").forEach((node) => { node._draft.clear(); node.remove(); });
+  }
+  document.getElementById("result").textContent = JSON.stringify(results);
+})();
+</script>
+</body>
+</html>

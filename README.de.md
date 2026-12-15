@@ -329,9 +329,10 @@ umbenennen und löschen.
 
 Titel und Text je Art (Einbruch, jemand / niemand zu Hause, Wasser, Rauch und
 die anderen Melder). Platzhalter: `{room}`, `{sensor}`, `{time}`, `{people}`,
-`{partition}`. Ein unveränderter Text folgt dem eingebauten, auf Deutsch oder
-Englisch. Ein geänderter Einbruchstext gilt in jedem Alarmbereich; der
-eingebaute erwähnt in weiteren Alarmbereichen die Haustür nicht.
+`{partition}`. Ein unveränderter Text folgt dem eingebauten in der Sprache von
+Home Assistant (siehe *Sprachen*). Ein geänderter Einbruchstext gilt in jedem
+Alarmbereich; der eingebaute erwähnt in weiteren Alarmbereichen die Haustür
+nicht.
 
 `{room}` ist der Bereich des Melders in Home Assistant, sonst der seines Geräts.
 `{sensor}` ist der Name des Geräts, sonst der der Entität.
@@ -411,6 +412,32 @@ Diese Ebene entsteht einmal aus seinem Namen und bleibt, wenn du ihn umbenennst.
 - ACKNOWLEDGE auf einem Topic quittiert die Alarme dieses Alarmbereichs. Wasser,
   Rauch und die anderen Melder gehören zum Hauptbereich.
 
+### Sprachen
+
+House Alarm spricht Deutsch und Englisch.
+
+| Was | Sprache |
+|---|---|
+| Pushes, Namen der Entitäten | Die von Home Assistant aus seinen Systemeinstellungen, für alle |
+| Formulare, Zustände, Meldungen, die Karte | Die im Profil jedes Benutzers |
+
+Pushes und die Karte suchen jeden Text für sich: bei `pt-BR` erst dort, dann in
+`pt`, dann auf Englisch. Ein Push scheitert also nie an einem Text, der fehlt
+oder falsch ist; das Log nennt ihn. Beim Rest nimmt Home Assistant gleich
+Englisch.
+
+**Eine Sprache ergänzen** braucht eine Datei und keinen Code: Kopiere
+`translations/en.json` in `custom_components/house_alarm` unter dem Kürzel, das
+die Sprache in Home Assistant hat, zum Beispiel `fr.json`, und übersetze die
+Texte darin. Namen in geschweiften Klammern wie `{room}` bleiben, wie sie sind.
+Der Abschnitt `common` am Ende enthält die Texte der Pushes und, mit `card_`
+davor, die der Karte. Die Datei muss gültiges JSON sein: Mit einer kaputten lädt
+Home Assistant House Alarm gar nicht. Ein Test prüft das und dass nichts fehlt.
+
+Die Alarmtexte sagen, was im Notfall zu tun ist. Lass sie bitte von jemandem
+prüfen, dessen Sprache es ist. Eine Sprache, die niemand geprüft hat, ist hier
+als ungeprüft gekennzeichnet.
+
 ## Testmodus
 
 Im Testmodus nutzen Alarme keine Sirene, ihre Pushes sind als Test markiert, und
@@ -441,7 +468,7 @@ So läuft House Alarm eine Weile neben bestehenden Alarm-Automationen:
 ## Dashboard-Karte
 
 House Alarm bringt eine eigene Karte mit. Im Browser lädt sie von selbst:
-Dashboard bearbeiten, **Karte hinzufügen → House Alarm**. Sie zeigt
+Dashboard bearbeiten, **Karte hinzufügen → Nach Karte → House Alarm**. Sie zeigt
 
 - den Status, wer geschärft oder entschärft hat, und während einer Verzögerung
   die restliche Zeit,
@@ -477,7 +504,7 @@ wie sie sind: Ändere die Nummer dort nach einem Update selbst.
 
 ## Entitäten
 
-Das Gerät **House Alarm**:
+Das Gerät **Alarmanlage**:
 
 | Entität | Was sie tut |
 |---|---|
@@ -495,14 +522,15 @@ Das Gerät **House Alarm**:
 Jeder weitere Alarmbereich ist ein eigenes Gerät mit einem Panel, *Status*,
 *Letzter Auslöser*, *Letzter Alarm*, *Einbruchalarm*, *Offene Türen und Fenster*
 und den beiden Sirenen-Schaltern. *Alarm* und *Einbruchalarm* von
-**House Alarm** sind bei einem Alarm in jedem Alarmbereich an, seine übrigen
+**Alarmanlage** sind bei einem Alarm in jedem Alarmbereich an, die übrigen
 Entitäten zeigen den Hauptbereich.
 
 Home Assistant bildet die Entitäts-IDs beim Anlegen aus den Namen in seiner
 eigenen Sprache: Der Rauchalarm heißt auf Englisch
 `binary_sensor.house_alarm_smoke_alarm` und auf Deutsch
-`binary_sensor.house_alarm_rauchalarm`. Diese Anleitung nennt die englischen;
-deine stehen auf der Seite des Geräts.
+`binary_sensor.alarmanlage_rauchalarm`. Diese Anleitung nennt die englischen,
+auch in den Beispielen; deine stehen auf der Seite des Geräts. Sie bleiben, wenn
+sich die Sprache, ein Name oder House Alarm selbst ändert.
 
 ## Aktionen
 
@@ -523,8 +551,8 @@ deine stehen auf der Seite des Geräts.
 | `house_alarm_unconfirmed` | `entity_id`, `sensor`, `room`, `mode`, `reason` (`open`, `unavailable`) |
 
 Jedes Event und jedes Hook-Skript hat außerdem `partition_id` (`main` oder einen
-festen Schlüssel für einen weiteren Alarmbereich) und `partition` (dessen
-Namen).
+festen Schlüssel für einen weiteren Alarmbereich) und `partition` (dessen Namen;
+der Hauptbereich heißt wie das Gerät).
 
 `mode` ist `home`, `night`, `away` oder `vacation` (nur bei Einbruchalarmen).
 `house_alarm_fault` kennt auch den `reason` `missing`, siehe *Wenn eine Entität
@@ -691,7 +719,8 @@ nicht mehr unscharf.
   beide wählst: Nimm nur Rauch. Rauch und Kohlenmonoxid sind absichtlich zwei
   Alarme.
 - Eine Sirene. Ein House Alarm je Home Assistant.
-- Push-Texte folgen der Sprache von Home Assistant, Deutsch oder Englisch.
+- Pushes kommen auf allen Handys in einer Sprache, der von Home Assistant. Kennt
+  House Alarm sie nicht, sind sie auf Englisch.
 
 ## Fehlerbehebung
 

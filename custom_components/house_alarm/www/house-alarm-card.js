@@ -7,73 +7,48 @@
  * not even its length, and is forgotten after every try.
  */
 (() => {
-  const CARD_VERSION = "1";
+  const CARD_VERSION = "2";
   const DOMAIN = "house_alarm";
   // A code that is typed but not used is forgotten after this time.
   const CODE_TIMEOUT = 30000;
 
-  const TEXTS = {
-    en: {
-      name: "House Alarm",
-      description: "Arm, disarm and acknowledge, with the partitions of the house.",
-      arm_home: "Home",
-      arm_night: "Night",
-      arm_away: "Away",
-      arm_vacation: "Vacation",
-      disarm: "Disarm",
-      acknowledge: "Alarm off",
-      exit: "Armed in",
-      entry: "Alarm in",
-      open: "Open",
-      by: "By",
-      code: "Code",
-      code_entered: "Code entered",
-      code_empty: "Enter the code",
-      clear: "Clear",
-      missing: "No House Alarm panel found.",
-      alarm: "Alarm",
-      intrusion: "break-in",
-      water: "water",
-      smoke: "smoke",
-      carbon_monoxide: "carbon monoxide",
-      gas: "gas",
-      heat: "heat",
-      entity: "Panel of the house",
-      title: "Title",
-      show_partitions: "Show partitions",
-      show_open_sensors: "Show open doors and windows",
-    },
-    de: {
-      name: "House Alarm",
-      description: "Schärfen, entschärfen und quittieren, mit den Alarmbereichen des Hauses.",
-      arm_home: "Zu Hause",
-      arm_night: "Nacht",
-      arm_away: "Abwesend",
-      arm_vacation: "Urlaub",
-      disarm: "Entschärfen",
-      acknowledge: "Alarm aus",
-      exit: "Scharf in",
-      entry: "Alarm in",
-      open: "Offen",
-      by: "Von",
-      code: "Code",
-      code_entered: "Code eingegeben",
-      code_empty: "Code eingeben",
-      clear: "Löschen",
-      missing: "Kein Panel von House Alarm gefunden.",
-      alarm: "Alarm",
-      intrusion: "Einbruch",
-      water: "Wasser",
-      smoke: "Rauch",
-      carbon_monoxide: "Kohlenmonoxid",
-      gas: "Gas",
-      heat: "Hitze",
-      entity: "Panel des Hauses",
-      title: "Titel",
-      show_partitions: "Alarmbereiche zeigen",
-      show_open_sensors: "Offene Türen und Fenster zeigen",
-    },
+  // House Alarm sends the texts in the language of the user, from its file
+  // translations/<language>.json. These are for when it does not answer; a test
+  // compares them with translations/en.json.
+  const ENGLISH = {
+    name: "House Alarm",
+    description: "Arm, disarm and acknowledge, with the partitions of the house.",
+    arm_home: "Home",
+    arm_night: "Night",
+    arm_away: "Away",
+    arm_vacation: "Vacation",
+    disarm: "Disarm",
+    acknowledge: "Alarm off",
+    exit: "Armed in",
+    entry: "Alarm in",
+    open: "Open",
+    by: "By",
+    code: "Code",
+    code_entered: "Code entered",
+    code_empty: "Enter the code",
+    clear: "Clear",
+    missing: "No House Alarm panel found.",
+    alarm: "Alarm",
+    intrusion: "break-in",
+    water: "water",
+    smoke: "smoke",
+    carbon_monoxide: "carbon monoxide",
+    gas: "gas",
+    heat: "heat",
+    entity: "Panel of the house",
+    title: "Title",
+    show_partitions: "Show partitions",
+    show_open_sensors: "Show open doors and windows",
   };
+  // Without an answer in this time, the card comes in English.
+  const TEXTS_TIMEOUT = 3000;
+  // Ask again after this time when House Alarm did not answer.
+  const TEXTS_RETRY = 60000;
 
   const ARM_ACTIONS = [
     ["arm_home", "alarm_arm_home", 1],
@@ -82,9 +57,36 @@
     ["arm_vacation", "alarm_arm_vacation", 32],
   ];
 
+  // By language, for every card on the page.
+  const loadedTexts = new Map();
+  const requestedTexts = new Map();
+
+  function language(hass) {
+    return hass?.locale?.language || hass?.language || "en";
+  }
+
+  /** The texts in the language of the user; nothing while they are on their way. */
   function texts(hass) {
-    const language = (hass?.locale?.language || hass?.language || "en").split("-")[0];
-    return TEXTS[language] || TEXTS.en;
+    return loadedTexts.get(language(hass));
+  }
+
+  /** Have the texts ready. Never fails: without an answer they are English. */
+  function loadTexts(hass) {
+    const code = language(hass);
+    if (!requestedTexts.has(code)) {
+      const answer = Promise.resolve()
+        .then(() => hass.callWS({ type: `${DOMAIN}/card_texts`, language: code }))
+        .then((own) => loadedTexts.set(code, { ...ENGLISH, ...own }))
+        .catch(() => setTimeout(() => requestedTexts.delete(code), TEXTS_RETRY));
+      const late = new Promise((resolve) => setTimeout(resolve, TEXTS_TIMEOUT));
+      requestedTexts.set(
+        code,
+        Promise.race([answer, late]).then(() => {
+          if (!loadedTexts.has(code)) loadedTexts.set(code, ENGLISH);
+        })
+      );
+    }
+    return requestedTexts.get(code);
   }
 
   function element(tag, className, text) {
@@ -151,6 +153,13 @@
 
     set hass(hass) {
       this._hass = hass;
+      const waiting = !texts(hass);
+      const ready = loadTexts(hass);
+      if (waiting) ready.then(() => this._update());
+      else this._update();
+    }
+
+    _update() {
       // Comes with every change in the whole house. Drawing only what changed
       // here keeps a tap or a code that is being typed.
       const shown = this._shownStates();
@@ -165,7 +174,7 @@
       const hass = this._hass;
       // The formatter is a new one once the translations are loaded, a moment
       // after the first drawing.
-      const result = [hass.entities, hass.devices, hass.locale, hass.language, hass.formatEntityState];
+      const result = [hass.entities, hass.devices, hass.locale, texts(hass), hass.formatEntityState];
       for (const partition of partitions(hass)) {
         for (const entityId of [partition.panel, partition.status, partition.open]) {
           result.push(hass.states[entityId]);
@@ -205,8 +214,8 @@
     }
 
     _render() {
-      if (!this._hass || !this._config || !this.shadowRoot) return;
       const t = texts(this._hass);
+      if (!t || !this._hass || !this._config) return;
       const shown = this._partitions();
       this._drawn = this._shownStates();
       const root = this.shadowRoot;
@@ -392,7 +401,8 @@
           input.addEventListener("input", () => {
             this._setCode(input.value);
             const state = this.shadowRoot.querySelector(".code-state");
-            if (state) state.textContent = this._code ? texts(this._hass).code_entered : texts(this._hass).code_empty;
+            const now = texts(this._hass);
+            if (state) state.textContent = this._code ? now.code_entered : now.code_empty;
           });
         }
         box.append(input);
@@ -552,12 +562,12 @@
 
     set hass(hass) {
       this._hass = hass;
-      this._render();
+      loadTexts(hass).then(() => this._render());
     }
 
     _render() {
-      if (!this._hass || !this._config) return;
       const t = texts(this._hass);
+      if (!t || !this._hass || !this._config) return;
       if (!this._form) {
         this._form = document.createElement("ha-form");
         this._form.addEventListener("value-changed", (event) => {
@@ -584,13 +594,27 @@
     customElements.define("house-alarm-card", HouseAlarmCard);
     customElements.define("house-alarm-card-editor", HouseAlarmCardEditor);
     window.customCards = window.customCards || [];
+    // Read when the card picker opens, long after this.
+    const inPicker = (key) => (texts(document.querySelector("home-assistant")?.hass) || ENGLISH)[key];
     window.customCards.push({
       type: "house-alarm-card",
-      name: TEXTS.en.name,
-      description: TEXTS.en.description,
+      get name() {
+        return inPicker("name");
+      },
+      get description() {
+        return inPicker("description");
+      },
       preview: true,
       documentationURL: "https://github.com/skornehl/ha-house-alarm",
     });
+    // Home Assistant learns the language of the user a moment after the start.
+    let tries = 30;
+    const prepare = () => {
+      const hass = document.querySelector("home-assistant")?.hass;
+      if (hass?.callWS) loadTexts(hass);
+      if (tries-- > 0) setTimeout(prepare, 1000);
+    };
+    prepare();
     console.info(`%cHOUSE-ALARM-CARD ${CARD_VERSION}`, "color: #fff; background: #4b6584; padding: 2px 6px");
   }
 })();

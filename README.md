@@ -311,9 +311,10 @@ test alarm leaves a siren alone that sounds for a real alarm.
 
 Title and text per kind (break-in with someone / nobody at home, water,
 smoke and the other detectors). Placeholders: `{room}`, `{sensor}`, `{time}`,
-`{people}`, `{partition}`. A text left as it is follows the built-in English or
-German one. A changed break-in text is used in every partition; the built-in
-one leaves out the door of the house in further partitions.
+`{people}`, `{partition}`. A text left as it is follows the built-in one in the
+language of Home Assistant (see *Languages*). A changed break-in text is used in
+every partition; the built-in one leaves out the door of the house in further
+partitions.
 
 `{room}` is the area of the sensor, else the one of its device. `{sensor}` is
 the device name, else the entity name.
@@ -389,6 +390,30 @@ partition. That level is set once from its name and stays when it is renamed.
 - ACKNOWLEDGE on a topic acknowledges the alarms of that partition. Water,
   smoke and the other detectors belong to the main partition.
 
+### Languages
+
+House Alarm speaks English and German.
+
+| What | Language |
+|---|---|
+| Pushes, names of the entities | The one of Home Assistant, set in its system settings, for everybody |
+| Forms, states, messages, the card | The one in the profile of each user |
+
+Pushes and the card look up each text on its own: for `pt-BR` there, then in
+`pt`, then in English. So a push never fails for a text that is missing or
+wrong; the log names it. For the rest, Home Assistant goes straight to English.
+
+**Adding a language** takes one file and no code: copy `translations/en.json` in
+`custom_components/house_alarm` to the code of the language in Home Assistant,
+for example `fr.json`, and translate the texts in it. Names in curly brackets
+such as `{room}` stay as they are. The section `common` at the end has the texts
+of the pushes, and with `card_` in front those of the card. The file has to be
+valid JSON: with a broken one, Home Assistant does not load House Alarm at all.
+A test checks that, and that nothing is missing.
+
+The alarm texts tell people what to do in an emergency. Please have somebody
+check them whose language it is. A language nobody has checked is marked so here.
+
 ## Test mode
 
 Alarms in test mode do not use the siren, their pushes are marked as test and
@@ -418,7 +443,7 @@ To run House Alarm next to existing alarm automations for a while:
 ## Dashboard card
 
 House Alarm brings its own card. In a browser it loads by itself: edit a
-dashboard, **Add card → House Alarm**. It shows
+dashboard, **Add card → By card → House Alarm**. It shows
 
 - the status, who armed or disarmed it, and while a delay runs, the time left,
 - the open doors and windows,
@@ -474,8 +499,9 @@ alarm in any partition, its other entities show the main partition.
 
 Home Assistant forms entity IDs from the names in its own language when the
 entities are created: the smoke alarm is `binary_sensor.house_alarm_smoke_alarm`
-in English and `binary_sensor.house_alarm_rauchalarm` in German. This README
-names the English ones; yours are on the page of the device.
+in English and `binary_sensor.alarmanlage_rauchalarm` in German. This README,
+its examples included, names the English ones; yours are on the page of the
+device. They stay when the language, a name or House Alarm itself changes.
 
 ## Actions
 
@@ -496,7 +522,8 @@ names the English ones; yours are on the page of the device.
 | `house_alarm_unconfirmed` | `entity_id`, `sensor`, `room`, `mode`, `reason` (`open`, `unavailable`) |
 
 Every event and hook script also has `partition_id` (`main`, or a fixed key for
-a further partition) and `partition` (its name).
+a further partition) and `partition` (its name; the main partition has the one of
+the device).
 
 `mode` is `home`, `night`, `away` or `vacation` (break-in alarms only).
 `house_alarm_fault` also has the `reason` `missing`, see *When an entity is
@@ -651,7 +678,8 @@ lock, locking no longer arms and unlocking no longer disarms.
   its sensors are picked: pick smoke only. Smoke and carbon monoxide are two
   alarms on purpose.
 - One siren. One House Alarm per Home Assistant.
-- Push texts follow the language of Home Assistant, English or German.
+- Pushes are in one language for all phones, the one of Home Assistant. Where
+  House Alarm does not have it, they are in English.
 
 ## Troubleshooting
 

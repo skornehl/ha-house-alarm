@@ -38,8 +38,10 @@ def language(request: pytest.FixtureRequest, hass: HomeAssistant) -> None:
     hass.config.language = request.param
 
 
-def _example(readme: str, key: str) -> Any:
-    """Return the only example with this key."""
+def _example(hass: HomeAssistant, readme: str, key: str) -> Any:
+    """Return the only example with this key, with the entity ID of the panel put in."""
+    panel = "alarmanlage" if hass.config.language == "de" else "house_alarm"
+    readme = readme.replace("'alarm_control_panel.house_alarm'", f"'alarm_control_panel.{panel}'")
     blocks = re.findall(r"```yaml\n(.*?)```", readme, re.DOTALL)
     (example,) = (data for block in blocks if key in (data := yaml.safe_load(block)))
     return example
@@ -52,7 +54,7 @@ async def test_lights_never_go_on_when_gas_leaks(
     lights = async_mock_service(hass, "light", "turn_on")
     hass.states.async_set(GAS, "off")
     entry = await setup_alarm(hass, make_options(house, gas_sensors=[GAS]))
-    assert await async_setup_component(hass, "automation", _example(readme, "automation"))
+    assert await async_setup_component(hass, "automation", _example(hass, readme, "automation"))
     await hass.async_block_till_done()
     alarm = entry.runtime_data
 
@@ -80,7 +82,7 @@ async def test_lights_stay_off_at_a_test_alarm(
 ) -> None:
     lights = async_mock_service(hass, "light", "turn_on")
     entry = await setup_alarm(hass, make_options(house))
-    assert await async_setup_component(hass, "automation", _example(readme, "automation"))
+    assert await async_setup_component(hass, "automation", _example(hass, readme, "automation"))
     entry.runtime_data.test_alarm(Kind.WATER, None, False)
     await hass.async_block_till_done()
     assert lights == []
@@ -91,7 +93,7 @@ async def test_smoke_is_announced_until_the_alarm_is_over(
 ) -> None:
     announced = async_mock_service(hass, "tts", "speak")
     hass.states.async_set(SMOKE, "off")
-    assert await async_setup_component(hass, "script", _example(readme, "script"))
+    assert await async_setup_component(hass, "script", _example(hass, readme, "script"))
     entry = await setup_alarm(
         hass, make_options(house, smoke_sensors=[SMOKE], smoke_script="script.smoke_hook")
     )

@@ -448,3 +448,94 @@ async def test_no_second_try_with_the_tone_after_alarm_off(
     await hass.async_block_till_done()
     assert order == ["on with tone", "off"]
 
+
+async def test_a_new_alarm_cancels_a_try_to_turn_the_siren_off(
+    hass: HomeAssistant, house: dict[str, str], freezer: FrozenDateTimeFactory
+) -> None:
+    """The try that was due would turn off the siren of the new alarm."""
+    siren = _Siren(hass, failures=1)
+    entry = await setup_alarm(hass, _options(house))
+    entry.runtime_data.trigger()
+    await hass.async_block_till_done()
+    entry.runtime_data.acknowledge(None, None)
+    await hass.async_block_till_done()
+    assert siren.calls == ["on", "off"]
+    await later(hass, freezer, 3)
+    await set_state(hass, WATER, "on")
+    assert siren.calls == ["on", "off", "on"]
+    await later(hass, freezer, 15)
+    assert siren.calls == ["on", "off", "on"]
+    state = hass.states.get(SIREN)
+    assert state is not None and state.state == "on"
+
+
+async def test_a_new_alarm_while_the_siren_is_away(
+    hass: HomeAssistant, house: dict[str, str], freezer: FrozenDateTimeFactory
+) -> None:
+    """When it is back, it is not turned off: the new alarm needs it."""
+    siren = _Siren(hass)
+    entry = await setup_alarm(hass, _options(house))
+    entry.runtime_data.trigger()
+    await hass.async_block_till_done()
+    hass.states.async_set(SIREN, "unavailable", NO_DURATION)
+    entry.runtime_data.acknowledge(None, None)
+    await hass.async_block_till_done()
+    await set_state(hass, WATER, "on")
+    hass.states.async_set(SIREN, "on", NO_DURATION)
+    await hass.async_block_till_done()
+    assert siren.calls.count("off") == 1
+    await later(hass, freezer, 60)
+    assert siren.calls.count("off") == 1
+
+
+async def test_a_siren_that_never_says_off_does_not_fill_the_log(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """It is tried again for good, but warned about only now and then."""
+    siren = _Siren(hass, failures=10**6)
+    entry = await setup_alarm(hass, _options(house))
+    entry.runtime_data.trigger()
+    await hass.async_block_till_done()
+    entry.runtime_data.acknowledge(None, None)
+    await hass.async_block_till_done()
+    for _ in range(2 * 3600 // 300 + 3):
+        await later(hass, freezer, 300)
+    warnings = [r for r in caplog.records if "is still on, trying again" in r.getMessage()]
+    assert siren.calls.count("off") > 20
+    # The first ones, then one an hour.
+    levels = [r.levelname for r in warnings]
+    assert levels.count("WARNING") == 4 + 2
+    assert levels.count("DEBUG") > 10
+
+
+async def test_a_new_alarm_while_turning_the_siren_off(
+    hass: HomeAssistant, house: dict[str, str], freezer: FrozenDateTimeFactory
+) -> None:
+    """The answer of the slow call does not plan another try."""
+    siren = _Siren(hass)
+    gate = asyncio.Event()
+    calls: list[str] = []
+
+    async def slow_off(call: ServiceCall) -> None:
+        calls.append("off")
+        await gate.wait()
+
+    hass.services.async_register("siren", "turn_off", slow_off)
+    entry = await setup_alarm(hass, _options(house))
+    entry.runtime_data.trigger()
+    await hass.async_block_till_done()
+    entry.runtime_data.acknowledge(None, None)
+    for _ in range(5):
+        await asyncio.sleep(0)
+    hass.states.async_set(WATER, "on")
+    for _ in range(5):
+        await asyncio.sleep(0)
+    gate.set()
+    await hass.async_block_till_done()
+    await later(hass, freezer, 60)
+    assert calls == ["off"]
+    assert siren.calls == ["on", "on"]
+

@@ -63,6 +63,8 @@ _LOGGER = logging.getLogger(__name__)
 
 # Seconds between tries to turn off a siren that is still on; the last repeats.
 OFF_RETRIES = (10, 30, 60, 300)
+# After the first ones, warn about every so many tries only (an hour).
+OFF_WARN_EVERY = 12
 # A siren that does not answer: tried again once it is back.
 _AWAY = (STATE_UNAVAILABLE, STATE_UNKNOWN)
 
@@ -228,7 +230,9 @@ class Outputs:
         if volume is not None and SirenEntityFeature.VOLUME_SET in features:
             data[ATTR_VOLUME_LEVEL] = volume / 100
         self._cancel_siren_timer()
+        # A try to turn it off that is due would silence this alarm.
         self._owe_off(False)
+        self._cancel_off_retry()
         if SirenEntityFeature.DURATION in features:
             data[ATTR_DURATION] = duration
         else:
@@ -291,8 +295,11 @@ class Outputs:
 
     async def _async_siren_off(self, siren: str) -> None:
         self._cancel_off_retry()
+        if not self._still_owed():
+            # An alarm needs it again.
+            return
         await self._async_call("siren", "turn_off", {ATTR_ENTITY_ID: siren})
-        if not self.off_owed:
+        if not self._still_owed():
             return
         state = self.hass.states.get(siren)
         if state is None or state.state == STATE_OFF:
@@ -303,7 +310,15 @@ class Outputs:
             return
         delay = OFF_RETRIES[min(self._off_tries, len(OFF_RETRIES) - 1)]
         self._off_tries += 1
-        _LOGGER.warning("%s is still on, trying again in %s s", siren, delay)
+        # A siren that never says "off" (an assumed state) is tried for good,
+        # but warned about only now and then.
+        loud = self._off_tries <= len(OFF_RETRIES) or self._off_tries % OFF_WARN_EVERY == 0
+        _LOGGER.log(
+            logging.WARNING if loud else logging.DEBUG,
+            "%s is still on, trying again in %s s",
+            siren,
+            delay,
+        )
 
         @callback
         def again(_now: datetime) -> None:
@@ -324,6 +339,10 @@ class Outputs:
         if new.state not in _AWAY and (old is None or old.state in _AWAY):
             # Back, and not off.
             self._spawn(self._async_siren_off(new.entity_id))
+
+    def _still_owed(self) -> bool:
+        """Read anew: an alarm may need the siren again since the last look."""
+        return self.off_owed
 
     def _owe_off(self, owed: bool) -> None:
         if owed != self.off_owed:

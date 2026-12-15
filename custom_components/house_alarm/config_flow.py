@@ -67,7 +67,6 @@ from .const import (
     CONF_SENSORS,
     CONF_SENSOR_MODES,
     CONF_SIREN,
-    CONF_SIREN_TONE,
     CONF_WINDOW,
     DEFAULT_OPTIONS,
     DOMAIN,
@@ -85,6 +84,7 @@ from .settings import (
     CODE_SCHEMA,
     CONTACTS,
     GENERAL_SCHEMA,
+    GROUP_FIELDS,
     MQTT_SCHEMA,
     SENSORS_SCHEMA,
     alarms_schema,
@@ -94,10 +94,13 @@ from .settings import (
     check_placeholders,
     check_push,
     check_sensors,
+    check_siren,
     check_topic,
     entities_field,
     intrusion_sensors,
     number_field,
+    own_modes,
+    own_texts,
     phone_fields,
     pick_from,
     push_schema,
@@ -159,8 +162,7 @@ def _confirm_schema(intrusion: list[str]) -> vol.Schema:
     group = vol.Schema(
         {
             vol.Optional(CONF_SENSORS, default=[]): pick_from(intrusion),
-            vol.Required(CONF_COUNT, default=2): number_field(10, "", 2),
-            vol.Required(CONF_WINDOW, default=60): number_field(3600, "s", 1),
+            **GROUP_FIELDS,
         }
     )
     return vol.Schema({vol.Required(key): section(group) for key in GROUP_KEYS})
@@ -227,9 +229,9 @@ class HouseAlarmConfigFlow(ConfigFlow, domain=DOMAIN):
         """Ask for the lock, the persons and the doors and windows."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            errors = check_sensors(user_input)
+            options = {**DEFAULT_OPTIONS, **to_options(self.hass, user_input)}
+            errors = check_sensors(self.hass, options)
             if not errors:
-                options = {**DEFAULT_OPTIONS, **to_options(self.hass, user_input)}
                 return self.async_create_entry(title=TITLE, data={}, options=options)
         return self.async_show_form(
             step_id="user",
@@ -242,21 +244,21 @@ class HouseAlarmConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Change what the setup asked for; the other options stay."""
         entry = self._get_reconfigure_entry()
-        shown = to_form(self.hass, entry.options)
         elsewhere = sensors_elsewhere(self.hass, entry, MAIN)
+        options = {**entry.options, **to_options(self.hass, user_input or {})}
         errors: dict[str, str] = {}
         if user_input is not None:
-            errors = check_sensors({**shown, **user_input}, elsewhere)
+            errors = check_sensors(self.hass, options, elsewhere)
             if not errors:
-                options = {**entry.options, **to_options(self.hass, user_input)}
                 return self.async_update_and_abort(
                     entry, options=without_removed_sensors(options)
                 )
+        shown = user_input or to_form(self.hass, entry.options)
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=self.add_suggested_values_to_schema(USER_SCHEMA, user_input or shown),
+            data_schema=self.add_suggested_values_to_schema(USER_SCHEMA, shown),
             errors=errors,
-            description_placeholders=taken_names(self.hass, user_input, elsewhere),
+            description_placeholders=taken_names(self.hass, options, elsewhere),
         )
 
 
@@ -291,12 +293,11 @@ class _SettingsFlow[ContextT: FlowContext, ResultT: FlowResult[Any, Any], Handle
             if (entity_id := resolve(registry, stored))
         }
         if user_input is not None:
-            changed: dict[str, list[str]] = {}
-            for entity_id, (stored, role) in sensors.items():
-                counts = [m for m, key in NOT_ARMED.items() if entity_id not in user_input[key]]
-                if frozenset(counts) != ROLE_MODES[role]:
-                    changed[stored] = [mode.value for mode in counts]
-            options[CONF_SENSOR_MODES] = changed
+            counts = {
+                stored: [m.value for m, key in NOT_ARMED.items() if entity_id not in user_input[key]]
+                for entity_id, (stored, _) in sensors.items()
+            }
+            options[CONF_SENSOR_MODES] = own_modes(options, counts)
             return self._finish(options)
         schema = vol.Schema(
             {
@@ -326,17 +327,17 @@ class _SettingsFlow[ContextT: FlowContext, ResultT: FlowResult[Any, Any], Handle
         errors: dict[str, str] = {}
         suggested: dict[str, Any] = {}
         if user_input is not None:
-            groups = [group for group in user_input.values() if group[CONF_SENSORS]]
-            errors = check_groups(registry, groups)
+            options[CONF_CONFIRM_GROUPS] = [
+                {
+                    CONF_SENSORS: stored_ids(registry, group[CONF_SENSORS]),
+                    CONF_COUNT: int(group[CONF_COUNT]),
+                    CONF_WINDOW: int(group[CONF_WINDOW]),
+                }
+                for group in user_input.values()
+                if group[CONF_SENSORS]
+            ]
+            errors = check_groups(self.hass, options)
             if not errors:
-                options[CONF_CONFIRM_GROUPS] = [
-                    {
-                        CONF_SENSORS: stored_ids(registry, group[CONF_SENSORS]),
-                        CONF_COUNT: int(group[CONF_COUNT]),
-                        CONF_WINDOW: int(group[CONF_WINDOW]),
-                    }
-                    for group in groups
-                ]
                 return self._finish(options)
             suggested = user_input
         else:
@@ -367,7 +368,7 @@ class _SettingsFlow[ContextT: FlowContext, ResultT: FlowResult[Any, Any], Handle
     ) -> ResultT:
         errors: dict[str, str] = {}
         if user_input is not None:
-            errors = check(user_input) if check else {}
+            errors = check(self._changed(schema, user_input)) if check else {}
             if not errors:
                 return self._save(schema, user_input)
             suggested: Mapping[str, Any] = user_input
@@ -380,15 +381,17 @@ class _SettingsFlow[ContextT: FlowContext, ResultT: FlowResult[Any, Any], Handle
             description_placeholders=placeholders,
         )
 
-    def _save(self, schema: vol.Schema, user_input: Mapping[str, Any]) -> ResultT:
+    def _changed(self, schema: vol.Schema, user_input: Mapping[str, Any]) -> dict[str, Any]:
         """Replace the options of this step; a field left empty is removed."""
         options = {
             key: value
             for key, value in self._settings.items()
             if key not in {str(field) for field in schema.schema}
         }
-        options |= to_options(self.hass, user_input)
-        return self._finish(without_removed_sensors(options))
+        return options | to_options(self.hass, user_input)
+
+    def _save(self, schema: vol.Schema, user_input: Mapping[str, Any]) -> ResultT:
+        return self._finish(without_removed_sensors(self._changed(schema, user_input)))
 
 
 class HouseAlarmOptionsFlow(
@@ -438,8 +441,8 @@ class HouseAlarmOptionsFlow(
             "sensors",
             SENSORS_SCHEMA,
             user_input,
-            lambda picked: check_sensors(picked, elsewhere),
-            placeholders=taken_names(self.hass, user_input, elsewhere),
+            lambda options: check_sensors(self.hass, options, elsewhere),
+            placeholders=taken_names(self.hass, to_options(self.hass, user_input or {}), elsewhere),
         )
 
     async def async_step_alarms(
@@ -461,12 +464,10 @@ class HouseAlarmOptionsFlow(
         """Siren, tone, durations and a script per kind."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            tones = siren_tones(self.hass, user_input.get(CONF_SIREN))
-            tone = user_input.get(CONF_SIREN_TONE)
-            if tone and tones is not None and tone not in [t["value"] for t in tones]:
-                errors = {CONF_SIREN_TONE: "unknown_tone"}
-            else:
-                return self._save(siren_schema(self._kinds(), []), user_input)
+            schema = siren_schema(self._kinds(), [])
+            errors = check_siren(self.hass, self._changed(schema, user_input))
+            if not errors:
+                return self._save(schema, user_input)
             siren = user_input.get(CONF_SIREN)
             suggested: Mapping[str, Any] = user_input
         else:
@@ -484,11 +485,7 @@ class HouseAlarmOptionsFlow(
     ) -> ConfigFlowResult:
         """The alarm texts; a text left as it is follows the built-in one."""
         if user_input is not None:
-            user_input = {
-                key: value
-                for key, value in user_input.items()
-                if value.strip() and value != text(self.hass, key)
-            }
+            user_input = own_texts(self.hass, user_input)
         # Shown as they are in the description.
         placeholders = {key: f"{{{key}}}" for key in PLACEHOLDERS}
         schema = texts_schema(self._kinds())
@@ -629,7 +626,7 @@ class PartitionFlow(
             return {CONF_NAME: "name_taken"}
         if not intrusion_sensors(user_input):
             return {"base": "no_sensors"}
-        return check_sensors(user_input, self._elsewhere())
+        return check_sensors(self.hass, user_input, self._elsewhere())
 
     def _elsewhere(self) -> set[str]:
         return sensors_elsewhere(self.hass, self._get_entry(), self._own_key or "")

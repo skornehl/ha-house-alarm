@@ -9,8 +9,10 @@ entity ID can be handed in.
 """
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Set as AbstractSet
+from collections.abc import Callable, Collection, Iterable, Mapping, Set as AbstractSet
+from dataclasses import dataclass
 from datetime import time
+from functools import cache
 from typing import Any
 
 import voluptuous as vol
@@ -75,9 +77,11 @@ from .const import (
     CONF_STRICT_UNLOCK,
     CONF_TEST_MODE_DURATION,
     CONF_WATER_SENSORS,
+    CONF_WINDOW,
     DEFAULT_OPTIONS,
     ENDS,
     HAZARDS,
+    MAX_CONFIRM_GROUPS,
     MAX_DURATIONS,
     RECIPIENTS,
     ROLE_OPTIONS,
@@ -86,7 +90,7 @@ from .const import (
     SIREN_DURATIONS,
     TEXT_KEYS,
 )
-from .engine import MAIN, ROLE_KIND, EndPolicy, Kind, Role
+from .engine import MAIN, ROLE_KIND, ROLE_MODES, EndPolicy, Kind, Mode, Role
 from .helpers import describe, kinds, option, resolve, stored_id, stored_ids
 from .texts import PLACEHOLDERS, plain_placeholders, text
 
@@ -229,19 +233,25 @@ def alarms_schema(used: list[Kind], intrusion: list[str]) -> vol.Schema:
     return vol.Schema(fields)
 
 
-def check_groups(
-    registry: er.EntityRegistry, groups: list[dict[str, Any]]
-) -> dict[str, str]:
+# So many devices have to detect within so many seconds.
+GROUP_FIELDS: dict[vol.Marker, Any] = {
+    vol.Required(CONF_COUNT, default=2): number_field(10, "", 2),
+    vol.Required(CONF_WINDOW, default=60): number_field(3600, "s", 1),
+}
+
+
+def check_groups(hass: HomeAssistant, options: Mapping[str, Any]) -> dict[str, str]:
     """A sensor is in one group only, and a group has enough devices."""
+    registry = er.async_get(hass)
     seen: set[str] = set()
-    for group in groups:
+    for group in options.get(CONF_CONFIRM_GROUPS, []):
         picked = set(group[CONF_SENSORS])
         if picked & seen:
             return {"base": "confirm_duplicate"}
         seen |= picked
         devices = {
-            (entry := registry.async_get(entity_id)) and entry.device_id or entity_id
-            for entity_id in picked
+            (entry := registry.async_get(stored)) and entry.device_id or stored
+            for stored in picked
         }
         if len(devices) < group[CONF_COUNT]:
             return {"base": "confirm_too_few"}
@@ -301,6 +311,8 @@ MQTT_SCHEMA = vol.Schema(
         vol.Required(CONF_MQTT_TOPIC): TextSelector(),
     }
 )
+
+
 def check_topic(value: str, *, level: bool = False) -> bool:
     """Return whether a topic (or one level of it) can be published to."""
     parts = value.split("/")
@@ -313,8 +325,9 @@ def check_topic(value: str, *, level: bool = False) -> bool:
     )
 
 
-def check_mqtt(user_input: Mapping[str, Any]) -> dict[str, str]:
-    if not check_topic(user_input[CONF_MQTT_TOPIC]):
+def check_mqtt(options: Mapping[str, Any]) -> dict[str, str]:
+    """The topic can be published to."""
+    if not check_topic(option(options, CONF_MQTT_TOPIC)):
         return {CONF_MQTT_TOPIC: "invalid_topic"}
     return {}
 
@@ -353,39 +366,58 @@ def siren_tones(hass: HomeAssistant, siren: str | None) -> list[SelectOptionDict
     return None
 
 
-def sensors_elsewhere(hass: HomeAssistant, entry: ConfigEntry, partition: str) -> set[str]:
-    """Return the entity IDs of the sensors in all other partitions."""
+def check_siren(hass: HomeAssistant, options: Mapping[str, Any]) -> dict[str, str]:
+    """The siren knows its tone, if it says which ones it has."""
+    siren = options.get(CONF_SIREN)
+    tones = siren_tones(hass, siren and resolve(er.async_get(hass), siren))
+    tone = options.get(CONF_SIREN_TONE)
+    if tone and tones is not None and tone not in [known["value"] for known in tones]:
+        return {CONF_SIREN_TONE: "unknown_tone"}
+    return {}
+
+
+def _picked_sensors(hass: HomeAssistant, options: Mapping[str, Any]) -> list[str]:
+    """Return the sensors of every role, each by the same reference everywhere.
+
+    One that was stored by its entity ID may have a registry ID by now.
+    """
     registry = er.async_get(hass)
+    return [
+        stored_id(registry, stored)
+        for key in ROLE_OPTIONS.values()
+        for stored in options.get(key) or ()
+    ]
+
+
+def sensors_elsewhere(hass: HomeAssistant, entry: ConfigEntry, partition: str) -> set[str]:
+    """Return the sensors in all other partitions."""
     settings = {MAIN: entry.options, **{key: s.data for key, s in entry.subentries.items()}}
     return {
-        entity_id
+        stored
         for key, options in settings.items()
         if key != partition
-        for role in ROLE_OPTIONS.values()
-        for stored in options.get(role, ())
-        if (entity_id := resolve(registry, stored))
+        for stored in _picked_sensors(hass, options)
     }
 
 
 def taken_names(
-    hass: HomeAssistant, user_input: Mapping[str, Any] | None, elsewhere: AbstractSet[str]
+    hass: HomeAssistant, options: Mapping[str, Any] | None, elsewhere: AbstractSet[str]
 ) -> dict[str, str]:
     """Name the picked sensors of other partitions, for the error text."""
-    picked = {s for key in ROLE_OPTIONS.values() for s in (user_input or {}).get(key, ())}
-    return {"taken": ", ".join(sorted(describe(hass, s).name for s in picked & elsewhere))}
+    registry = er.async_get(hass)
+    taken = elsewhere & set(_picked_sensors(hass, options or {}))
+    names = (describe(hass, resolve(registry, stored) or stored).name for stored in taken)
+    return {"taken": ", ".join(sorted(names))}
 
 
 def check_sensors(
-    user_input: Mapping[str, Any], elsewhere: AbstractSet[str] = frozenset()
+    hass: HomeAssistant, options: Mapping[str, Any], elsewhere: AbstractSet[str] = frozenset()
 ) -> dict[str, str]:
     """Every sensor may have one role in one partition only."""
-    seen: set[str] = set()
-    for key in ROLE_OPTIONS.values():
-        for entity_id in user_input.get(key, []):
-            if entity_id in seen:
-                return {"base": "duplicate_sensor"}
-            seen.add(entity_id)
-    if seen & elsewhere:
+    picked = _picked_sensors(hass, options)
+    if len(set(picked)) < len(picked):
+        return {"base": "duplicate_sensor"}
+    if not elsewhere.isdisjoint(picked):
         return {"base": "sensor_elsewhere"}
     return {}
 
@@ -409,9 +441,9 @@ def to_options(hass: HomeAssistant, user_input: Mapping[str, Any]) -> dict[str, 
     return options
 
 
-def check_general(user_input: Mapping[str, Any]) -> dict[str, str]:
+def check_general(options: Mapping[str, Any]) -> dict[str, str]:
     """The home window needs both times, and they have to differ."""
-    start, end = (user_input.get(key) for key in HOME_WINDOW)
+    start, end = (options.get(key) for key in HOME_WINDOW)
     if not start and not end:
         return {}
     if not start or not end:
@@ -421,11 +453,11 @@ def check_general(user_input: Mapping[str, Any]) -> dict[str, str]:
     return {}
 
 
-def check_push(user_input: Mapping[str, Any]) -> dict[str, str]:
+def check_push(options: Mapping[str, Any]) -> dict[str, str]:
     """Only recipients of a kind can acknowledge it (they get the button)."""
     for kind in Kind:
-        if not set(user_input.get(ACKNOWLEDGERS[kind], [])) <= set(
-            user_input.get(RECIPIENTS[kind], [])
+        if not set(options.get(ACKNOWLEDGERS[kind], [])) <= set(
+            options.get(RECIPIENTS[kind], [])
         ):
             return {"base": "acknowledger_not_recipient"}
     return {}
@@ -451,10 +483,256 @@ def to_form(hass: HomeAssistant, options: Mapping[str, Any]) -> dict[str, Any]:
 
 
 
-def check_placeholders(user_input: Mapping[str, Any]) -> dict[str, str]:
+def own_texts(hass: HomeAssistant, texts: Mapping[str, str]) -> dict[str, str]:
+    """Return the changed texts; one left as it is follows the built-in one."""
+    return {key: value for key, value in texts.items() if value.strip() and value != text(hass, key)}
+
+
+def check_placeholders(options: Mapping[str, Any]) -> dict[str, str]:
     """Only the known names, each alone in curly brackets."""
     return {
         key: "unknown_placeholder"
-        for key, value in user_input.items()
-        if (found := plain_placeholders(value)) is None or not found <= set(PLACEHOLDERS)
+        for key in text_options(Kind)
+        if key in options
+        and ((found := plain_placeholders(options[key])) is None or not found <= set(PLACEHOLDERS))
     }
+
+
+def own_modes(
+    options: Mapping[str, Any], counts: Mapping[str, Collection[str]]
+) -> dict[str, list[str]]:
+    """Return the modes to store: only what differs from the role of a sensor.
+
+    So one that is added later counts as usual.
+    """
+    return {
+        stored: [mode.value for mode in Mode if mode.value in counts[stored]]
+        for stored, role in intrusion_sensors(options).items()
+        if stored in counts and {Mode(mode) for mode in counts[stored]} != ROLE_MODES[role]
+    }
+
+
+# The page: every setting by its name, instead of one step after the other.
+
+
+class _Modes:
+    """The modes of single sensors: ``{sensor: [mode, ...]}``, only what differs."""
+
+    schema = vol.Schema({str: [vol.In([mode.value for mode in Mode])]})
+
+    def __call__(self, data: Any) -> dict[str, list[str]]:
+        result: dict[str, list[str]] = self.schema(data)
+        return result
+
+
+class _Groups:
+    """The confirmation groups: ``[{"sensors": [...], "count": 2, "window": 60}]``."""
+
+    schema = vol.Schema(
+        vol.All(
+            [{vol.Required(CONF_SENSORS): [str], **GROUP_FIELDS}], vol.Length(max=MAX_CONFIRM_GROUPS)
+        )
+    )
+
+    def __call__(self, data: Any) -> list[dict[str, Any]]:
+        return [
+            {**group, CONF_COUNT: int(group[CONF_COUNT]), CONF_WINDOW: int(group[CONF_WINDOW])}
+            for group in self.schema(data)
+        ]
+
+
+@dataclass(frozen=True, slots=True)
+class Setting:
+    """One setting of the page."""
+
+    # The step of the dialog: what is in one is checked together.
+    step: str
+    validator: Any
+    # What an option that is not stored means. None: nothing is picked.
+    default: Any
+    # Nothing can be picked: the option is removed then.
+    optional: bool
+
+
+@cache
+def page_settings() -> dict[str, Setting]:
+    """Return every setting of the page, for every kind of alarm.
+
+    The same as in the dialog, except the modes and the confirmation groups: they
+    are shown as they are stored.
+    """
+    every = list(Kind)
+    steps = {
+        "general": GENERAL_SCHEMA,
+        "sensors": SENSORS_SCHEMA,
+        "modes": vol.Schema({vol.Optional(CONF_SENSOR_MODES, default={}): _Modes()}),
+        "confirm": vol.Schema({vol.Optional(CONF_CONFIRM_GROUPS, default=[]): _Groups()}),
+        "alarms": alarms_schema(every, []),
+        "push": push_schema(every),
+        "siren": siren_schema(every, []),
+        "texts": texts_schema(every),
+        "code": CODE_SCHEMA,
+        "broker": MQTT_SCHEMA,
+    }
+    result = {}
+    for step, schema in steps.items():
+        for marker, validator in schema.schema.items():
+            has_default = not isinstance(marker.default, vol.Undefined)
+            result[str(marker)] = Setting(
+                step,
+                validator,
+                DEFAULT_OPTIONS.get(str(marker), marker.default() if has_default else None),
+                isinstance(marker, vol.Optional) and not has_default,
+            )
+    return result
+
+
+def shown_settings(options: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the settings as they are stored, nothing else: no code, no hash."""
+    return {key: options.get(key, setting.default) for key, setting in page_settings().items()}
+
+
+def stored_references(settings: Mapping[str, Any]) -> set[str]:
+    """Return every entity in the settings as it is stored."""
+    return {
+        *(settings[key] for key in SINGLE_ENTITY if settings[key]),
+        *(stored for key in ENTITY_LISTS for stored in settings[key]),
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class SettingsError:
+    """Why changes are not stored: the keys of the dialog's error texts."""
+
+    step: str
+    # None: several settings do not go together.
+    setting: str | None
+    error: str
+    placeholders: Mapping[str, str] | None = None
+
+
+def with_changes(
+    hass: HomeAssistant, entry: ConfigEntry, changes: Mapping[str, Any]
+) -> tuple[dict[str, Any], list[SettingsError]]:
+    """Return the options with some settings changed (None: removed), or what is wrong.
+
+    Only what is different is touched, and only steps with a change are checked:
+    something old that nobody touches must not be in the way.
+    """
+    before = shown_settings(entry.options)
+    settings = page_settings()
+    options = dict(entry.options)
+    errors: list[SettingsError] = []
+    values: dict[str, Any] = {}
+    for key, value in changes.items():
+        if (setting := settings.get(key)) is None:
+            errors.append(SettingsError("", key, "unknown_setting"))
+        elif value == before[key]:
+            continue
+        elif value is None and setting.optional:
+            values[key] = None
+        else:
+            try:
+                values[key] = _valid(hass, key, value, setting.validator, before)
+            except (vol.Invalid, TypeError, ValueError):
+                errors.append(SettingsError(setting.step, key, "invalid_value"))
+    if errors:
+        return options, errors
+    texts = {key: values.pop(key) or "" for key in text_options(Kind) if key in values}
+    values |= {key: own_texts(hass, {key: value}).get(key) for key, value in texts.items()}
+    changed = set()
+    # The modes last: which ones differ depends on the role of the sensor.
+    for key in sorted(values, key=CONF_SENSOR_MODES.__eq__):
+        value = values[key]
+        if key == CONF_SENSOR_MODES:
+            value = own_modes(options, value)
+        if value == before[key]:
+            continue
+        changed.add(key)
+        if value is None:
+            del options[key]
+        else:
+            options[key] = value
+    if not changed:
+        return options, []
+    errors = _wrong_sensors(options, values)
+    elsewhere = sensors_elsewhere(hass, entry, MAIN)
+    checks: dict[str, Callable[[], dict[str, str]]] = {
+        "general": lambda: check_general(options),
+        "sensors": lambda: check_sensors(hass, options, elsewhere),
+        "confirm": lambda: check_groups(hass, options),
+        "push": lambda: check_push(options),
+        "siren": lambda: check_siren(hass, options),
+        "texts": lambda: check_placeholders(options),
+        "broker": lambda: check_mqtt(options),
+    }
+    touched = {settings[key].step for key in changed}
+    for step in [step for step in checks if step in touched]:
+        for found, error in checks[step]().items():
+            names = taken_names(hass, options, elsewhere) if error == "sensor_elsewhere" else None
+            errors.append(SettingsError(step, None if found == "base" else found, error, names))
+    return without_removed_sensors(options), errors
+
+
+def _wrong_sensors(
+    options: Mapping[str, Any], values: Mapping[str, Any]
+) -> list[SettingsError]:
+    """Modes, groups and outages are for doors, windows and motion sensors only."""
+    picked = intrusion_sensors(options).keys()
+    named = {
+        CONF_SENSOR_MODES: set(values.get(CONF_SENSOR_MODES, ())),
+        CONF_OUTAGE_ALARM: set(values.get(CONF_OUTAGE_ALARM, ())),
+        CONF_CONFIRM_GROUPS: {
+            stored for group in values.get(CONF_CONFIRM_GROUPS, ()) for stored in group[CONF_SENSORS]
+        },
+    }
+    return [
+        SettingsError(page_settings()[key].step, key, "invalid_value")
+        for key, sensors in named.items()
+        if not sensors <= picked
+    ]
+
+
+def _valid(
+    hass: HomeAssistant, key: str, value: Any, validator: Any, before: Mapping[str, Any]
+) -> Any:
+    """Return a setting as it is stored; raises if it cannot be.
+
+    An entity that is missing in Home Assistant stays as it is stored: somebody
+    who adds a window must not lose another one that is only late. And one that
+    has a registry ID by now keeps its entity ID, which its modes and its state
+    are stored with.
+    """
+    registry = er.async_get(hass)
+    sensors = {stored for role in ROLE_OPTIONS.values() for stored in before[role]}
+
+    def reference(
+        stored: str, known: Collection[str] = sensors, check: Callable[[str], Any] | None = None
+    ) -> str:
+        entity_id = resolve(registry, stored)
+        if entity_id is None and stored not in known:
+            raise vol.Invalid("Not in Home Assistant")
+        if entity_id is not None and check is not None:
+            check(entity_id)
+        return stored if stored in known else stored_id(registry, stored)
+
+    if key in SINGLE_ENTITY:
+        return reference(value, [before[key]], validator)
+    if key in ENTITY_LISTS:
+        if not isinstance(value, list):
+            raise vol.Invalid("Not a list")
+        known = before[key] if key in (CONF_PERSONS, CONF_PRESENCE_SOURCES) else sensors
+        return [
+            reference(stored, known, lambda entity_id: validator([entity_id])) for stored in value
+        ]
+    value = validator(value)
+    if key == CONF_SENSOR_MODES:
+        return {reference(stored): modes for stored, modes in value.items()}
+    if key == CONF_CONFIRM_GROUPS:
+        return [
+            {**group, CONF_SENSORS: [reference(stored) for stored in group[CONF_SENSORS]]}
+            for group in value
+        ]
+    if key == CONF_MQTT_TOPIC:
+        return value.strip()
+    return to_options(hass, {key: value})[key]

@@ -78,6 +78,7 @@ from .conftest import (
     WINDOW_A,
     WINDOW_B,
     TestPhone,
+    entity,
     make_options,
     make_partition,
     make_user,
@@ -147,7 +148,12 @@ def _his(house: dict[str, str], phone: TestPhone) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize(
-    "command", [{"type": "get"}, {"type": "save", "revision": "x", "changes": {CONF_FAULT_DELAY: 9}}]
+    "command",
+    [
+        {"type": "get"},
+        {"type": "save", "revision": "x", "changes": {CONF_FAULT_DELAY: 9}},
+        {"type": "texts", "language": "en"},
+    ],
 )
 async def test_only_administrators(
     hass: HomeAssistant,
@@ -171,7 +177,7 @@ async def test_every_command_of_the_page_is_for_administrators(
     """The test above has to know them all."""
     await setup_alarm(hass, make_options(house))
     ours = {name for name in hass.data["websocket_api"] if name.startswith(f"{DOMAIN}/settings/")}
-    assert ours == {f"{DOMAIN}/settings/get", f"{DOMAIN}/settings/save"}
+    assert ours == {f"{DOMAIN}/settings/{name}" for name in ("get", "save", "texts")}
 
 
 async def test_without_house_alarm(hass: HomeAssistant, page: Page) -> None:
@@ -217,8 +223,13 @@ async def test_what_the_page_gets(
 
     entities = seen["entities"]
     assert entities[house[LOCK]] == {
-        "entity_id": LOCK, "name": "Front door lock", "room": "Hall", "missing": False,
+        "entity_id": LOCK,
+        "name": "Front door lock",
+        "room": "Hall",
+        "device_class": None,
+        "missing": False,
     }
+    assert entities[MOTION]["device_class"] == "motion"
     # Only a name, whatever is in it.
     assert entities[SIREN]["name"] == "<b>Siren</b>"
     assert [entities[key]["missing"] for key in ("binary_sensor.test_late", "0" * 32)] == [True] * 2
@@ -232,6 +243,7 @@ async def test_what_the_page_gets(
             "entity_id": "binary_sensor.test_new",
             "name": "Attic",
             "room": None,
+            "device_class": "smoke",
             "role": CONF_SMOKE_SENSORS,
         }
     ]
@@ -243,6 +255,14 @@ async def test_what_the_page_gets(
     ]
     assert seen["title"] == "House Alarm"
     assert seen["texts"]["water_title"] == "🌊 Water detected: {room}"
+    assert seen["controls"] == {
+        "panel": entity(hass, "alarm_control_panel", "panel"),
+        "status": entity(hass, "sensor", "status"),
+        "alarm": entity(hass, "binary_sensor", "alarm"),
+        "test_mode": entity(hass, "switch", "test_mode"),
+        "siren_home": entity(hass, "switch", "siren_home"),
+        "siren_away": entity(hass, "switch", "siren_away"),
+    }
 
 
 async def test_available_sensors_follow_the_registry(
@@ -261,13 +281,24 @@ async def test_available_sensors_follow_the_registry(
         )
         registry.async_update_entity(made.entity_id, **changes)
         hass.states.async_set(made.entity_id, "off", {"device_class": "window"})
+    # What the user says it is counts, also while it does not answer.
+    changed = registry.async_get("binary_sensor.test_fine")
+    assert changed is not None
+    registry.async_update_entity(changed.entity_id, device_class="door")
+    hass.states.async_set(changed.entity_id, "unavailable")
     own = registry.async_get_or_create("binary_sensor", DOMAIN, "own", suggested_object_id="own")
     hass.states.async_set(own.entity_id, "off", {"device_class": "smoke"})
     await setup_alarm(hass, make_options(house))
     available = (await page.open())["available"]
     assert [item["entity_id"] for item in available] == ["binary_sensor.test_fine"]
     assert available[0]["id"] == registry.async_get("binary_sensor.test_fine").id  # type: ignore[union-attr]
-    assert available[0]["role"] == CONF_PERIMETER_SENSORS
+    assert (available[0]["role"], available[0]["device_class"]) == (CONF_PERIMETER_SENSORS, "door")
+
+
+async def test_texts_of_the_page(hass: HomeAssistant, house: dict[str, str], page: Page) -> None:
+    await setup_alarm(hass, make_options(house))
+    answer = await page.ask("texts", language="de")
+    assert answer["result"]["text"]["tab_sensors"] == "Melder"
 
 
 async def test_limits_come_from_the_rules(
@@ -297,9 +328,14 @@ async def test_the_settings_are_there_while_it_is_not_loaded(
     hass: HomeAssistant, house: dict[str, str], page: Page
 ) -> None:
     entry = await setup_alarm(hass, make_options(house, **{CONF_WATER_SENSORS: ["0" * 32]}))
+    devices = dr.async_get(hass)
+    (device,) = dr.async_entries_for_config_entry(devices, entry.entry_id)
+    devices.async_update_device(device.id, name_by_user="Test Villa")
+    assert (await page.open())["title"] == "Test Villa"
     assert await hass.config_entries.async_unload(entry.entry_id)
+    # The same name while it loads again after saving.
     seen = await page.open()
-    assert seen["title"] == entry.title
+    assert seen["title"] == "Test Villa"
     assert seen["entities"]["0" * 32]["name"] == "0" * 32
     assert (await page.save({CONF_FAULT_DELAY: 7}))["changed"] == [CONF_FAULT_DELAY]
     assert entry.state is ConfigEntryState.NOT_LOADED

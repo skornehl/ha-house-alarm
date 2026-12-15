@@ -1,7 +1,7 @@
 {
   "domain": "house_alarm",
   "name": "House Alarm",
-  "after_dependencies": ["frontend", "http", "lovelace", "mqtt"],
+  "after_dependencies": ["frontend", "http", "lovelace", "mqtt", "panel_custom"],
   "codeowners": ["@skornehl"],
   "config_flow": true,
   "documentation": "https://github.com/skornehl/ha-house-alarm",

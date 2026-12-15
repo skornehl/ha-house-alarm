@@ -3,13 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 import hashlib
-import html
-import json
 from pathlib import Path
-import re
-import shutil
-import subprocess
-import tempfile
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -25,6 +19,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
+from .browser import BROWSER, run
 from .conftest import (
     GATE,
     LOCK,
@@ -57,7 +52,7 @@ async def test_served_and_loaded_everywhere(
     hass: HomeAssistant, house: dict[str, str], mock_frontend: MagicMock
 ) -> None:
     await setup_alarm(hass, make_options(house))
-    (config,) = mock_frontend.async_register_static_paths.await_args.args[0]
+    (config,) = mock_frontend.async_register_static_paths.await_args_list[0].args[0]
     assert (config.url_path, Path(config.path), config.cache_headers) == (CARD_URL, CARD_FILE, False)
     hass.data[DATA_EXTRA_MODULE_URL].add.assert_called_once_with(f"{CARD_URL}?v={CARD_VERSION}")
 
@@ -171,44 +166,10 @@ async def test_countdown_on_the_panel(
     assert round((ends - dt_util.utcnow()).total_seconds()) == 30
 
 
-def _browser() -> str | None:
-    return next(
-        (path for name in ("chromium", "google-chrome", "chromium-browser") if (path := shutil.which(name))),
-        None,
-    )
-
-
-@pytest.mark.skipif(_browser() is None, reason="needs Chromium or Chrome")
+@pytest.mark.skipif(BROWSER is None, reason="needs Chromium or Chrome")
 def test_the_card_in_a_browser() -> None:
     """The tests in tests/card, in a real browser without Home Assistant."""
-    browser = _browser()
-    assert browser is not None
-    # A snap of Chromium cannot write to /tmp.
-    home = Path.home() / ".cache"
-    home.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=home) as profile:
-        dom = subprocess.run(
-            [
-                browser,
-                "--headless=new",
-                "--disable-gpu",
-                "--no-sandbox",
-                "--no-first-run",
-                f"--user-data-dir={profile}",
-                "--allow-file-access-from-files",
-                # The page waits 30 s for a forgotten code, in virtual time.
-                "--virtual-time-budget=60000",
-                "--dump-dom",
-                TEST_PAGE.as_uri(),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=120,
-            check=True,
-        ).stdout
-    found = re.search(r'<pre id="result">(.*?)</pre>', dom, re.DOTALL)
-    assert found is not None, dom[:500]
-    results = json.loads(html.unescape(found.group(1)))
+    results = run(TEST_PAGE)
     failed = [f"{r['name']}: {r['detail']}" for r in results if not r["ok"]]
     assert not failed
     assert len(results) >= 30

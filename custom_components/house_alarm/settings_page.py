@@ -1,4 +1,4 @@
-"""The settings page: what it reads and how it stores changes.
+"""The settings page: served from www/, what it reads and how it stores changes.
 
 Only for administrators. It works on the config entry, so it also answers while
 House Alarm reloads. Neither codes nor their hashes ever leave Home Assistant
@@ -6,6 +6,8 @@ here: the page gets the settings that are on it and nothing else.
 
 The page sends what was changed, and which state it has seen. If somebody else
 changed something in the meantime, nothing is stored and the page has to say so.
+
+Nothing links to the page yet.
 """
 from __future__ import annotations
 
@@ -13,15 +15,22 @@ from collections.abc import Iterable, Mapping
 import hashlib
 import json
 import logging
+from pathlib import Path
 from typing import Any
 
 import voluptuous as vol
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
+from homeassistant.components.http import StaticPathConfig
+from homeassistant.components.panel_custom import async_register_panel
 from homeassistant.components.websocket_api import async_register_command
 from homeassistant.components.websocket_api.connection import ActiveConnection
 from homeassistant.components.websocket_api.const import ERR_NOT_FOUND
-from homeassistant.components.websocket_api.decorators import require_admin, websocket_command
+from homeassistant.components.websocket_api.decorators import (
+    async_response,
+    require_admin,
+    websocket_command,
+)
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -37,8 +46,8 @@ from .const import (
     ROLE_OPTIONS,
     SUBENTRY_PARTITION,
 )
-from .engine import MAIN, ROLE_MODES, Kind, Mode, Role
-from .helpers import describe, option, resolve, stored_id
+from .engine import ROLE_MODES, Kind, Mode, Role
+from .helpers import describe, house_name, option, resolve, stored_id
 from .push import MOBILE_APP, phones
 from .settings import (
     GROUP_FIELDS,
@@ -48,13 +57,29 @@ from .settings import (
     text_options,
     with_changes,
 )
-from .texts import text
+from .texts import read_page_texts, text
 from .users import users
 
 _LOGGER = logging.getLogger(__name__)
 
 # Somebody else changed the settings since the page read them.
 ERR_CHANGED = "changed"
+
+# Change it with every change of the page, see CARD_VERSION in frontend.py. A test
+# compares it with the file.
+PAGE_VERSION = "1"
+PAGE_URL = f"/{DOMAIN}_static/house-alarm-settings.js"
+PAGE_FILE = Path(__file__).parent / "www" / "house-alarm-settings.js"
+PAGE_PATH = "house-alarm"
+# What the page shows or switches of House Alarm itself: domain and key.
+CONTROLS: Mapping[str, tuple[str, str]] = {
+    "panel": ("alarm_control_panel", "panel"),
+    "status": ("sensor", "status"),
+    "alarm": ("binary_sensor", "alarm"),
+    "test_mode": ("switch", "test_mode"),
+    "siren_home": ("switch", "siren_home"),
+    "siren_away": ("switch", "siren_away"),
+}
 
 # What a sensor is probably for, when it is not used yet.
 SUGGESTED_ROLES: Mapping[str, Role] = {
@@ -78,6 +103,37 @@ def async_setup_settings_page(hass: HomeAssistant) -> None:
     """Register the commands of the page, once per run."""
     async_register_command(hass, websocket_get_settings)
     async_register_command(hass, websocket_save_settings)
+    async_register_command(hass, websocket_page_texts)
+
+
+async def async_register_page(hass: HomeAssistant) -> None:
+    """Serve the page and register it, once per run.
+
+    Without a title it is not in the sidebar.
+    """
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(PAGE_URL, str(PAGE_FILE), cache_headers=False)]
+    )
+    await async_register_panel(
+        hass,
+        frontend_url_path=PAGE_PATH,
+        webcomponent_name="house-alarm-settings",
+        module_url=f"{PAGE_URL}?v={PAGE_VERSION}",
+        require_admin=True,
+    )
+
+
+@require_admin
+@websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/settings/texts", vol.Required("language"): str}
+)
+@async_response
+async def websocket_page_texts(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Send the texts of the page in the language of the user."""
+    texts = await hass.async_add_executor_job(read_page_texts, msg["language"])
+    connection.send_result(msg["id"], texts)
 
 
 @require_admin
@@ -165,10 +221,9 @@ def _revision(options: Mapping[str, Any]) -> str:
 
 def _answer(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
     settings = shown_settings(entry.options)
-    loaded = entry.state is ConfigEntryState.LOADED
     return {
         "revision": _revision(entry.options),
-        "title": entry.runtime_data.partition_name(MAIN) if loaded else entry.title,
+        "title": house_name(hass, entry),
         "settings": settings,
         "fields": _fields(),
         "texts": {key: text(hass, key) for key in text_options(Kind)},
@@ -176,6 +231,10 @@ def _answer(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
             stored: _entity(hass, entry, stored) for stored in sorted(stored_references(settings))
         },
         "available": _available(hass, entry),
+        "controls": {
+            name: er.async_get(hass).async_get_entity_id(domain, DOMAIN, f"{entry.entry_id}_{key}")
+            for name, (domain, key) in CONTROLS.items()
+        },
         "phones": _phones(hass, settings),
         "partitions": [
             {
@@ -236,9 +295,30 @@ def _entity(hass: HomeAssistant, entry: ConfigEntry, stored: str) -> dict[str, A
         name = stored
         if entry.state is ConfigEntryState.LOADED:
             name = entry.runtime_data.name(stored)
-        return {"entity_id": entity_id, "name": name, "room": None, "missing": True}
+        return {
+            "entity_id": entity_id,
+            "name": name,
+            "room": None,
+            "device_class": None,
+            "missing": True,
+        }
     place = describe(hass, entity_id)
-    return {"entity_id": entity_id, "name": place.name, "room": place.room, "missing": False}
+    return {
+        "entity_id": entity_id,
+        "name": place.name,
+        "room": place.room,
+        "device_class": _device_class(hass, entity_id),
+        "missing": False,
+    }
+
+
+def _device_class(hass: HomeAssistant, entity_id: str) -> str | None:
+    """Return what kind of sensor it is, also while it does not answer."""
+    registered = er.async_get(hass).async_get(entity_id)
+    if registered and (known := registered.device_class or registered.original_device_class):
+        return known
+    state = hass.states.get(entity_id)
+    return state.attributes.get("device_class") if state else None
 
 
 def _available(hass: HomeAssistant, entry: ConfigEntry) -> list[dict[str, Any]]:
@@ -252,7 +332,8 @@ def _available(hass: HomeAssistant, entry: ConfigEntry) -> list[dict[str, Any]]:
     }
     found = []
     for state in hass.states.async_all("binary_sensor"):
-        role = SUGGESTED_ROLES.get(state.attributes.get("device_class", ""))
+        device_class = _device_class(hass, state.entity_id)
+        role = SUGGESTED_ROLES.get(device_class or "")
         registered = registry.async_get(state.entity_id)
         if role is None or stored_id(registry, state.entity_id) in used:
             continue
@@ -268,6 +349,7 @@ def _available(hass: HomeAssistant, entry: ConfigEntry) -> list[dict[str, Any]]:
                 "entity_id": state.entity_id,
                 "name": place.name,
                 "room": place.room,
+                "device_class": device_class,
                 "role": ROLE_OPTIONS[role],
             }
         )

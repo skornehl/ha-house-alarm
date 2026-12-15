@@ -1,8 +1,9 @@
-"""The texts of the pushes and the card, in the language of whoever reads them.
+"""The texts of the pushes, the card and the settings page, in the language of the reader.
 
 Every language is one file, ``translations/<language>.json``; these texts are in
-its section ``common``, the ones of the card with ``card_`` in front. Nothing in
-the code knows which languages there are.
+its section ``common``, the ones of the card with ``card_`` in front, the ones of
+the settings page with ``page_``. Nothing in the code knows which languages there
+are.
 
 A text is looked up in the language with its region (pt-BR), then without (pt),
 then in English, each on its own. Home Assistant itself skips the second step,
@@ -33,6 +34,7 @@ _LOGGER = logging.getLogger(__name__)
 TRANSLATIONS = Path(__file__).parent / "translations"
 SECTION = "common"
 CARD = "card_"
+PAGE = "page_"
 
 # Pushes follow the language of Home Assistant: its texts, always complete.
 _CURRENT: HassKey[Mapping[str, str]] = HassKey(f"{DOMAIN}_texts")
@@ -127,21 +129,52 @@ def placeholders(text: str) -> set[str]:
     return {name for _, name, _, _ in Formatter().parse(text) if name is not None}
 
 
-def read_texts(language: str) -> dict[str, str]:
-    """Return every text in a language, with the next best one where it has none.
-
-    Reads files. Never raises: what cannot be used is logged and left out.
-    """
+def _files(language: str) -> list[Path]:
+    """Return the files for a language, the next best ones first."""
     # By name, not by path: the language can come from a browser.
     try:
         files = {path.stem: path for path in TRANSLATIONS.glob("*.json")}
     except OSError as err:
         _LOGGER.error("Cannot read the languages, texts are in English: %s", err)
-        files = {}
+        return []
+    names = dict.fromkeys(("en", language.split("-")[0], language))
+    return [files[name] for name in names if name in files]
+
+
+def read_texts(language: str) -> dict[str, str]:
+    """Return every text in a language, with the next best one where it has none.
+
+    Reads files. Never raises: what cannot be used is logged and left out.
+    """
     texts = dict(ENGLISH)
-    for name in dict.fromkeys(("en", language.split("-")[0], language)):
-        if name in files:
-            texts.update(_read_file(files[name], texts))
+    for path in _files(language):
+        texts.update(_read_file(path, texts))
+    return texts
+
+
+def read_page_texts(language: str) -> dict[str, dict[str, str]]:
+    """Return the texts of the settings page.
+
+    What a setting is called, what it does and what can be wrong with it is the
+    same as in the dialog. Reads files, and never raises either.
+    """
+    texts: dict[str, dict[str, str]] = {"label": {}, "help": {}, "error": {}, "kind": {}}
+    for path in _files(language):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            for step in data["options"]["step"].values():
+                texts["label"] |= step.get("data", {})
+                texts["help"] |= step.get("data_description", {})
+            texts["error"] |= data["options"]["error"]
+            texts["kind"] |= data["selector"]["alarm_kind"]["options"]
+        except Exception as err:
+            _LOGGER.error("Cannot use %s for the settings page: %r", path.name, err)
+    known = read_texts(language)
+    for prefix in (CARD, PAGE):
+        # The card has the names of the modes; a text of the page comes first.
+        texts.setdefault("text", {}).update(
+            {key.removeprefix(prefix): text for key, text in known.items() if key.startswith(prefix)}
+        )
     return texts
 
 

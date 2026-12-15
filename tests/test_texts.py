@@ -18,6 +18,7 @@ from custom_components.house_alarm.frontend import CARD_FILE, websocket_card_tex
 from custom_components.house_alarm.texts import (
     CARD,
     ENGLISH,
+    PAGE,
     placeholders,
     read_texts,
     render,
@@ -62,7 +63,8 @@ def test_every_language_is_complete(path: Path) -> None:
 def test_the_code_has_the_same_english_texts() -> None:
     common = json.loads((texts.TRANSLATIONS / "en.json").read_text("utf-8"))["common"]
     card = {k.removeprefix(CARD): v for k, v in common.items() if k.startswith(CARD)}
-    assert {k: v for k, v in common.items() if not k.startswith(CARD)} == ENGLISH
+    # The settings page has no texts of its own: without House Alarm it shows nothing.
+    assert {k: v for k, v in common.items() if not k.startswith((CARD, PAGE))} == ENGLISH
     block = re.search(r"const ENGLISH = {\n(.*?)^  };", CARD_FILE.read_text("utf-8"), re.S | re.M)
     assert block
     assert dict(re.findall(r'^ +(\w+): "(.*)",$', block[1], re.MULTILINE)) == card

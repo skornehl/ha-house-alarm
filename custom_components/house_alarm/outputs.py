@@ -132,7 +132,7 @@ class Outputs:
         alarm = self._alarm
         bus = self.hass.bus
         if isinstance(effect, AlarmRaised):
-            data = alarm.incident_values(effect.incident, for_event=True)
+            data = alarm.event_values(effect)
             bus.async_fire(EVENT_TRIGGERED, data)
             if effect.incident.siren:
                 self._siren_on(effect.incident)
@@ -197,7 +197,7 @@ class Outputs:
             if incident.test
             else option(self._alarm.entry.options, SIREN_DURATIONS[incident.kind])
         )
-        return incident.started + timedelta(seconds=seconds)
+        return (incident.sounded or incident.started) + timedelta(seconds=seconds)
 
     def _sounding(self, now: datetime) -> list[Incident]:
         """Return the active alarms whose siren time is not over."""

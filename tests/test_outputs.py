@@ -21,18 +21,24 @@ from custom_components.house_alarm.const import (
 from custom_components.house_alarm.engine import Kind, Mode
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
-from pytest_homeassistant_custom_component.common import async_capture_events
+from pytest_homeassistant_custom_component.common import (
+    async_capture_events,
+    async_mock_service,
+)
 
 from .conftest import (
+    DOOR,
     IN_HOUSE,
     HOOK,
     LOCK,
+    PERSON_A,
     SIREN,
     SMOKE,
     WATER,
     WINDOW_A,
     WINDOW_B,
     arm_away,
+    entity,
     later,
     make_options,
     set_state,
@@ -70,6 +76,7 @@ async def test_siren_and_hook(
         "mode": "away",
         "test": False,
         "manual": False,
+        "repeated": False,
         "entity_id": WINDOW_B,
         "sensor": "Kitchen window",
         "room": "Kitchen",
@@ -538,4 +545,182 @@ async def test_a_new_alarm_while_turning_the_siren_off(
     await later(hass, freezer, 60)
     assert calls == ["off"]
     assert siren.calls == ["on", "on"]
+
+
+async def test_another_window_after_the_siren_time_starts_everything_again(
+    hass: HomeAssistant, house: dict[str, str], freezer: FrozenDateTimeFactory
+) -> None:
+    siren = _Siren(hass)
+    script = async_mock_service(hass, "script", "turn_on")
+    hass.states.async_set(HOOK, "off")
+    entry = await setup_alarm(hass, _options(house))
+    events = async_capture_events(hass, EVENT_TRIGGERED)
+    await arm_away(hass, freezer)
+    await set_state(hass, WINDOW_B, "on")
+    await later(hass, freezer, 100)
+    # Within the siren time: only the push.
+    await set_state(hass, DOOR, "on")
+    assert (siren.calls, len(script), len(events)) == (["on"], 1, 1)
+    await later(hass, freezer, 81)
+    assert siren.calls == ["on", "off"]
+
+    await later(hass, freezer, 4 * 3600)
+    await set_state(hass, WINDOW_A, "on")
+    assert siren.calls == ["on", "off", "on"]
+    assert len(script) == 2
+    first, again = (event.data for event in events)
+    assert (first["repeated"], again["repeated"]) == (False, True)
+    assert again["incident"] == first["incident"]
+    assert again["started"] == first["started"]
+    # What detected now, and everything in the alarm.
+    assert again["entity_id"] == WINDOW_A
+    assert again["sensors"] == [WINDOW_B, DOOR, WINDOW_A]
+    assert script[1].data["variables"] == again
+    event = hass.states.get(entity(hass, "event", "alarm"))
+    assert event is not None
+    assert (event.attributes["event_type"], event.attributes["repeated"]) == ("intrusion", True)
+
+    # The new time survives a reload.
+    await later(hass, freezer, 60)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    await later(hass, freezer, 119)
+    assert siren.calls == ["on", "off", "on"]
+    await later(hass, freezer, 2)
+    assert siren.calls == ["on", "off", "on", "off"]
+    # The same window again: only the push.
+    await set_state(hass, WINDOW_A, "off")
+    await set_state(hass, WINDOW_A, "on")
+    assert siren.calls == ["on", "off", "on", "off"]
+    entry.runtime_data.acknowledge(None, None)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.house.incidents == {}
+
+
+async def test_alarm_off_ends_the_siren_that_started_again(
+    hass: HomeAssistant, house: dict[str, str], freezer: FrozenDateTimeFactory
+) -> None:
+    siren = _Siren(hass)
+    entry = await setup_alarm(hass, _options(house))
+    await arm_away(hass, freezer)
+    await set_state(hass, WINDOW_B, "on")
+    await later(hass, freezer, 1000)
+    await set_state(hass, WINDOW_A, "on")
+    assert siren.calls == ["on", "off", "on"]
+    entry.runtime_data.acknowledge(None, None)
+    await hass.async_block_till_done()
+    assert siren.calls == ["on", "off", "on", "off"]
+
+
+async def test_starting_again_cancels_a_try_to_turn_the_siren_off(
+    hass: HomeAssistant, house: dict[str, str], freezer: FrozenDateTimeFactory
+) -> None:
+    """The siren did not take "off" when its time was over; then a new window."""
+    siren = _Siren(hass, failures=1)
+    await setup_alarm(hass, _options(house))
+    await arm_away(hass, freezer)
+    await set_state(hass, WINDOW_B, "on")
+    await later(hass, freezer, 181)
+    assert siren.calls == ["on", "off"]
+    await later(hass, freezer, 3)
+    await set_state(hass, WINDOW_A, "on")
+    assert siren.calls == ["on", "off", "on"]
+    await later(hass, freezer, 60)
+    state = hass.states.get(SIREN)
+    assert state is not None and state.state == "on"
+    await later(hass, freezer, 121)
+    assert siren.calls == ["on", "off", "on", "off"]
+
+
+async def test_no_siren_again_at_home_but_script_and_event(
+    hass: HomeAssistant, house: dict[str, str], freezer: FrozenDateTimeFactory
+) -> None:
+    siren = _Siren(hass)
+    script = async_mock_service(hass, "script", "turn_on")
+    hass.states.async_set(HOOK, "off")
+    await set_state(hass, PERSON_A, "home")
+    await setup_alarm(hass, _options(house))
+    events = async_capture_events(hass, EVENT_TRIGGERED)
+    await set_state(hass, LOCK, "locked")
+    await set_state(hass, WINDOW_B, "on")
+    await later(hass, freezer, 181)
+    await set_state(hass, WINDOW_A, "on")
+    assert siren.calls == []
+    assert (len(script), [event.data["repeated"] for event in events]) == (2, [False, True])
+
+
+async def test_after_test_mode_a_new_alarm_is_no_repeat(
+    hass: HomeAssistant, house: dict[str, str], freezer: FrozenDateTimeFactory
+) -> None:
+    siren = _Siren(hass)
+    entry = await setup_alarm(hass, _options(house))
+    events = async_capture_events(hass, EVENT_TRIGGERED)
+    entry.runtime_data.set_test_mode(True)
+    await arm_away(hass, freezer)
+    await set_state(hass, WINDOW_B, "on")
+    await later(hass, freezer, 1000)
+    await set_state(hass, WINDOW_A, "on")
+    assert len(events) == 1
+    entry.runtime_data.set_test_mode(False)
+    await set_state(hass, WINDOW_A, "off")
+    await set_state(hass, WINDOW_A, "on")
+    assert [(e.data["test"], e.data["repeated"]) for e in events] == [(True, False), (False, False)]
+    assert siren.calls == ["on"]
+
+
+@pytest.mark.parametrize("opened", ["while down", "afterwards"])
+async def test_another_window_after_a_restart(
+    hass: HomeAssistant, house: dict[str, str], freezer: FrozenDateTimeFactory, opened: str
+) -> None:
+    """The second detection comes after Home Assistant was restarted, or meanwhile."""
+    siren = _Siren(hass)
+    entry = await setup_alarm(hass, _options(house))
+    events = async_capture_events(hass, EVENT_TRIGGERED)
+    await arm_away(hass, freezer)
+    await set_state(hass, WINDOW_B, "on")
+    await later(hass, freezer, 1000)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    if opened == "while down":
+        hass.states.async_set(WINDOW_A, "on")
+    freezer.tick(60)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    if opened == "afterwards":
+        assert siren.calls == ["on", "off"]
+        await set_state(hass, WINDOW_A, "on")
+    assert siren.calls == ["on", "off", "on"]
+    assert [event.data["repeated"] for event in events] == [False, True]
+
+
+@pytest.mark.parametrize("order", ["unlock first", "door first"])
+async def test_coming_home_to_an_alarm_nobody_acknowledged(
+    hass: HomeAssistant, house: dict[str, str], freezer: FrozenDateTimeFactory, order: str
+) -> None:
+    """Unlocking does not end an alarm, so the front door is another device."""
+    siren = _Siren(hass)
+    await setup_alarm(hass, _options(house))
+    await arm_away(hass, freezer)
+    await set_state(hass, WINDOW_B, "on")
+    await later(hass, freezer, 8 * 3600)
+    steps = [(LOCK, "unlocked"), (DOOR, "on")]
+    for entity_id, state in steps if order == "unlock first" else reversed(steps):
+        await set_state(hass, entity_id, state)
+    assert siren.calls == ["on", "off", "on"]
+
+
+async def test_coming_home_with_the_phone_seen_first(
+    hass: HomeAssistant, house: dict[str, str], freezer: FrozenDateTimeFactory
+) -> None:
+    """Somebody is at home then: no siren."""
+    siren = _Siren(hass)
+    await setup_alarm(hass, _options(house))
+    events = async_capture_events(hass, EVENT_TRIGGERED)
+    await arm_away(hass, freezer)
+    await set_state(hass, WINDOW_B, "on")
+    await later(hass, freezer, 8 * 3600)
+    await set_state(hass, PERSON_A, "home")
+    await set_state(hass, LOCK, "unlocked")
+    await set_state(hass, DOOR, "on")
+    assert siren.calls == ["on", "off"]
+    assert [(e.data["repeated"], e.data["mode"]) for e in events] == [(False, "away"), (True, "home")]
 

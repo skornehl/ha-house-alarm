@@ -14,6 +14,7 @@ from custom_components.house_alarm.engine import (
     AlarmAcknowledged,
     AlarmEnded,
     AlarmRaised,
+    AlarmUpdated,
     ArmingWarning,
     Effect,
     Engine,
@@ -213,6 +214,40 @@ def test_alarms_of_test_mode_end_in_every_partition(over: str) -> None:
     assert house.incidents == {}
     partition, incident = raised(house.set_sensor(GATE, OPEN, at(4000)))
     assert (partition, incident.test, incident.siren) == (GARAGE, False, True)
+
+
+def test_every_partition_sounds_again_on_its_own() -> None:
+    side_door = "binary_sensor.test_side_door"
+    main, parts = configs()
+    garage = replace(parts[GARAGE], sensors={GATE: Role.PERIMETER, side_door: Role.PERIMETER})
+    house = House(main, {**parts, GARAGE: garage})
+    for sensor in (WINDOW, GATE, side_door):
+        house.set_sensor(sensor, CLOSED, T0)
+    house.arm(Mode.AWAY, T0)
+    house.arm(Mode.AWAY, T0, GARAGE)
+    house.tick(at(60))
+    _, in_house = raised(house.set_sensor(WINDOW, OPEN, at(100)))
+    _, in_garage = raised(house.set_sensor(GATE, OPEN, at(5000)))
+    # The one of the house is long over, the one of the garage is not.
+    (effect,) = house.set_sensor(side_door, OPEN, at(5010))
+    assert isinstance(effect, AlarmUpdated)
+    assert house.incidents[in_house.id] == in_house
+    assert house.incidents[in_garage.id].sounded is None
+
+
+def test_a_partition_tells_that_it_sounds_again() -> None:
+    side_door = "binary_sensor.test_side_door"
+    main, parts = configs()
+    garage = replace(parts[GARAGE], sensors={GATE: Role.PERIMETER, side_door: Role.PERIMETER})
+    house = House(main, {**parts, GARAGE: garage})
+    for sensor in (GATE, side_door):
+        house.set_sensor(sensor, CLOSED, T0)
+    house.arm(Mode.AWAY, T0, GARAGE)
+    house.tick(at(60))
+    raised(house.set_sensor(GATE, OPEN, at(100)))
+    (effect,) = house.set_sensor(side_door, OPEN, at(5000))
+    assert isinstance(effect, AlarmRaised)
+    assert (effect.partition, effect.repeated_by) == (GARAGE, side_door)
 
 
 def test_a_lock_that_fails_is_told_once() -> None:

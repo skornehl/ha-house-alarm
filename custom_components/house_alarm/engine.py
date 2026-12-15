@@ -181,6 +181,9 @@ class KindSettings:
     max_duration: timedelta = timedelta(minutes=15)
     # Not for intrusion, which uses the siren switch of its mode.
     siren: bool = True
+    # How long the siren sounds. Without a siren the distance after which
+    # another device starts everything again.
+    siren_duration: timedelta = timedelta(minutes=3)
 
 
 @dataclass(frozen=True, slots=True)
@@ -272,6 +275,8 @@ class Incident:
     detached: bool = False
     # Those of the sensors that stopped answering instead of opening.
     unanswered: tuple[str, ...] = ()
+    # When siren and script started again for another device, None: never.
+    sounded: datetime | None = None
     # Where it happened. Not stored: it is stored with its partition.
     partition: str = MAIN
 
@@ -291,6 +296,7 @@ class Incident:
             "manual": self.manual,
             "detached": self.detached,
             "unanswered": list(self.unanswered),
+            **({"sounded": self.sounded.isoformat()} if self.sounded else {}),
         }
 
     @classmethod
@@ -310,15 +316,21 @@ class Incident:
             manual=data.get("manual", False),
             detached=data.get("detached", False),
             unanswered=tuple(data.get("unanswered", ())),
+            sounded=_moment(data.get("sounded")),
             partition=partition,
         )
 
 
 @dataclass(frozen=True, slots=True)
 class AlarmRaised:
-    """A new alarm: push, siren (if ``incident.siren``), hook and event."""
+    """A new alarm: push, siren (if ``incident.siren``), hook and event.
+
+    ``repeated_by``: not new. Another device detected after the siren time of
+    an alarm that nobody acknowledged, so everything starts again.
+    """
 
     incident: Incident
+    repeated_by: str | None = None
     partition: str = MAIN
 
 
@@ -421,6 +433,14 @@ _TEST_MODE = "test_mode"
 _WINDOW = "home_window"
 _END = "end:"
 _FAULT = "fault:"
+
+
+def _moment(value: Any) -> datetime | None:
+    """Return a stored time, or None if there is none or it cannot be read."""
+    try:
+        return datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _window_of(edges: Any) -> tuple[time, time]:
@@ -1061,7 +1081,13 @@ class Engine:
     ) -> list[Effect]:
         """An armed sensor opened, or stopped answering for too long."""
         if self.status is Status.TRIGGERED:
-            return self._add_sensor(Kind.INTRUSION, sensor, unanswered=unanswered)
+            return self._add_sensor(
+                Kind.INTRUSION,
+                sensor,
+                now,
+                unanswered=unanswered,
+                confirmed=self._confirms(sensor, now, unanswered),
+            )
         # Nobody comes home by a sensor that stops answering: no entry delay.
         role = Role.PERIMETER if unanswered else self._config.sensors[sensor]
         if self.status is Status.PENDING and role is not Role.PERIMETER:
@@ -1094,6 +1120,25 @@ class Engine:
             tuple(hits), now, unanswered={s for s, hit in hits.items() if hit.unanswered}
         )
 
+    def _confirms(self, sensor: str, now: datetime, unanswered: bool) -> bool:
+        """Return whether a detection during an alarm could have raised one itself.
+
+        Not if it is one of a confirmation group and alone.
+        """
+        if (group := self._config.confirm_group(sensor)) is None:
+            return True
+        self._hits[sensor] = _Hit(now, unanswered)
+        hits = self._recent_hits(group, now)
+        incident = self.active(Kind.INTRUSION)
+        in_alarm = {self._config.device(s) for s in incident.sensors} if incident else set()
+        # Open in the alarm already: cannot detect again.
+        spent = {
+            s
+            for s in group.sensors
+            if self._config.device(s) in in_alarm and self.sensors.get(s) is SensorState.OPEN
+        }
+        return len({self._config.device(s) for s in hits}) >= self._needed(group, hits, spent)
+
     def _recent_hits(self, group: ConfirmGroup, now: datetime) -> dict[str, _Hit]:
         """Return the sensors that detected within the window, oldest first."""
         members = group.sensors & self._counting(self.mode)
@@ -1104,7 +1149,9 @@ class Engine:
         }
         return dict(sorted(recent.items(), key=lambda item: item[1].when))
 
-    def _needed(self, group: ConfirmGroup, hits: Mapping[str, _Hit]) -> int:
+    def _needed(
+        self, group: ConfirmGroup, hits: Mapping[str, _Hit], spent: Collection[str] = ()
+    ) -> int:
         """Return how many devices have to detect.
 
         A sensor that cannot detect now (does not count in the mode, open since
@@ -1117,6 +1164,7 @@ class Engine:
             if sensor in hits
             or (
                 self.sensors.get(sensor) in (SensorState.OPEN, SensorState.CLOSED)
+                and sensor not in spent
                 and (sensor not in self.bypassed or sensor in self._hits)
             )
         }
@@ -1172,6 +1220,8 @@ class Engine:
 
     def _resume_after_alarm(self, incident: Incident, now: datetime) -> list[Effect]:
         """Arm again after an acknowledged intrusion alarm (or disarm after a manual one)."""
+        # What detected during the alarm confirms nothing after it.
+        self._hits.clear()
         if self.mode is None:
             self.status = Status.DISARMED
             self.acknowledged = False
@@ -1212,7 +1262,7 @@ class Engine:
 
     def _raise_hazard(self, kind: Kind, sensor: str, now: datetime) -> list[Effect]:
         if self.active(kind) is not None:
-            return self._add_sensor(kind, sensor)
+            return self._add_sensor(kind, sensor, now)
         test = self.test_mode(now)
         incident = Incident(
             id=self._new_token(),
@@ -1257,7 +1307,13 @@ class Engine:
         return result
 
     def _add_sensor(
-        self, kind: Kind, sensor: str, *, unanswered: bool = False
+        self,
+        kind: Kind,
+        sensor: str,
+        now: datetime,
+        *,
+        unanswered: bool = False,
+        confirmed: bool = True,
     ) -> list[Effect]:
         incident = self.active(kind)
         assert incident is not None
@@ -1272,8 +1328,35 @@ class Engine:
         updated = replace(incident, sensors=sensors, unanswered=silent, cleared=False)
         if updated == incident:
             return []
+        if confirmed and sensors != incident.sensors and self._starts_again(incident, now):
+            return self._start_again(updated, sensor, now)
         self.incidents[incident.id] = updated
         return [AlarmUpdated(updated, UpdateReason.SENSOR_ADDED, sensor)]
+
+    def _starts_again(self, incident: Incident, now: datetime) -> bool:
+        """Return whether another device starts siren, script and event again.
+
+        Within the siren time it is the same break-in or leak. A device that is
+        in the alarm already never does: a loose contact would go on for good.
+        """
+        if incident.test or self.test_mode(now):
+            return False
+        duration = self._config.kind_settings(incident.kind).siren_duration
+        return now >= (incident.sounded or incident.started) + duration
+
+    def _start_again(self, incident: Incident, sensor: str, now: datetime) -> list[Effect]:
+        settings = self._config.kind_settings(incident.kind)
+        mode, siren = None, settings.siren
+        if incident.kind is Kind.INTRUSION:
+            # The mode of now: everybody may have left since.
+            mode = self.mode or incident.mode or self._presence_mode()
+            siren = self.siren_enabled[mode.base]
+        incident = replace(incident, mode=mode, siren=siren, sounded=now)
+        self.incidents[incident.id] = incident
+        if _END + incident.id in self._deadlines:
+            # Or the alarm would end in the middle of it.
+            self._deadlines[_END + incident.id] = now + settings.max_duration
+        return [AlarmRaised(incident, repeated_by=sensor)]
 
     def _add(self, incident: Incident, now: datetime) -> None:
         self.incidents[incident.id] = incident

@@ -1055,6 +1055,111 @@ def test_water_is_not_cleared_while_the_sensor_that_saw_it_is_gone() -> None:
     assert incident is not None and not incident.cleared
 
 
+# Another device detects during an alarm nobody acknowledged
+
+
+def test_another_device_after_the_siren_time_sounds_again() -> None:
+    """A false alarm in the morning must not silence the break-in in the evening."""
+    engine = armed(Mode.AWAY)
+    first = raised(engine.set_sensor(WIN_A, OPEN, at(100)))
+    (effect,) = engine.set_sensor(WIN_B, OPEN, at(100 + 180))
+    assert isinstance(effect, AlarmRaised) and effect.repeated_by == WIN_B
+    again = effect.incident
+    assert (again.id, again.token, again.started) == (first.id, first.token, first.started)
+    assert (again.sensors, again.siren, again.sounded) == ((WIN_A, WIN_B), True, at(280))
+    assert engine.incidents == {first.id: again}
+    # The time starts anew.
+    (effect,) = engine.set_sensor(DOOR, OPEN, at(300))
+    assert isinstance(effect, AlarmUpdated)
+    engine.set_sensor(MOTION, OPEN, at(280 + 180))
+    assert engine.active(Kind.INTRUSION).sounded == at(460)  # type: ignore[union-attr]
+
+
+def test_another_device_within_the_siren_time_only_updates() -> None:
+    """One break-in: a door, then motion. Not three sirens, scripts and events."""
+    engine = armed(Mode.AWAY)
+    engine.set_sensor(WIN_A, OPEN, at(100))
+    (effect,) = engine.set_sensor(WIN_B, OPEN, at(279))
+    assert isinstance(effect, AlarmUpdated) and effect.reason is UpdateReason.SENSOR_ADDED
+
+
+@pytest.mark.parametrize("sensor", [WIN_B, WIN_B_TILT], ids=["same sensor", "same device"])
+def test_the_same_device_again_does_not_sound_again(sensor: str) -> None:
+    """A loose contact would start the siren over and over."""
+    engine = armed(Mode.AWAY)
+    incident = raised(engine.set_sensor(WIN_B, OPEN, at(100)))
+    engine.set_sensor(WIN_B, CLOSED, at(200))
+    assert engine.set_sensor(sensor, OPEN, at(5000)) == []
+    assert engine.incidents == {incident.id: incident}
+
+
+def test_a_silent_alarm_keeps_the_same_distance() -> None:
+    engine = armed(Mode.HOME)
+    assert raised(engine.set_sensor(WIN_A, OPEN, at(100))).siren is False
+    (effect,) = engine.set_sensor(WIN_B, OPEN, at(200))
+    assert isinstance(effect, AlarmUpdated)
+    (effect,) = engine.set_sensor(DOOR, OPEN, at(280))
+    assert isinstance(effect, AlarmRaised) and effect.repeated_by == DOOR
+    assert effect.incident.siren is False
+
+
+def test_the_mode_of_now_decides_about_the_siren() -> None:
+    """Silent while somebody was at home; loud once everybody has left."""
+    engine = armed(Mode.HOME)
+    engine.set_sensor(WIN_A, OPEN, at(100))
+    engine.set_presence(False, at(3000))
+    (effect,) = engine.set_sensor(WIN_B, OPEN, at(5000))
+    assert isinstance(effect, AlarmRaised)
+    assert (effect.incident.siren, effect.incident.mode) == (True, Mode.AWAY)
+
+
+def test_water_and_smoke_sound_again() -> None:
+    engine = make()
+    water = raised(engine.set_sensor(WATER_A, OPEN, at(0)))
+    # The same device, also by its other sensor.
+    engine.set_sensor(WATER_A, CLOSED, at(10))
+    assert isinstance(engine.set_sensor(WATER_A_LEVEL, OPEN, at(5000))[0], AlarmUpdated)
+    (effect,) = engine.set_sensor(WATER_B, OPEN, at(6000))
+    assert isinstance(effect, AlarmRaised) and effect.repeated_by == WATER_B
+    assert (effect.incident.id, effect.incident.siren, effect.incident.mode) == (water.id, True, None)
+    # Smoke ends on its own: its longest time starts anew, or the siren would stop early.
+    engine.set_sensor(SMOKE_A, OPEN, at(10000))
+    assert isinstance(engine.set_sensor(SMOKE_B, OPEN, at(10000 + 200))[0], AlarmRaised)
+    assert engine.tick(at(10000 + 900)) == []
+    (ended,) = engine.tick(at(10200 + 900))
+    assert isinstance(ended, AlarmEnded) and ended.reason is EndReason.TIMEOUT
+
+
+def test_test_mode_does_not_sound_again() -> None:
+    """Neither an alarm of test mode, nor a real one while test mode is on."""
+    engine = armed(Mode.AWAY, test_mode_duration=timedelta(0))
+    real = raised(engine.set_sensor(WATER_A, OPEN, at(100)))
+    engine.set_test_mode(True, at(110))
+    (effect,) = engine.set_sensor(WATER_B, OPEN, at(5000))
+    assert isinstance(effect, AlarmUpdated) and effect.incident.id == real.id
+    engine.set_sensor(WIN_A, OPEN, at(5010))
+    (effect,) = engine.set_sensor(WIN_B, OPEN, at(6000))
+    assert isinstance(effect, AlarmUpdated) and effect.incident.test is True
+
+
+def test_an_alarm_raised_by_hand_sounds_again_for_a_sensor() -> None:
+    engine = armed(Mode.AWAY)
+    engine.trigger(at(100))
+    (effect,) = engine.set_sensor(WIN_A, OPEN, at(1000))
+    assert isinstance(effect, AlarmRaised) and effect.incident.sensors == (WIN_A,)
+
+
+def test_sounding_again_survives_a_restart() -> None:
+    engine = armed(Mode.AWAY)
+    engine.set_sensor(WIN_A, OPEN, at(100))
+    engine.set_sensor(WIN_B, OPEN, at(1000))
+    engine = Engine.from_dict(engine.config, engine.as_dict())
+    # Within the time of the second start, and after it.
+    assert isinstance(engine.set_sensor(DOOR, OPEN, at(1100))[0], AlarmUpdated)
+    (effect,) = engine.set_sensor(MOTION, OPEN, at(1180))
+    assert isinstance(effect, AlarmRaised) and effect.repeated_by == MOTION
+
+
 # Strict unlock
 
 
@@ -1979,10 +2084,11 @@ def test_outages_and_openings_in_one_alarm() -> None:
     engine = armed(Mode.AWAY, outage_alarm=OUTAGE)
     raised(engine.set_sensor(WIN_A, OPEN, at(100)))
     engine.set_sensor(WIN_B, GONE, at(101))
-    (update,) = engine.tick(at(401))
-    assert isinstance(update, AlarmUpdated)
-    assert update.incident.sensors == (WIN_A, WIN_B)
-    assert update.incident.unanswered == (WIN_B,)
+    # After the siren time: as much a detection as opening.
+    (again,) = engine.tick(at(401))
+    assert isinstance(again, AlarmRaised) and again.repeated_by == WIN_B
+    assert again.incident.sensors == (WIN_A, WIN_B)
+    assert again.incident.unanswered == (WIN_B,)
     # The other contact of the same window: told already, a fault only.
     engine.set_sensor(WIN_B_TILT, GONE, at(402))
     assert engine.tick(at(702)) == [FaultReported(WIN_B_TILT, FaultReason.UNAVAILABLE)]
@@ -2228,3 +2334,46 @@ def test_which_delay_runs_and_until_when() -> None:
     engine.tick(at(120))
     assert engine.status is Status.TRIGGERED
     assert engine.delay is None
+
+
+def test_one_sensor_of_a_group_does_not_start_an_alarm_again() -> None:
+    """The group is there because one of them alone can be wrong."""
+    engine = armed(Mode.AWAY, confirm_groups=(ConfirmGroup(frozenset({WIN_B, MOTION})),))
+    raised(engine.set_sensor(WIN_A, OPEN, at(100)))
+    (effect,) = engine.set_sensor(WIN_B, OPEN, at(5000))
+    assert isinstance(effect, AlarmUpdated)
+    # The second one within the time confirms it.
+    (effect,) = engine.set_sensor(MOTION, OPEN, at(5030))
+    assert isinstance(effect, AlarmRaised) and effect.repeated_by == MOTION
+    assert effect.incident.sensors == (WIN_A, WIN_B, MOTION)
+
+
+def test_the_last_sensor_of_a_group_is_enough_to_start_again() -> None:
+    """The other one is open in the alarm already: it cannot detect any more."""
+    engine = armed(Mode.AWAY, confirm_groups=(ConfirmGroup(frozenset({WIN_B, MOTION})),))
+    raised(engine.set_sensor(WIN_A, OPEN, at(100)))
+    assert isinstance(engine.set_sensor(WIN_B, OPEN, at(5000))[0], AlarmUpdated)
+    (effect,) = engine.set_sensor(MOTION, OPEN, at(9000))
+    assert isinstance(effect, AlarmRaised) and effect.repeated_by == MOTION
+
+
+def test_detections_during_an_alarm_confirm_nothing_after_it() -> None:
+    engine = armed(Mode.AWAY, confirm_groups=(ConfirmGroup(frozenset({WIN_B, MOTION})),))
+    raised(engine.set_sensor(WIN_A, OPEN, at(100)))
+    engine.set_sensor(WIN_B, OPEN, at(110))
+    engine.set_sensor(WIN_B, CLOSED, at(111))
+    engine.acknowledge(None, None, at(112))
+    assert engine.set_sensor(MOTION, OPEN, at(115)) == [SensorUnconfirmed(MOTION, Mode.AWAY)]
+
+
+def test_an_unreadable_start_does_not_lose_the_alarm() -> None:
+    engine = armed(Mode.AWAY)
+    engine.set_sensor(WIN_A, OPEN, at(100))
+    engine.set_sensor(WIN_B, OPEN, at(1000))
+    data = engine.as_dict()
+    data["incidents"][0]["sounded"] = "not a time"
+    again = Engine.from_dict(engine.config, data)
+    incident = again.active(Kind.INTRUSION)
+    assert incident is not None and incident.sounded is None
+    assert again.status is Status.TRIGGERED
+

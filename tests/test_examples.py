@@ -10,6 +10,7 @@ from typing import Any
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant_custom_component.common import (
+    async_capture_events,
     async_fire_time_changed,
     async_mock_service,
 )
@@ -120,3 +121,47 @@ async def test_smoke_is_announced_until_the_alarm_is_over(
     assert len(announced) == 2
     script = hass.states.get("script.smoke_hook")
     assert script is not None and script.state == "off"
+
+
+async def test_the_smoke_example_when_the_alarm_starts_again(
+    hass: HomeAssistant, house: dict[str, str], readme: str, freezer: FrozenDateTimeFactory
+) -> None:
+    """Another detector starts the script again while it still runs: one loop goes on."""
+    other = "binary_sensor.test_other_smoke_sensor"
+    announced = async_mock_service(hass, "tts", "speak")
+    for sensor in (SMOKE, other):
+        hass.states.async_set(sensor, "off")
+    assert await async_setup_component(hass, "script", _example(hass, readme, "script"))
+    entry = await setup_alarm(
+        hass,
+        make_options(
+            house,
+            smoke_sensors=[SMOKE, other],
+            smoke_script="script.smoke_hook",
+            smoke_siren_duration=60,
+        ),
+    )
+    events = async_capture_events(hass, "house_alarm_triggered")
+
+    async def wait() -> None:
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        for _ in range(20):
+            await asyncio.sleep(0)
+
+    hass.states.async_set(SMOKE, "on")
+    for _ in range(3):
+        await wait()
+    count = len(announced)
+    hass.states.async_set(other, "on")
+    for _ in range(20):
+        await asyncio.sleep(0)
+    assert [event.data["repeated"] for event in events] == [False, True]
+    for _ in range(3):
+        await wait()
+    assert len(announced) == count + 3
+    entry.runtime_data.acknowledge(None, None)
+    await wait()
+    await wait()
+    assert len(announced) == count + 3
+

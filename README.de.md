@@ -60,7 +60,25 @@ der Companion App. Eigene Hardware bringt es nicht mit.
   ausgenommen, bis es schließt. Ein Push nennt es, falls das noch keiner getan
   hat. Alles andere löst neu aus.
 - Ein Gerät löst einen Alarm nur einmal aus: Zwei Melder desselben
-  Wassersensors zählen einmal.
+  Wassersensors zählen einmal, und meldet dasselbe Gerät noch einmal, ändert
+  sich höchstens der Push.
+- **Ein weiteres Gerät während eines Alarms, den niemand quittiert hat**, kommt
+  zum Alarm dazu, und der Push wird erneut gesendet. Ist die Sirenenzeit des
+  Alarms um, starten auch Sirene, Skript und `house_alarm_triggered` noch einmal:
+  Ein Fehlalarm am Morgen macht den Einbruch am Abend nicht stumm. Ohne Sirene
+  zählt dieselbe Zeit. Nicht, solange der Testmodus an ist.
+- **Wer zu so einem Alarm heimkommt**, hat wie sonst die Eingangsverzögerung:
+  Die Haustür startet erst sie, und Bewegung wartet mit. Schließt in der Zeit
+  jemand auf oder ist jemand zu Hause, bleibt die Sirene still, egal was zuerst
+  gemeldet wird. Sonst startet der Alarm neu. Ein Fenster startet ihn immer
+  sofort neu, Bewegung ohne die Haustür auch.
+- Solange danach jemand zu Hause oder die Tür aufgeschlossen ist, starten
+  Haustür und Bewegung nichts neu. Nach dem Abschließen gilt noch die
+  Ausgangsverzögerung, dann können sie es wieder, einmal je Heimkommen. Mit
+  *Aufschließen braucht jemanden zu Hause* reicht Aufschließen allein nicht.
+- Drück also nach einem Fehlalarm **Alarm aus**: Aufschließen beendet keinen
+  Alarm. Sonst bleibt die Sirene still, wenn ein Einbruch durch genau dieses
+  Fenster kommt, oder durch die Haustür, während jemand zu Hause ist.
 - Ist das Schloss kurz nicht erreichbar oder blockiert, wird weder scharf noch
   unscharf geschaltet. Nur ein Wechsel zwischen abgeschlossen und aufgeschlossen
   zählt.
@@ -113,7 +131,8 @@ Bewegungsmelder innerhalb einer Minute.
   (der Push nennt ihn) oder nicht antwortet.
 - Eingangsweg und Bewegung bestätigen sich mit der Eingangsverzögerung. Ist
   eine Tür oder ein Fenster dabei, geht der Alarm sofort los.
-- Läuft schon ein Alarm, kommen Melder einer Gruppe ohne Bestätigung dazu.
+- Läuft schon ein Alarm, kommen Melder einer Gruppe ohne Bestätigung dazu. Die
+  Sirene starten sie erst neu, wenn mehrere sich bestätigen.
 - Nur für Türen, Fenster und Bewegung, nie für Wasser, Rauch und die anderen
   Melder.
 
@@ -303,7 +322,8 @@ hat, beendet den Alarm nicht.
 | Sirene je Art | an | Bei Einbruchalarmen entscheiden die Sirenen-Schalter je Modus |
 | Skript je Art | – | Startet, wenn der Alarm losgeht (siehe *Hook-Skripte*) |
 
-Bei mehreren Alarmen läuft die Sirene, bis die Zeit des letzten um ist. Ein
+Bei mehreren Alarmen läuft die Sirene, bis die Zeit des letzten um ist. Danach
+kann ein weiteres Gerät sie neu starten (siehe *So entscheidet House Alarm*). Ein
 Probealarm lässt eine Sirene in Ruhe, die für einen echten Alarm läuft.
 
 ### Alarmbereiche
@@ -554,7 +574,7 @@ sich die Sprache, ein Name oder House Alarm selbst ändert.
 
 | Event | Daten |
 |---|---|
-| `house_alarm_triggered` | `incident`, `kind`, `mode`, `test`, `manual`, `entity_id`, `sensor`, `room`, `sensors`, `unavailable` (die aus `sensors`, die nicht mehr antworten), `people`, `started` |
+| `house_alarm_triggered` | `incident`, `kind`, `mode`, `test`, `manual`, `repeated`, `entity_id`, `sensor`, `room`, `sensors`, `unavailable` (die aus `sensors`, die nicht mehr antworten), `people`, `started` |
 | `house_alarm_acknowledged` | `incident`, `kind`, `by`, `user_id`, `device_id` |
 | `house_alarm_ended` | `incident`, `kind`, `reason` (`disarmed`, `cleared`, `timeout`, `test_over`), `by` (der Benutzer, dessen Code entschärft hat), `still_active` |
 | `house_alarm_open_sensors` | `open`, `unavailable` (beim Schärfen, am Ende der Ausgangsverzögerung mit dem, was seitdem aufging, und wenn durch einen Moduswechsel offene Melder zählen) |
@@ -566,6 +586,9 @@ festen Schlüssel für einen weiteren Alarmbereich) und `partition` (dessen Name
 der Hauptbereich heißt wie das Gerät).
 
 `mode` ist `home`, `night`, `away` oder `vacation` (nur bei Einbruchalarmen).
+`repeated` ist wahr, wenn ein weiteres Gerät einen Alarm neu startet (siehe *So
+entscheidet House Alarm*). `incident` und `started` sind dann die des Alarms,
+`entity_id`, `sensor` und `room` die des Geräts, das jetzt meldet.
 `house_alarm_fault` kennt auch den `reason` `missing`, siehe *Wenn eine Entität
 gelöscht wird*.
 
@@ -576,7 +599,8 @@ Automation, die etwas schaltet, muss Gas auslassen (siehe *Beispiele*).
 ### Hook-Skripte
 
 Das Skript zur Art des Alarms startet mit den Daten von `house_alarm_triggered`
-als Variablen. Es sollte aufhören, wenn der Binärsensor des Alarms ausgeht. Nimm
+als Variablen, und noch einmal, wenn ein weiteres Gerät den Alarm neu startet
+(`repeated`). Es sollte aufhören, wenn der Binärsensor des Alarms ausgeht. Nimm
 für Gasalarme ein eigenes Skript, das nichts schaltet.
 
 ## Beispiele

@@ -49,6 +49,7 @@ from .const import (
     LATER_KINDS,
     MAX_DURATIONS,
     ROLE_OPTIONS,
+    SIREN_DURATIONS,
     SIRENS,
 )
 from .engine import (
@@ -233,18 +234,26 @@ def _sensor_settings(hass: HomeAssistant, options: Mapping[str, Any]) -> dict[st
     }
 
 
+def _siren_duration(options: Mapping[str, Any], kind: Kind) -> timedelta:
+    return timedelta(seconds=option(options, SIREN_DURATIONS[kind]))
+
+
 def engine_config(hass: HomeAssistant, options: Mapping[str, Any]) -> EngineConfig:
     """Build the configuration of the main partition from the options."""
     return EngineConfig(
         **_sensor_settings(hass, options),
         lock=options[CONF_LOCK],
         kinds={
-            kind: KindSettings(
-                end_policy=EndPolicy(option(options, ENDS[kind])),
-                max_duration=timedelta(minutes=option(options, MAX_DURATIONS[kind])),
-                siren=option(options, SIRENS[kind]),
-            )
-            for kind in HAZARDS
+            Kind.INTRUSION: KindSettings(siren_duration=_siren_duration(options, Kind.INTRUSION)),
+            **{
+                kind: KindSettings(
+                    end_policy=EndPolicy(option(options, ENDS[kind])),
+                    max_duration=timedelta(minutes=option(options, MAX_DURATIONS[kind])),
+                    siren=option(options, SIRENS[kind]),
+                    siren_duration=_siren_duration(options, kind),
+                )
+                for kind in HAZARDS
+            },
         },
         strict_unlock=option(options, CONF_STRICT_UNLOCK),
         fault_delay=timedelta(minutes=option(options, CONF_FAULT_DELAY)),
@@ -266,6 +275,7 @@ def partition_configs(
         key: EngineConfig(
             **_sensor_settings(hass, subentry.data),
             lock=main.lock if follows else "",
+            kinds={Kind.INTRUSION: main.kind_settings(Kind.INTRUSION)},
             follows=follows,
             strict_unlock=main.strict_unlock and follows,
             home_window=main.home_window if follows else None,

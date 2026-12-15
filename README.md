@@ -18,8 +18,8 @@ An alarm system for Home Assistant that is armed by the door lock.
 - **Water, smoke, carbon monoxide, gas and heat** are always armed and share
   the push, siren and acknowledge logic.
 - The alarm push stays on the phone and comes back when it is swiped away
-  (Android). Its **Alarm off** button acknowledges the alarm (siren off, push gone) but never
-  disarms the house.
+  (Android). Its **Alarm off** button acknowledges the alarm (siren off, push
+  gone) but never disarms the house.
 
 House Alarm works on entities you already have (a lock, persons, door and
 window contacts, water, smoke and other detectors, a siren, phones with the
@@ -60,7 +60,24 @@ companion app) and adds no hardware of its own.
   until it closes, and a push names it if none did before; anything else raises
   a new alarm.
 - One device raises an alarm once: two sensors of the same water sensor count
-  once.
+  once, and when the same device detects again, only the push may change.
+- **Another device during an alarm nobody acknowledged** joins it, and the push
+  is sent again. Once the siren time of the alarm is over, the siren, the script
+  and `house_alarm_triggered` start again as well: a false alarm in the morning
+  does not silence the break-in in the evening. Without a siren the same time
+  counts. Not while test mode is on.
+- **Coming home to such an alarm**, you have the entry delay as always: the front
+  door starts that first, and motion waits with it. If somebody unlocks in that
+  time or is at home, the siren stays silent, whatever reports first. Otherwise
+  the alarm starts again. A window always starts it again at once, and so does
+  motion without the front door.
+- As long as somebody is at home or the door is unlocked after that, the front
+  door and motion start nothing again. After locking, the exit delay still
+  counts, then they can do it again, once per coming home. With *Unlocking needs
+  someone at home*, unlocking alone is not enough.
+- So press **Alarm off** after a false alarm: unlocking does not end an alarm.
+  Otherwise the siren stays silent if a break-in comes through that very window,
+  or through the front door while somebody is at home.
 - A lock that is briefly unavailable or jammed neither arms nor disarms: only
   a change between locked and unlocked counts.
 
@@ -107,7 +124,8 @@ within a time, for example two motion sensors within a minute.
   names it) or does not answer cannot confirm.
 - Entry route and motion confirm each other with the entry delay; with a door
   or window in it the alarm goes off at once.
-- Once an alarm is on, sensors of a group join it without confirmation.
+- Once an alarm is on, sensors of a group join it without confirmation. They
+  start the siren again only when several confirm it.
 - Only for doors, windows and motion, never for water, smoke and the other
   detectors.
 
@@ -288,8 +306,9 @@ reports clear again: one that burnt or lost its hub does not end the alarm.
 | Siren per kind | on | For break-in alarms, the siren switches decide per mode |
 | Script per kind | – | Started when the alarm goes off (see *Hook scripts*) |
 
-With several alarms the siren runs until the time of the last one is over. A
-test alarm leaves a siren alone that sounds for a real alarm.
+With several alarms the siren runs until the time of the last one is over.
+Another device can start it again after that (see *How it decides*). A test alarm
+leaves a siren alone that sounds for a real alarm.
 
 ### Partitions
 
@@ -523,7 +542,7 @@ device. They stay when the language, a name or House Alarm itself changes.
 
 | Event | Data |
 |---|---|
-| `house_alarm_triggered` | `incident`, `kind`, `mode`, `test`, `manual`, `entity_id`, `sensor`, `room`, `sensors`, `unavailable` (those of `sensors` that stopped answering), `people`, `started` |
+| `house_alarm_triggered` | `incident`, `kind`, `mode`, `test`, `manual`, `repeated`, `entity_id`, `sensor`, `room`, `sensors`, `unavailable` (those of `sensors` that stopped answering), `people`, `started` |
 | `house_alarm_acknowledged` | `incident`, `kind`, `by`, `user_id`, `device_id` |
 | `house_alarm_ended` | `incident`, `kind`, `reason` (`disarmed`, `cleared`, `timeout`, `test_over`), `by` (the user whose code disarmed), `still_active` |
 | `house_alarm_open_sensors` | `open`, `unavailable` (when arming, at the end of the exit delay what was opened since, and when a change of the mode makes open sensors count) |
@@ -535,6 +554,9 @@ a further partition) and `partition` (its name; the main partition has the one o
 the device).
 
 `mode` is `home`, `night`, `away` or `vacation` (break-in alarms only).
+`repeated` is true when another device starts an alarm again (see *How it
+decides*). `incident` and `started` are those of the alarm then, `entity_id`,
+`sensor` and `room` those of the device that detects now.
 `house_alarm_fault` also has the `reason` `missing`, see *When an entity is
 deleted*.
 
@@ -545,8 +567,9 @@ that switches something has to leave gas out (see *Examples*).
 ### Hook scripts
 
 The script of the alarm's kind is started with the data of
-`house_alarm_triggered` as variables. It should stop when the alarm's binary
-sensor turns off. Use a script of its own for gas alarms, one that switches
+`house_alarm_triggered` as variables, and again when another device starts the
+alarm again (`repeated`). It should stop when the alarm's binary sensor turns
+off. Use a script of its own for gas alarms, one that switches
 nothing.
 
 ## Examples

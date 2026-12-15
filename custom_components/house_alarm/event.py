@@ -60,7 +60,7 @@ class AlarmEvent(HouseAlarmEntity, EventEntity):
     def _on_effect(self, effect: Effect) -> None:
         if isinstance(effect, AlarmRaised):
             incident = effect.incident
-            attributes: dict[str, Any] = self._alarm.incident_values(incident, for_event=True)
+            attributes: dict[str, Any] = self._alarm.event_values(effect)
             event_type = "test" if incident.detached else incident.kind.value
         elif isinstance(effect, AlarmAcknowledged):
             event_type = "acknowledged"

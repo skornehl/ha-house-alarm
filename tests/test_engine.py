@@ -1055,6 +1055,577 @@ def test_water_is_not_cleared_while_the_sensor_that_saw_it_is_gone() -> None:
     assert incident is not None and not incident.cleared
 
 
+# Another device detects during an alarm nobody acknowledged
+
+
+def test_another_device_after_the_siren_time_sounds_again() -> None:
+    """A false alarm in the morning must not silence the break-in in the evening."""
+    engine = armed(Mode.AWAY)
+    first = raised(engine.set_sensor(WIN_A, OPEN, at(100)))
+    (effect,) = engine.set_sensor(WIN_B, OPEN, at(100 + 180))
+    assert isinstance(effect, AlarmRaised) and effect.repeated_by == WIN_B
+    again = effect.incident
+    assert (again.id, again.token, again.started) == (first.id, first.token, first.started)
+    assert (again.sensors, again.siren, again.sounded) == ((WIN_A, WIN_B), True, at(280))
+    assert engine.incidents == {first.id: again}
+    # The time starts anew.
+    (effect,) = engine.set_sensor(DOOR, OPEN, at(300))
+    assert isinstance(effect, AlarmUpdated)
+    engine.set_sensor(MOTION, OPEN, at(280 + 180))
+    assert engine.active(Kind.INTRUSION).sounded == at(460)  # type: ignore[union-attr]
+
+
+def test_another_device_within_the_siren_time_only_updates() -> None:
+    """One break-in: a door, then motion. Not three sirens, scripts and events."""
+    engine = armed(Mode.AWAY)
+    engine.set_sensor(WIN_A, OPEN, at(100))
+    (effect,) = engine.set_sensor(WIN_B, OPEN, at(279))
+    assert isinstance(effect, AlarmUpdated) and effect.reason is UpdateReason.SENSOR_ADDED
+
+
+@pytest.mark.parametrize("sensor", [WIN_B, WIN_B_TILT], ids=["same sensor", "same device"])
+def test_the_same_device_again_does_not_sound_again(sensor: str) -> None:
+    """A loose contact would start the siren over and over."""
+    engine = armed(Mode.AWAY)
+    incident = raised(engine.set_sensor(WIN_B, OPEN, at(100)))
+    engine.set_sensor(WIN_B, CLOSED, at(200))
+    assert engine.set_sensor(sensor, OPEN, at(5000)) == []
+    assert engine.incidents == {incident.id: incident}
+
+
+def test_a_silent_alarm_keeps_the_same_distance() -> None:
+    engine = armed(Mode.HOME)
+    assert raised(engine.set_sensor(WIN_A, OPEN, at(100))).siren is False
+    (effect,) = engine.set_sensor(DOOR, OPEN, at(200))
+    assert isinstance(effect, AlarmUpdated)
+    (effect,) = engine.set_sensor(WIN_B, OPEN, at(280))
+    assert isinstance(effect, AlarmRaised) and effect.repeated_by == WIN_B
+    assert effect.incident.siren is False
+
+
+def test_the_mode_of_now_decides_about_the_siren() -> None:
+    """Silent while somebody was at home; loud once everybody has left."""
+    engine = armed(Mode.HOME)
+    engine.set_sensor(WIN_A, OPEN, at(100))
+    engine.set_presence(False, at(3000))
+    (effect,) = engine.set_sensor(WIN_B, OPEN, at(5000))
+    assert isinstance(effect, AlarmRaised)
+    assert (effect.incident.siren, effect.incident.mode) == (True, Mode.AWAY)
+
+
+def test_water_and_smoke_sound_again() -> None:
+    engine = make()
+    water = raised(engine.set_sensor(WATER_A, OPEN, at(0)))
+    # The same device, also by its other sensor.
+    engine.set_sensor(WATER_A, CLOSED, at(10))
+    assert isinstance(engine.set_sensor(WATER_A_LEVEL, OPEN, at(5000))[0], AlarmUpdated)
+    (effect,) = engine.set_sensor(WATER_B, OPEN, at(6000))
+    assert isinstance(effect, AlarmRaised) and effect.repeated_by == WATER_B
+    assert (effect.incident.id, effect.incident.siren, effect.incident.mode) == (water.id, True, None)
+    # Smoke ends on its own: its longest time starts anew, or the siren would stop early.
+    engine.set_sensor(SMOKE_A, OPEN, at(10000))
+    assert isinstance(engine.set_sensor(SMOKE_B, OPEN, at(10000 + 200))[0], AlarmRaised)
+    assert engine.tick(at(10000 + 900)) == []
+    (ended,) = engine.tick(at(10200 + 900))
+    assert isinstance(ended, AlarmEnded) and ended.reason is EndReason.TIMEOUT
+
+
+def test_test_mode_does_not_sound_again() -> None:
+    """Neither an alarm of test mode, nor a real one while test mode is on."""
+    engine = armed(Mode.AWAY, test_mode_duration=timedelta(0))
+    real = raised(engine.set_sensor(WATER_A, OPEN, at(100)))
+    engine.set_test_mode(True, at(110))
+    (effect,) = engine.set_sensor(WATER_B, OPEN, at(5000))
+    assert isinstance(effect, AlarmUpdated) and effect.incident.id == real.id
+    engine.set_sensor(WIN_A, OPEN, at(5010))
+    (effect,) = engine.set_sensor(WIN_B, OPEN, at(6000))
+    assert isinstance(effect, AlarmUpdated) and effect.incident.test is True
+
+
+def test_an_alarm_raised_by_hand_sounds_again_for_a_sensor() -> None:
+    engine = armed(Mode.AWAY)
+    engine.trigger(at(100))
+    (effect,) = engine.set_sensor(WIN_A, OPEN, at(1000))
+    assert isinstance(effect, AlarmRaised) and effect.incident.sensors == (WIN_A,)
+
+
+def test_sounding_again_survives_a_restart() -> None:
+    engine = armed(Mode.AWAY)
+    engine.set_sensor(WIN_A, OPEN, at(100))
+    engine.set_sensor(WIN_B, OPEN, at(1000))
+    engine = Engine.from_dict(engine.config, engine.as_dict())
+    # Within the time of the second start, and after it.
+    assert isinstance(engine.set_sensor(DOOR, OPEN, at(1100))[0], AlarmUpdated)
+    (effect,) = engine.set_sensor(MOTION, OPEN, at(1180))
+    assert isinstance(effect, AlarmRaised) and effect.repeated_by == MOTION
+
+
+# Coming home to an alarm nobody acknowledged
+
+
+def ignored(**changes: object) -> Engine:
+    """Return an engine armed away with an alarm hours ago that nobody acknowledged."""
+    engine = armed(Mode.AWAY, **changes)
+    raised(engine.set_sensor(WIN_A, OPEN, at(100)))
+    return engine
+
+
+def joins(effects: list[object], sensor: str) -> None:
+    """The sensor joins the alarm: the push is sent again, nothing starts."""
+    (effect,) = effects
+    assert isinstance(effect, AlarmUpdated)
+    assert (effect.reason, effect.sensor) == (UpdateReason.SENSOR_ADDED, sensor)
+
+
+def repeats(effects: list[object], sensor: str) -> Incident:
+    """The sensor starts siren, script and event again."""
+    (effect,) = effects
+    assert isinstance(effect, AlarmRaised)
+    assert effect.repeated_by == sensor
+    return effect.incident
+
+
+def test_the_front_door_waits_before_it_starts_an_alarm_again() -> None:
+    """Nobody unlocks and nobody comes home: a break-in through the front door."""
+    engine = ignored()
+    joins(engine.set_sensor(DOOR, OPEN, at(5000)), DOOR)
+    # The alarm goes on meanwhile, it is no second entry delay of the panel.
+    assert (engine.status, engine.delay) == (Status.TRIGGERED, None)
+    assert engine.next_deadline() == at(5030)
+    assert engine.tick(at(5029)) == []
+    incident = repeats(engine.tick(at(5030)), DOOR)
+    assert (incident.siren, incident.sounded) == (True, at(5030))
+    assert incident.sensors == (WIN_A, DOOR)
+    # Once: a loose contact must not go on for good.
+    engine.set_sensor(DOOR, CLOSED, at(5040))
+    assert engine.set_sensor(DOOR, OPEN, at(9000)) == []
+    assert engine.next_deadline() is None
+
+
+def test_the_door_before_the_lock_starts_nothing_again() -> None:
+    engine = ignored()
+    joins(engine.set_sensor(DOOR, OPEN, at(5000)), DOOR)
+    (effect,) = engine.set_lock(LockState.UNLOCKED, at(5002))
+    assert isinstance(effect, AlarmUpdated) and effect.reason is UpdateReason.UNLOCKED
+    assert engine.next_deadline() is None
+    joins(engine.set_sensor(MOTION, OPEN, at(5005)), MOTION)
+    assert engine.tick(at(9000)) == []
+
+
+def test_the_lock_before_the_door_starts_nothing_again() -> None:
+    engine = ignored()
+    engine.set_lock(LockState.UNLOCKED, at(5000))
+    joins(engine.set_sensor(DOOR, OPEN, at(5002)), DOOR)
+    joins(engine.set_sensor(MOTION, OPEN, at(5004)), MOTION)
+    assert engine.next_deadline() is None
+    # In and out: not a push each time.
+    for second in (5010, 5020):
+        assert engine.set_sensor(DOOR, CLOSED, at(second)) == []
+        assert engine.set_sensor(DOOR, OPEN, at(second + 5)) == []
+
+
+def test_coming_home_while_the_front_door_waits() -> None:
+    """The key is turned without the lock telling; the phone is seen in time."""
+    engine = ignored()
+    joins(engine.set_sensor(DOOR, OPEN, at(5000)), DOOR)
+    assert engine.set_presence(True, at(5020)) == []
+    assert engine.next_deadline() is None
+    assert engine.tick(at(9000)) == []
+    assert engine.status is Status.TRIGGERED
+
+
+def test_a_window_starts_at_once_while_the_front_door_waits() -> None:
+    engine = ignored()
+    engine.set_sensor(DOOR, OPEN, at(5000))
+    incident = repeats(engine.set_sensor(WIN_B, OPEN, at(5010)), WIN_B)
+    assert incident.sensors == (WIN_A, DOOR, WIN_B)
+    # Started already: not once more when the delay would have been over.
+    assert engine.next_deadline() is None
+    assert engine.tick(at(5030)) == []
+
+
+def test_motion_follows_the_front_door() -> None:
+    """The hall is behind the front door: whoever comes home passes it."""
+    engine = ignored()
+    engine.set_sensor(DOOR, OPEN, at(5000))
+    joins(engine.set_sensor(MOTION, OPEN, at(5003)), MOTION)
+    assert engine.next_deadline() == at(5030)
+    assert repeats(engine.tick(at(5030)), DOOR).sensors == (WIN_A, DOOR, MOTION)
+
+
+def test_motion_in_a_locked_empty_house_starts_at_once() -> None:
+    engine = ignored()
+    repeats(engine.set_sensor(MOTION, OPEN, at(5000)), MOTION)
+
+
+def test_a_window_starts_again_whoever_is_at_home() -> None:
+    engine = ignored()
+    engine.set_lock(LockState.UNLOCKED, at(5000))
+    engine.set_presence(True, at(5001))
+    repeats(engine.set_sensor(WIN_B, OPEN, at(5002)), WIN_B)
+
+
+def test_the_front_door_and_motion_start_nothing_while_someone_is_home() -> None:
+    engine = ignored(sensor_modes={MOTION: frozenset(Mode)})
+    engine.set_presence(True, at(1000))
+    joins(engine.set_sensor(DOOR, OPEN, at(5000)), DOOR)
+    joins(engine.set_sensor(MOTION, OPEN, at(5001)), MOTION)
+    assert engine.next_deadline() is None
+
+
+def test_unlocked_hours_ago_and_locked_again() -> None:
+    """What counts is the lock now, not that it was unlocked during the alarm."""
+    engine = ignored()
+    engine.set_lock(LockState.UNLOCKED, at(1000))
+    engine.set_lock(LockState.LOCKED, at(1100))
+    engine.set_sensor(DOOR, OPEN, at(9000))
+    incident = repeats(engine.tick(at(9030)), DOOR)
+    assert incident.unlocked is True
+
+
+def test_unlocking_for_the_second_time_stops_the_waiting_too() -> None:
+    engine = ignored()
+    engine.set_lock(LockState.UNLOCKED, at(1000))
+    engine.set_lock(LockState.LOCKED, at(1100))
+    engine.set_sensor(DOOR, OPEN, at(9000))
+    assert engine.set_lock(LockState.UNLOCKED, at(9001)) == []
+    assert engine.tick(at(9030)) == []
+
+
+@pytest.mark.parametrize("order", ["lock first", "door first", "phone only"])
+@pytest.mark.parametrize("when", [110, 5000], ids=["within the siren time", "hours later"])
+def test_coming_home_does_not_use_up_the_front_door(order: str, when: int) -> None:
+    """Locked again and left; then a break-in through the same front door."""
+    engine = ignored()
+    steps = {
+        "lock first": [(LOCK, 0), (DOOR, 1)],
+        "door first": [(DOOR, 0), (LOCK, 1)],
+        "phone only": [(DOOR, 0)],
+    }
+    for entity, offset in steps[order]:
+        if entity is LOCK:
+            engine.set_lock(LockState.UNLOCKED, at(when + offset))
+        else:
+            joins(engine.set_sensor(entity, OPEN, at(when + offset)), entity)
+    if order == "phone only":
+        engine.set_presence(True, at(when + 2))
+    engine.set_sensor(MOTION, OPEN, at(when + 3))
+    for sensor in (DOOR, MOTION):
+        engine.set_sensor(sensor, CLOSED, at(when + 10))
+    engine.set_presence(False, at(when + 900))
+    engine.set_lock(LockState.LOCKED, at(when + 900))
+    engine.tick(at(when + 1000))
+    # Told again as well: nobody knows about this one yet.
+    joins(engine.set_sensor(DOOR, OPEN, at(20000)), DOOR)
+    assert repeats(engine.tick(at(20030)), DOOR).siren is True
+    # And only once per coming home.
+    engine.set_sensor(DOOR, CLOSED, at(20040))
+    assert engine.set_sensor(DOOR, OPEN, at(30000)) == []
+    assert engine.next_deadline() is None
+
+
+def test_coming_home_does_not_use_up_motion_that_waited_with_the_door() -> None:
+    engine = ignored()
+    engine.set_sensor(DOOR, OPEN, at(5000))
+    engine.set_sensor(MOTION, OPEN, at(5002))
+    engine.set_lock(LockState.UNLOCKED, at(5004))
+    engine.set_sensor(MOTION, CLOSED, at(5010))
+    engine.set_lock(LockState.LOCKED, at(6000))
+    repeats(engine.set_sensor(MOTION, OPEN, at(9000)), MOTION)
+
+
+def test_coming_home_also_frees_the_motion_sensor_that_raised_the_alarm() -> None:
+    """Once per coming home, so a faulty one does not go on for good."""
+    engine = armed(Mode.AWAY)
+    raised(engine.set_sensor(MOTION, OPEN, at(100)))
+    engine.set_presence(True, at(1000))
+    engine.set_sensor(MOTION, CLOSED, at(1010))
+    engine.set_presence(False, at(2000))
+    repeats(engine.set_sensor(MOTION, OPEN, at(5000)), MOTION)
+    engine.set_sensor(MOTION, CLOSED, at(5010))
+    assert engine.set_sensor(MOTION, OPEN, at(9000)) == []
+
+
+def test_the_window_of_the_alarm_stays_used_up_after_coming_home() -> None:
+    engine = ignored()
+    engine.set_lock(LockState.UNLOCKED, at(1000))
+    engine.set_lock(LockState.LOCKED, at(1100))
+    engine.set_sensor(WIN_A, CLOSED, at(5000))
+    assert engine.set_sensor(WIN_A, OPEN, at(5001)) == []
+
+
+def test_motion_of_the_same_device_does_not_free_a_window() -> None:
+    """A window contact with a motion sensor in it: the window stays used up."""
+    engine = ignored(groups={**GROUPS, WIN_A: "device_a", MOTION: "device_a"})
+    engine.set_lock(LockState.UNLOCKED, at(1000))
+    assert engine.set_sensor(MOTION, OPEN, at(1001)) == []
+    engine.set_sensor(WIN_A, CLOSED, at(5000))
+    assert engine.set_sensor(WIN_A, OPEN, at(5001)) == []
+
+
+def test_locking_behind_oneself_leaves_the_exit_delay() -> None:
+    """In, the lock turns on its own, and on through the house: no siren."""
+    engine = ignored()
+    engine.set_lock(LockState.UNLOCKED, at(5000))
+    engine.set_sensor(DOOR, OPEN, at(5001))
+    engine.set_lock(LockState.LOCKED, at(5010))
+    joins(engine.set_sensor(MOTION, OPEN, at(5020)), MOTION)
+    engine.set_sensor(MOTION, CLOSED, at(5025))
+    assert engine.tick(at(5040)) == []
+    # After that like always: nobody at home, so it is a break-in.
+    repeats(engine.set_sensor(MOTION, OPEN, at(5041)), MOTION)
+
+
+# Strict: unlocking alone is not enough
+
+
+def test_strict_unlocking_does_not_stop_the_waiting() -> None:
+    engine = ignored(strict_unlock=True)
+    engine.set_sensor(DOOR, OPEN, at(5000))
+    engine.set_lock(LockState.UNLOCKED, at(5001))
+    repeats(engine.tick(at(5030)), DOOR)
+
+
+def test_strict_coming_home_stops_the_waiting() -> None:
+    engine = ignored(strict_unlock=True)
+    engine.set_lock(LockState.UNLOCKED, at(5000))
+    joins(engine.set_sensor(DOOR, OPEN, at(5001)), DOOR)
+    assert engine.next_deadline() == at(5031)
+    engine.set_presence(True, at(5020))
+    assert engine.tick(at(5031)) == []
+
+
+def test_strict_motion_after_unlocking_waits_like_the_door() -> None:
+    """The motion sensor may report before the contact."""
+    engine = ignored(strict_unlock=True)
+    engine.set_lock(LockState.UNLOCKED, at(5000))
+    joins(engine.set_sensor(MOTION, OPEN, at(5001)), MOTION)
+    repeats(engine.tick(at(5031)), MOTION)
+
+
+def test_strict_locking_again_gives_a_burglar_no_exit_delay() -> None:
+    engine = ignored(strict_unlock=True)
+    engine.set_lock(LockState.UNLOCKED, at(5000))
+    engine.set_lock(LockState.LOCKED, at(5001))
+    repeats(engine.set_sensor(MOTION, OPEN, at(5002)), MOTION)
+
+
+# What ends the waiting, and what does not
+
+
+@pytest.mark.parametrize("how", ["alarm off", "disarm"])
+def test_the_waiting_ends_with_the_alarm(how: str) -> None:
+    engine = ignored()
+    joins(engine.set_sensor(DOOR, OPEN, at(5000)), DOOR)
+    if how == "alarm off":
+        engine.acknowledge(None, None, at(5010))
+    else:
+        engine.disarm(at(5010))
+    assert engine.next_deadline() is None
+    assert engine.tick(at(5030)) == []
+
+
+def test_the_exit_delay_after_locking_ends_with_the_alarm() -> None:
+    engine = ignored()
+    engine.set_lock(LockState.UNLOCKED, at(5000))
+    engine.set_lock(LockState.LOCKED, at(5010))
+    assert engine.next_deadline() == at(5040)
+    engine.acknowledge(None, None, at(5015))
+    assert engine.next_deadline() is None
+
+
+def test_the_waiting_of_one_alarm_does_not_reach_the_next() -> None:
+    engine = ignored()
+    joins(engine.set_sensor(DOOR, OPEN, at(5000)), DOOR)
+    engine.acknowledge(None, None, at(5010))
+    raised(engine.set_sensor(WIN_B, OPEN, at(5015)))
+    assert engine.tick(at(5030)) == []
+
+
+def test_another_alarm_that_ends_does_not_stop_the_waiting() -> None:
+    engine = ignored()
+    water = raised(engine.set_sensor(WATER_A, OPEN, at(4000)))
+    test = raised(engine.test_alarm(Kind.INTRUSION, None, False, at(4001)))
+    engine.set_sensor(DOOR, OPEN, at(5000))
+    for incident in (water, test):
+        engine.acknowledge(incident.id, None, at(5010))
+    repeats(engine.tick(at(5030)), DOOR)
+
+
+def test_an_alarm_of_test_mode_never_waits() -> None:
+    engine = armed(Mode.AWAY, test_mode_duration=timedelta(0))
+    engine.set_test_mode(True, at(90))
+    raised(engine.set_sensor(WIN_A, OPEN, at(100)))
+    joins(engine.set_sensor(DOOR, OPEN, at(5000)), DOOR)
+    assert engine.next_deadline() is None
+    (ended,) = engine.set_test_mode(False, at(5010))
+    assert isinstance(ended, AlarmEnded) and ended.reason is EndReason.TEST_OVER
+    assert engine.tick(at(9000)) == []
+
+
+def test_test_mode_switched_on_while_the_front_door_waits() -> None:
+    engine = ignored(test_mode_duration=timedelta(0))
+    joins(engine.set_sensor(DOOR, OPEN, at(5000)), DOOR)
+    engine.set_test_mode(True, at(5010))
+    assert engine.next_deadline() is None
+    # Over before the delay would have been: nothing left of it.
+    engine.set_test_mode(False, at(5020))
+    assert engine.tick(at(5030)) == []
+
+
+def test_without_an_entry_delay_the_front_door_starts_at_once() -> None:
+    engine = ignored(away=ModeSettings(exit_delay=timedelta(seconds=30)))
+    repeats(engine.set_sensor(DOOR, OPEN, at(5000)), DOOR)
+
+
+def test_the_entry_delay_is_the_one_of_the_mode_of_now() -> None:
+    """Raised with somebody at home (no delay); by now everybody has left."""
+    engine = armed(Mode.HOME)
+    raised(engine.set_sensor(WIN_A, OPEN, at(100)))
+    engine.set_presence(False, at(3000))
+    joins(engine.set_sensor(DOOR, OPEN, at(5000)), DOOR)
+    assert repeats(engine.tick(at(5030)), DOOR).mode is Mode.AWAY
+
+
+def test_within_the_siren_time_the_front_door_does_not_wait() -> None:
+    engine = ignored()
+    joins(engine.set_sensor(DOOR, OPEN, at(110)), DOOR)
+    assert engine.next_deadline() is None
+
+
+def test_a_front_door_that_stops_answering_does_not_wait() -> None:
+    """Nobody comes home by that."""
+    engine = ignored(outage_alarm=frozenset({DOOR}))
+    engine.set_sensor(DOOR, GONE, at(5000))
+    repeats(engine.tick(at(5300)), DOOR)
+
+
+def test_a_front_door_somebody_passed_that_stops_answering_is_told_as_that() -> None:
+    """It opened before, but that is not what it does now."""
+    engine = ignored(outage_alarm=frozenset({DOOR}))
+    engine.set_lock(LockState.UNLOCKED, at(5000))
+    engine.set_sensor(DOOR, OPEN, at(5001))
+    engine.set_sensor(DOOR, CLOSED, at(5002))
+    engine.set_lock(LockState.LOCKED, at(5003))
+    engine.set_sensor(DOOR, GONE, at(9000))
+    incident = repeats(engine.tick(at(9300)), DOOR)
+    assert (incident.sensors, incident.unanswered) == ((WIN_A, DOOR), (DOOR,))
+    # Once, like opening.
+    engine.set_sensor(DOOR, CLOSED, at(9400))
+    engine.set_sensor(DOOR, GONE, at(9500))
+    assert engine.tick(at(9800)) == [FaultReported(DOOR, FaultReason.UNAVAILABLE)]
+
+
+def test_an_alarm_by_hand_while_disarmed() -> None:
+    """No mode to take the delay from; the open door is nothing new."""
+    engine = make()
+    engine.trigger(at(100))
+    joins(engine.set_sensor(DOOR, OPEN, at(5000)), DOOR)
+    assert engine.next_deadline() is None
+    engine = make(lock="")
+    engine.lock = engine.lock_position = None
+    engine.trigger(at(100))
+    joins(engine.set_sensor(DOOR, OPEN, at(5000)), DOOR)
+    repeats(engine.tick(at(5030)), DOOR)
+
+
+def test_armed_by_hand_behind_an_unlocked_door() -> None:
+    """Nobody unlocked anything: the door counts as without an alarm."""
+    engine = make()
+    engine.arm(Mode.AWAY, T0)
+    engine.tick(at(60))
+    raised(engine.set_sensor(WIN_A, OPEN, at(100)))
+    engine.set_sensor(DOOR, OPEN, at(5000))
+    repeats(engine.tick(at(5030)), DOOR)
+
+
+# With confirmation groups
+
+
+def test_a_group_with_the_front_door_waits() -> None:
+    engine = ignored(confirm_groups=(ConfirmGroup(frozenset({DOOR, MOTION})),))
+    joins(engine.set_sensor(DOOR, OPEN, at(5000)), DOOR)
+    assert engine.next_deadline() is None
+    joins(engine.set_sensor(MOTION, OPEN, at(5010)), MOTION)
+    repeats(engine.tick(at(5040)), MOTION)
+
+
+def test_a_group_with_a_window_starts_at_once() -> None:
+    engine = ignored(confirm_groups=(ConfirmGroup(frozenset({DOOR, WIN_B})),))
+    joins(engine.set_sensor(WIN_B, OPEN, at(5000)), WIN_B)
+    repeats(engine.set_sensor(DOOR, OPEN, at(5010)), DOOR)
+
+
+@pytest.mark.parametrize("order", ["lock first", "door first"])
+def test_coming_home_confirms_no_window(order: str) -> None:
+    """The group is there because the window alone can be wrong."""
+    engine = ignored(confirm_groups=(ConfirmGroup(frozenset({DOOR, WIN_B})),))
+    if order == "lock first":
+        engine.set_lock(LockState.UNLOCKED, at(5000))
+    engine.set_sensor(DOOR, OPEN, at(5001))
+    if order == "door first":
+        engine.set_lock(LockState.UNLOCKED, at(5002))
+    engine.set_sensor(DOOR, CLOSED, at(5005))
+    joins(engine.set_sensor(WIN_B, OPEN, at(5010)), WIN_B)
+
+
+# Over a restart
+
+
+@pytest.mark.parametrize("end", ["nobody", "unlocked", "late"])
+def test_the_waiting_survives_a_restart(end: str) -> None:
+    engine = ignored()
+    engine.set_sensor(DOOR, OPEN, at(5000))
+    data = engine.as_dict()
+    engine = Engine.from_dict(engine.config, data)
+    assert engine.as_dict() == data
+    if end == "unlocked":
+        engine.set_lock(LockState.UNLOCKED, at(5010))
+        assert engine.tick(at(5030)) == []
+        return
+    if end == "nobody":
+        assert engine.tick(at(5029)) == []
+    # Home Assistant may come back after the delay: then at once.
+    repeats(engine.tick(at(5030 if end == "nobody" else 8000)), DOOR)
+
+
+def test_a_front_door_freed_by_coming_home_survives_a_restart() -> None:
+    engine = ignored()
+    engine.set_lock(LockState.UNLOCKED, at(1000))
+    engine.set_sensor(DOOR, OPEN, at(1001))
+    engine.set_sensor(DOOR, CLOSED, at(1010))
+    engine.set_lock(LockState.LOCKED, at(1100))
+    data = engine.as_dict()
+    engine = Engine.from_dict(engine.config, data)
+    assert engine.as_dict() == data
+    engine.set_sensor(DOOR, OPEN, at(5000))
+    repeats(engine.tick(at(5030)), DOOR)
+
+
+def test_a_front_door_removed_from_the_options_while_it_waits() -> None:
+    engine = ignored()
+    engine.set_sensor(DOOR, OPEN, at(5000))
+    config = replace(engine.config, sensors={s: r for s, r in SENSORS.items() if s != DOOR})
+    engine = Engine.from_dict(config, engine.as_dict())
+    assert engine.tick(at(5030)) == []
+    # What is left goes on.
+    engine.set_presence(True, at(6000))
+    repeats(engine.set_sensor(WIN_B, OPEN, at(6001)), WIN_B)
+
+
+def test_an_alarm_stored_before_the_waiting_existed() -> None:
+    """The front door is used up there; a window is not."""
+    engine = ignored()
+    engine.set_sensor(DOOR, OPEN, at(110))
+    data = engine.as_dict()
+    assert "again_by" not in data
+    assert "released" not in data["incidents"][0]
+    again = Engine.from_dict(engine.config, data)
+    again.set_sensor(DOOR, CLOSED, at(120))
+    assert again.set_sensor(DOOR, OPEN, at(5000)) == []
+    repeats(again.set_sensor(WIN_B, OPEN, at(5001)), WIN_B)
+
+
 # Strict unlock
 
 
@@ -1979,10 +2550,11 @@ def test_outages_and_openings_in_one_alarm() -> None:
     engine = armed(Mode.AWAY, outage_alarm=OUTAGE)
     raised(engine.set_sensor(WIN_A, OPEN, at(100)))
     engine.set_sensor(WIN_B, GONE, at(101))
-    (update,) = engine.tick(at(401))
-    assert isinstance(update, AlarmUpdated)
-    assert update.incident.sensors == (WIN_A, WIN_B)
-    assert update.incident.unanswered == (WIN_B,)
+    # After the siren time: as much a detection as opening.
+    (again,) = engine.tick(at(401))
+    assert isinstance(again, AlarmRaised) and again.repeated_by == WIN_B
+    assert again.incident.sensors == (WIN_A, WIN_B)
+    assert again.incident.unanswered == (WIN_B,)
     # The other contact of the same window: told already, a fault only.
     engine.set_sensor(WIN_B_TILT, GONE, at(402))
     assert engine.tick(at(702)) == [FaultReported(WIN_B_TILT, FaultReason.UNAVAILABLE)]
@@ -2228,3 +2800,46 @@ def test_which_delay_runs_and_until_when() -> None:
     engine.tick(at(120))
     assert engine.status is Status.TRIGGERED
     assert engine.delay is None
+
+
+def test_one_sensor_of_a_group_does_not_start_an_alarm_again() -> None:
+    """The group is there because one of them alone can be wrong."""
+    engine = armed(Mode.AWAY, confirm_groups=(ConfirmGroup(frozenset({WIN_B, MOTION})),))
+    raised(engine.set_sensor(WIN_A, OPEN, at(100)))
+    (effect,) = engine.set_sensor(WIN_B, OPEN, at(5000))
+    assert isinstance(effect, AlarmUpdated)
+    # The second one within the time confirms it.
+    (effect,) = engine.set_sensor(MOTION, OPEN, at(5030))
+    assert isinstance(effect, AlarmRaised) and effect.repeated_by == MOTION
+    assert effect.incident.sensors == (WIN_A, WIN_B, MOTION)
+
+
+def test_the_last_sensor_of_a_group_is_enough_to_start_again() -> None:
+    """The other one is open in the alarm already: it cannot detect any more."""
+    engine = armed(Mode.AWAY, confirm_groups=(ConfirmGroup(frozenset({WIN_B, MOTION})),))
+    raised(engine.set_sensor(WIN_A, OPEN, at(100)))
+    assert isinstance(engine.set_sensor(WIN_B, OPEN, at(5000))[0], AlarmUpdated)
+    (effect,) = engine.set_sensor(MOTION, OPEN, at(9000))
+    assert isinstance(effect, AlarmRaised) and effect.repeated_by == MOTION
+
+
+def test_detections_during_an_alarm_confirm_nothing_after_it() -> None:
+    engine = armed(Mode.AWAY, confirm_groups=(ConfirmGroup(frozenset({WIN_B, MOTION})),))
+    raised(engine.set_sensor(WIN_A, OPEN, at(100)))
+    engine.set_sensor(WIN_B, OPEN, at(110))
+    engine.set_sensor(WIN_B, CLOSED, at(111))
+    engine.acknowledge(None, None, at(112))
+    assert engine.set_sensor(MOTION, OPEN, at(115)) == [SensorUnconfirmed(MOTION, Mode.AWAY)]
+
+
+def test_an_unreadable_start_does_not_lose_the_alarm() -> None:
+    engine = armed(Mode.AWAY)
+    engine.set_sensor(WIN_A, OPEN, at(100))
+    engine.set_sensor(WIN_B, OPEN, at(1000))
+    data = engine.as_dict()
+    data["incidents"][0]["sounded"] = "not a time"
+    again = Engine.from_dict(engine.config, data)
+    incident = again.active(Kind.INTRUSION)
+    assert incident is not None and incident.sounded is None
+    assert again.status is Status.TRIGGERED
+

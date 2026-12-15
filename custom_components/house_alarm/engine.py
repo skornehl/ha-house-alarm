@@ -181,6 +181,9 @@ class KindSettings:
     max_duration: timedelta = timedelta(minutes=15)
     # Not for intrusion, which uses the siren switch of its mode.
     siren: bool = True
+    # How long the siren sounds. Without a siren the distance after which
+    # another device starts everything again.
+    siren_duration: timedelta = timedelta(minutes=3)
 
 
 @dataclass(frozen=True, slots=True)
@@ -272,6 +275,11 @@ class Incident:
     detached: bool = False
     # Those of the sensors that stopped answering instead of opening.
     unanswered: tuple[str, ...] = ()
+    # When siren and script started again for another device, None: never.
+    sounded: datetime | None = None
+    # Those of the entry route and inside that somebody coming home has freed:
+    # in the alarm, but they may start it again once more.
+    released: frozenset[str] = frozenset()
     # Where it happened. Not stored: it is stored with its partition.
     partition: str = MAIN
 
@@ -291,6 +299,8 @@ class Incident:
             "manual": self.manual,
             "detached": self.detached,
             "unanswered": list(self.unanswered),
+            **({"sounded": self.sounded.isoformat()} if self.sounded else {}),
+            **({"released": sorted(self.released)} if self.released else {}),
         }
 
     @classmethod
@@ -310,15 +320,22 @@ class Incident:
             manual=data.get("manual", False),
             detached=data.get("detached", False),
             unanswered=tuple(data.get("unanswered", ())),
+            sounded=_moment(data.get("sounded")),
+            released=frozenset(data.get("released", ())),
             partition=partition,
         )
 
 
 @dataclass(frozen=True, slots=True)
 class AlarmRaised:
-    """A new alarm: push, siren (if ``incident.siren``), hook and event."""
+    """A new alarm: push, siren (if ``incident.siren``), hook and event.
+
+    ``repeated_by``: not new. Another device detected after the siren time of
+    an alarm that nobody acknowledged, so everything starts again.
+    """
 
     incident: Incident
+    repeated_by: str | None = None
     partition: str = MAIN
 
 
@@ -417,10 +434,22 @@ type Effect = (
 
 _EXIT = "exit"
 _ENTRY = "entry"
+# The entry delay before the front door starts an alarm again.
+_AGAIN = "again"
+# The exit delay after somebody locked the door during an alarm.
+_LEAVING = "leaving"
 _TEST_MODE = "test_mode"
 _WINDOW = "home_window"
 _END = "end:"
 _FAULT = "fault:"
+
+
+def _moment(value: Any) -> datetime | None:
+    """Return a stored time, or None if there is none or it cannot be read."""
+    try:
+        return datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _window_of(edges: Any) -> tuple[time, time]:
@@ -489,6 +518,8 @@ class Engine:
         # What started the entry delay.
         self._pending: tuple[str, ...] = ()
         self._pending_unlock = False
+        # What started the delay after which the alarm starts again.
+        self._again_by: str | None = None
         self._deadlines: dict[str, datetime] = {}
         self._faults: set[str] = set()
         # Stopped answering while armed: an alarm after the fault delay. Not
@@ -604,6 +635,8 @@ class Engine:
         if anyone_home == self.anyone_home:
             return []
         self.anyone_home = anyone_home
+        if anyone_home:
+            self._welcome()
         if self.status is Status.PENDING and self._pending_unlock and anyone_home:
             return self._disarm()
         if self.held and not anyone_home:
@@ -767,6 +800,8 @@ class Engine:
         would join it and be the same. What still detects now is real.
         """
         if self.test_mode(now):
+            # Nothing starts again in test mode, nor once it is over.
+            self._stop_waiting()
             return []
         effects: list[Effect] = []
         for incident in list(self.incidents.values()):
@@ -969,6 +1004,12 @@ class Engine:
                 self._clear_pending()
                 assert self.mode is not None
                 self.status = ARMED[self.mode]
+        incident = self.active(Kind.INTRUSION)
+        if incident is not None and not self._unlocking_needs_someone():
+            # On the way out, or in and locked behind oneself: like at arming.
+            delay = self._config.mode_settings(self._mode_of(incident)).exit_delay
+            if delay > timedelta(0):
+                self._deadlines[_LEAVING] = now + delay
         return []
 
     def _on_unlocked(self, now: datetime) -> list[Effect]:
@@ -989,6 +1030,8 @@ class Engine:
             return []
         if self.status is Status.TRIGGERED:
             # Unlocking from inside must not end the alarm.
+            if not self._unlocking_needs_someone():
+                self._welcome()
             incident = self.active(Kind.INTRUSION)
             if incident is not None and not incident.unlocked:
                 incident = replace(incident, unlocked=True)
@@ -1061,10 +1104,11 @@ class Engine:
     ) -> list[Effect]:
         """An armed sensor opened, or stopped answering for too long."""
         if self.status is Status.TRIGGERED:
-            return self._add_sensor(Kind.INTRUSION, sensor, unanswered=unanswered)
-        # Nobody comes home by a sensor that stops answering: no entry delay.
-        role = Role.PERIMETER if unanswered else self._config.sensors[sensor]
-        if self.status is Status.PENDING and role is not Role.PERIMETER:
+            return self._on_trigger_in_alarm(sensor, now, unanswered)
+        if (
+            self.status is Status.PENDING
+            and self._role(sensor, unanswered) is not Role.PERIMETER
+        ):
             # Entry route and inside follow the running entry delay.
             return []
         hits = {sensor: _Hit(now, unanswered)}
@@ -1079,10 +1123,7 @@ class Engine:
                     # In the logbook, on purpose not on the phone.
                     self._named.add(sensor)
                 return [SensorUnconfirmed(sensor, self.mode, unanswered)]
-        roles = {
-            Role.PERIMETER if hit.unanswered else self._config.sensors[s]
-            for s, hit in hits.items()
-        }
+        roles = {self._role(s, hit.unanswered) for s, hit in hits.items()}
         assert self.mode is not None
         if (
             Role.ENTRY in roles
@@ -1094,6 +1135,118 @@ class Engine:
             tuple(hits), now, unanswered={s for s, hit in hits.items() if hit.unanswered}
         )
 
+    def _role(self, sensor: str, unanswered: bool) -> Role:
+        """Return the role of a detection.
+
+        Nobody comes home by a sensor that stops answering: no entry delay.
+        """
+        return Role.PERIMETER if unanswered else self._config.sensors[sensor]
+
+    def _on_trigger_in_alarm(
+        self, sensor: str, now: datetime, unanswered: bool
+    ) -> list[Effect]:
+        """A sensor joins the break-in alarm and may start it again.
+
+        The entry route and inside only do if nobody comes home: they wait for
+        the entry delay, like without an alarm.
+        """
+        incident = self.active(Kind.INTRUSION)
+        assert incident is not None
+        updated = self._joined(incident, sensor, unanswered)
+        device = self._config.device(sensor)
+        still_released = frozenset(
+            s for s in incident.released if self._config.device(s) != device
+        )
+        new = updated.sensors != incident.sensors or still_released != incident.released
+        on_the_way = self._role(sensor, unanswered) is not Role.PERIMETER
+        roles: set[Role] = set()
+        if on_the_way and self._comes_home(incident, now):
+            if new:
+                # Now in the alarm, but not used up.
+                listed = {s for s in updated.sensors if self._config.device(s) == device}
+                updated = replace(updated, released=incident.released | listed)
+            new = False
+        else:
+            updated = replace(updated, released=still_released)
+            if not on_the_way or _AGAIN not in self._deadlines:
+                roles = self._confirming(sensor, now, unanswered)
+        self.incidents[incident.id] = updated
+        if not new and replace(updated, released=incident.released) == incident:
+            return []
+        if new and roles and self._starts_again(incident, now):
+            delay = self._config.mode_settings(self._mode_of(incident)).entry_delay
+            # Strict: unlocked, but nobody at home yet. Motion may be first.
+            waits = Role.ENTRY in roles or self._was_unlocked(incident)
+            if Role.PERIMETER in roles or not waits or delay <= timedelta(0):
+                return self._start_again(updated, sensor, now)
+            self._deadlines[_AGAIN] = now + delay
+            self._again_by = sensor
+        return [AlarmUpdated(updated, UpdateReason.SENSOR_ADDED, sensor)]
+
+    def _comes_home(self, incident: Incident, now: datetime) -> bool:
+        """Return whether the entry route and inside detect people who may be there."""
+        if self.anyone_home:
+            return True
+        if self._was_unlocked(incident):
+            return not self._unlocking_needs_someone()
+        return now < self._deadlines.get(_LEAVING, now)
+
+    def _was_unlocked(self, incident: Incident) -> bool:
+        """Return whether the door was unlocked during the alarm and still is.
+
+        Armed by hand behind an unlocked door, nobody has unlocked anything.
+        """
+        return self.lock_position is LockState.UNLOCKED and (
+            incident.unlocked or not self.forced
+        )
+
+    def _welcome(self) -> None:
+        """Somebody unlocked the door or came home during a break-in alarm.
+
+        Nothing waits to start it again. And the entry route and motion in the
+        alarm may do so once more later, or a break-in through the front door
+        would be silent as soon as somebody came home once.
+        """
+        incident = self.active(Kind.INTRUSION)
+        if incident is None:
+            return
+        self._stop_waiting()
+        passed = frozenset(
+            sensor
+            for sensor, role in self._config.sensors.items()
+            if role in (Role.ENTRY, Role.INTERIOR)
+        )
+        self.incidents[incident.id] = replace(
+            incident, released=passed.intersection(incident.sensors)
+        )
+        # They confirm no window either.
+        self._hits = {s: hit for s, hit in self._hits.items() if s not in passed}
+
+    def _stop_waiting(self) -> None:
+        self._deadlines.pop(_AGAIN, None)
+        self._again_by = None
+
+    def _confirming(self, sensor: str, now: datetime, unanswered: bool) -> set[Role]:
+        """Return the roles of what could have raised an alarm itself.
+
+        Empty for one of a confirmation group that is alone.
+        """
+        if (group := self._config.confirm_group(sensor)) is None:
+            return {self._role(sensor, unanswered)}
+        self._hits[sensor] = _Hit(now, unanswered)
+        hits = self._recent_hits(group, now)
+        incident = self.active(Kind.INTRUSION)
+        in_alarm = {self._config.device(s) for s in incident.sensors} if incident else set()
+        # Open in the alarm already: cannot detect again.
+        spent = {
+            s
+            for s in group.sensors
+            if self._config.device(s) in in_alarm and self.sensors.get(s) is SensorState.OPEN
+        }
+        if len({self._config.device(s) for s in hits}) < self._needed(group, hits, spent):
+            return set()
+        return {self._role(s, hit.unanswered) for s, hit in hits.items()}
+
     def _recent_hits(self, group: ConfirmGroup, now: datetime) -> dict[str, _Hit]:
         """Return the sensors that detected within the window, oldest first."""
         members = group.sensors & self._counting(self.mode)
@@ -1104,7 +1257,9 @@ class Engine:
         }
         return dict(sorted(recent.items(), key=lambda item: item[1].when))
 
-    def _needed(self, group: ConfirmGroup, hits: Mapping[str, _Hit]) -> int:
+    def _needed(
+        self, group: ConfirmGroup, hits: Mapping[str, _Hit], spent: Collection[str] = ()
+    ) -> int:
         """Return how many devices have to detect.
 
         A sensor that cannot detect now (does not count in the mode, open since
@@ -1117,6 +1272,7 @@ class Engine:
             if sensor in hits
             or (
                 self.sensors.get(sensor) in (SensorState.OPEN, SensorState.CLOSED)
+                and sensor not in spent
                 and (sensor not in self.bypassed or sensor in self._hits)
             )
         }
@@ -1172,6 +1328,8 @@ class Engine:
 
     def _resume_after_alarm(self, incident: Incident, now: datetime) -> list[Effect]:
         """Arm again after an acknowledged intrusion alarm (or disarm after a manual one)."""
+        # What detected during the alarm confirms nothing after it.
+        self._hits.clear()
         if self.mode is None:
             self.status = Status.DISARMED
             self.acknowledged = False
@@ -1211,8 +1369,14 @@ class Engine:
     # Water, smoke, carbon monoxide, gas and heat
 
     def _raise_hazard(self, kind: Kind, sensor: str, now: datetime) -> list[Effect]:
-        if self.active(kind) is not None:
-            return self._add_sensor(kind, sensor)
+        if (incident := self.active(kind)) is not None:
+            updated = self._joined(incident, sensor)
+            if updated == incident:
+                return []
+            if updated.sensors != incident.sensors and self._starts_again(incident, now):
+                return self._start_again(updated, sensor, now)
+            self.incidents[incident.id] = updated
+            return [AlarmUpdated(updated, UpdateReason.SENSOR_ADDED, sensor)]
         test = self.test_mode(now)
         incident = Incident(
             id=self._new_token(),
@@ -1256,24 +1420,50 @@ class Engine:
                 result.append(sensor)
         return result
 
-    def _add_sensor(
-        self, kind: Kind, sensor: str, *, unanswered: bool = False
-    ) -> list[Effect]:
-        incident = self.active(kind)
-        assert incident is not None
+    def _joined(self, incident: Incident, sensor: str, unanswered: bool = False) -> Incident:
+        """Return the alarm with one more sensor (the same if its device is in it)."""
         sensors = tuple(self._dedupe([*incident.sensors, sensor]))
         silent = incident.unanswered
         if not unanswered:
             # Detects after all.
             device = self._config.device(sensor)
             silent = tuple(s for s in silent if self._config.device(s) != device)
-        elif sensor in sensors and sensor not in incident.sensors:
-            silent = (*silent, sensor)
-        updated = replace(incident, sensors=sensors, unanswered=silent, cleared=False)
-        if updated == incident:
-            return []
-        self.incidents[incident.id] = updated
-        return [AlarmUpdated(updated, UpdateReason.SENSOR_ADDED, sensor)]
+        elif sensor in sensors and (
+            sensor not in incident.sensors or sensor in incident.released
+        ):
+            silent = tuple(dict.fromkeys((*silent, sensor)))
+        return replace(incident, sensors=sensors, unanswered=silent, cleared=False)
+
+    def _starts_again(self, incident: Incident, now: datetime) -> bool:
+        """Return whether another device starts siren, script and event again.
+
+        Within the siren time it is the same break-in or leak. A device that is
+        in the alarm already never does: a loose contact would go on for good.
+        Except for the entry route and motion after somebody came home, see
+        ``_welcome``.
+        """
+        if incident.test or self.test_mode(now):
+            return False
+        duration = self._config.kind_settings(incident.kind).siren_duration
+        return now >= (incident.sounded or incident.started) + duration
+
+    def _mode_of(self, incident: Incident) -> Mode:
+        """Return the mode of now: everybody may have left since the alarm."""
+        return self.mode or incident.mode or self._presence_mode()
+
+    def _start_again(self, incident: Incident, sensor: str, now: datetime) -> list[Effect]:
+        settings = self._config.kind_settings(incident.kind)
+        mode, siren = None, settings.siren
+        if incident.kind is Kind.INTRUSION:
+            self._stop_waiting()
+            mode = self._mode_of(incident)
+            siren = self.siren_enabled[mode.base]
+        incident = replace(incident, mode=mode, siren=siren, sounded=now)
+        self.incidents[incident.id] = incident
+        if _END + incident.id in self._deadlines:
+            # Or the alarm would end in the middle of it.
+            self._deadlines[_END + incident.id] = now + settings.max_duration
+        return [AlarmRaised(incident, repeated_by=sensor)]
 
     def _add(self, incident: Incident, now: datetime) -> None:
         self.incidents[incident.id] = incident
@@ -1287,6 +1477,9 @@ class Engine:
         """Drop an alarm; return whether the siren has to go off."""
         self.incidents.pop(incident.id, None)
         self._deadlines.pop(_END + incident.id, None)
+        if incident.kind is Kind.INTRUSION and not incident.detached:
+            self._stop_waiting()
+            self._deadlines.pop(_LEAVING, None)
         return incident.siren and not any(i.siren for i in self.incidents.values())
 
     # Deadlines and faults
@@ -1301,6 +1494,14 @@ class Engine:
         if key == _ENTRY:
             if self.status is Status.PENDING:
                 return self._raise_intrusion((), now)
+            return []
+        if key == _AGAIN:
+            incident, sensor = self.active(Kind.INTRUSION), self._again_by
+            self._stop_waiting()
+            if incident is None or sensor is None:
+                return []
+            return self._start_again(incident, sensor, now)
+        if key == _LEAVING:
             return []
         if key == _TEST_MODE:
             self.test_mode_on = False
@@ -1396,6 +1597,7 @@ class Engine:
             "pending_sensor": self._pending[0] if self._pending else None,
             "pending_more": list(self._pending[1:]),
             "pending_unlock": self._pending_unlock,
+            **({"again_by": self._again_by} if self._again_by else {}),
             "deadlines": {k: v.isoformat() for k, v in self._deadlines.items()},
             "faults": sorted(self._faults),
             "held": self.held,
@@ -1474,6 +1676,8 @@ class Engine:
         if sensor := data.get("pending_sensor"):
             engine._pending = (sensor, *data.get("pending_more", ()))
         engine._pending_unlock = data.get("pending_unlock", False)
+        if (sensor := data.get("again_by")) in known:
+            engine._again_by = sensor
         engine._deadlines = {
             key: moment
             for key, when in data.get("deadlines", {}).items()

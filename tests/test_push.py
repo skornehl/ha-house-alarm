@@ -948,3 +948,29 @@ async def test_only_phones_get_pushes(
     assert found[0].service == "mobile_app_test_phone_a"
     assert "is not a phone with the companion app" in caplog.text
     assert "Phone gone no longer exists" in caplog.text
+
+
+async def test_an_alarm_that_starts_again_is_confirmed_again(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Its push is as important as the first: twice more without a receipt."""
+    await setup_alarm(hass, _options(house, phones, **{CONF_CONFIRMATION: True}))
+    a = phones["a"]
+    await arm_away(hass, freezer)
+    await set_state(hass, WINDOW_B, "on")
+    for _ in range(5):
+        await later(hass, freezer, 61)
+    assert len(a.calls) == 3
+    await set_state(hass, WINDOW_A, "on")
+    # The time is the one of now, not of the first detection.
+    time = dt_util.as_local(dt_util.utcnow()).strftime("%H:%M")
+    assert a.calls[-1].data["message"] == (
+        f"Kitchen window, test_window_a opened at {time}. Nobody at home, door locked."
+    )
+    for _ in range(5):
+        await later(hass, freezer, 61)
+    assert len(a.calls) == 6
+

@@ -52,6 +52,7 @@ from .const import (
 )
 from .engine import (
     MAIN,
+    AlarmRaised,
     Effect,
     Engine,
     EngineConfig,
@@ -551,39 +552,44 @@ class HouseAlarm:
             return self._names[stored]
         return describe(self.hass, self.entity_id(stored)).name
 
-    def incident_values(
-        self, incident: Incident, *, for_event: bool = False
-    ) -> dict[str, Any]:
-        """Return what is known about an alarm.
+    def event_values(self, effect: AlarmRaised) -> dict[str, Any]:
+        """Return what events and hook scripts know about an alarm.
 
-        For texts: room, sensor, time and people as words. For events and
-        hook scripts: IDs, the first sensor, all sensors and the people.
+        IDs, the sensor that raised it (or started it again), all sensors and
+        the people.
         """
+        incident = effect.incident
+        sensor = effect.repeated_by or next(iter(incident.sensors), None)
+        entity_id = self.entity_id(sensor) if sensor else None
+        place = describe(self.hass, entity_id) if entity_id else None
+        return {
+            "incident": incident.id,
+            "kind": incident.kind.value,
+            "mode": incident.mode.value if incident.mode else None,
+            "test": incident.test,
+            "manual": incident.manual,
+            "repeated": effect.repeated_by is not None,
+            "entity_id": entity_id,
+            "sensor": place.name if place else None,
+            "room": place.room if place else None,
+            "sensors": [self.entity_id(stored) for stored in incident.sensors],
+            "unavailable": [self.entity_id(stored) for stored in incident.unanswered],
+            "people": self.people_home(),
+            "started": incident.started.isoformat(),
+            **self.partition_values(incident.partition),
+        }
+
+    def incident_values(self, incident: Incident) -> dict[str, Any]:
+        """Return what is known about an alarm as words, for texts."""
         entity_ids = [self.entity_id(stored) for stored in incident.sensors]
         places = [describe(self.hass, entity_id) for entity_id in entity_ids]
         people = self.people_home()
-        if for_event:
-            first = places[0] if places else None
-            return {
-                "incident": incident.id,
-                "kind": incident.kind.value,
-                "mode": incident.mode.value if incident.mode else None,
-                "test": incident.test,
-                "manual": incident.manual,
-                "entity_id": entity_ids[0] if entity_ids else None,
-                "sensor": first.name if first else None,
-                "room": first.room if first else None,
-                "sensors": entity_ids,
-                "unavailable": [self.entity_id(stored) for stored in incident.unanswered],
-                "people": people,
-                "started": incident.started.isoformat(),
-                **self.partition_values(incident.partition),
-            }
         rooms = list(dict.fromkeys(place.room for place in places if place.room))
         return {
             "room": ", ".join(rooms) or text(self.hass, "unknown_room"),
             "sensor": ", ".join(place.name for place in places) or text(self.hass, "manual"),
-            "time": dt_util.as_local(incident.started).strftime("%H:%M"),
+            # Of the last start: in the evening, the morning would be wrong.
+            "time": dt_util.as_local(incident.sounded or incident.started).strftime("%H:%M"),
             "people": ", ".join(people) or text(self.hass, "nobody"),
             "partition": self.partition_name(incident.partition),
         }

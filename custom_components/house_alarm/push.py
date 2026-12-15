@@ -363,6 +363,10 @@ class Pusher:
     @callback
     def _on_effect(self, effect: Effect) -> None:
         if isinstance(effect, AlarmRaised | AlarmUpdated):
+            if isinstance(effect, AlarmRaised) and effect.repeated_by:
+                # Like a new alarm: sent again without a receipt, too.
+                for key in [key for key in self._resends if key[0] == effect.incident.id]:
+                    del self._resends[key]
             self._send_alarm(effect.incident)
         elif isinstance(effect, AlarmAcknowledged):
             source = self._alarm.ack_source

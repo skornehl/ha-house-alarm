@@ -210,6 +210,8 @@ class Pusher:
         self._resends: dict[tuple[str, str], int] = {}
         # (alarm, phone) -> when it was sent again after swiping it away.
         self._last_resend: dict[tuple[str, str], datetime] = {}
+        # Swiped away again within the interval: sent once it is over.
+        self._deferred: set[tuple[str, str]] = set()
         # What arming told in the current step, for one push per phone.
         self._arming: list[ArmingWarning | PartitionsOff] = []
 
@@ -653,10 +655,22 @@ class Pusher:
         key = (incident.id, phone.device_id)
         last = self._last_resend.get(key)
         if last is not None and now - last < RESEND_INTERVAL:
-            _LOGGER.debug("Not sending the alarm push to %s again so soon", phone.name)
+            # Not again so soon, but it has to come back.
+            if key not in self._deferred:
+                self._deferred.add(key)
+                wait = (last + RESEND_INTERVAL - now).total_seconds()
+                self._later(wait, lambda: self._async_resend(phone, incident.id))
             return
         self._last_resend[key] = now
         self._spawn(self._async_send(phone, self.alarm_payload(incident), incident.id))
+
+    async def _async_resend(self, phone: Phone, incident_id: str) -> None:
+        self._deferred.discard((incident_id, phone.device_id))
+        if (incident := self._alarm.house.incidents.get(incident_id)) is None:
+            # Acknowledged or over in the meantime.
+            return
+        self._last_resend[(incident_id, phone.device_id)] = dt_util.utcnow()
+        await self._async_send(phone, self.alarm_payload(incident), incident_id)
 
     @callback
     def _on_received(self, event: Event) -> None:

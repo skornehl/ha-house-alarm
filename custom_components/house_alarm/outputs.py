@@ -13,11 +13,21 @@ from homeassistant.components.siren.const import (
     ATTR_VOLUME_LEVEL,
     SirenEntityFeature,
 )
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_SUPPORTED_FEATURES, STATE_OFF
-from homeassistant.core import CALLBACK_TYPE, callback
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    ATTR_SUPPORTED_FEATURES,
+    STATE_OFF,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+)
+from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.event import async_track_point_in_utc_time
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_point_in_utc_time,
+    async_track_state_change_event,
+)
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -51,6 +61,11 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
+# Seconds between tries to turn off a siren that is still on; the last repeats.
+OFF_RETRIES = (10, 30, 60, 300)
+# A siren that does not answer: tried again once it is back.
+_AWAY = (STATE_UNAVAILABLE, STATE_UNKNOWN)
+
 
 class Outputs:
     """Turns the siren on and off, starts the hook scripts, fires bus events."""
@@ -62,11 +77,22 @@ class Outputs:
         self._unsub: CALLBACK_TYPE | None = None
         # Turns off a siren that cannot take a duration itself.
         self._siren_timer: CALLBACK_TYPE | None = None
+        # Turned off, but it has not said "off" yet: tried again until it
+        # does, also after a restart. Nothing else turns off a siren without
+        # a duration of its own.
+        self.off_owed = False
+        self._off_tries = 0
+        self._off_retry: CALLBACK_TYPE | None = None
+        self._unsub_siren: CALLBACK_TYPE | None = None
 
     @callback
     def async_start(self) -> None:
-        """Follow the alarm."""
+        """Follow the alarm and the siren."""
         self._unsub = self._alarm.async_add_effect_listener(self._on_effect)
+        if (siren := self._siren()) is not None:
+            self._unsub_siren = async_track_state_change_event(
+                self.hass, [siren], self._on_siren_state
+            )
 
     @callback
     def async_resume(self) -> None:
@@ -77,6 +103,8 @@ class Outputs:
         or turn the siren off if that time is over.
         """
         if not any(incident.siren for incident in self._alarm.house.incidents.values()):
+            if self.off_owed:
+                self._siren_off()
             return
         if sounding := self._sounding(dt_util.utcnow()):
             self._set_siren_timer(max(self._siren_end(incident) for incident in sounding))
@@ -91,7 +119,11 @@ class Outputs:
         if self._unsub is not None:
             self._unsub()
             self._unsub = None
+        if self._unsub_siren is not None:
+            self._unsub_siren()
+            self._unsub_siren = None
         self._cancel_siren_timer()
+        self._cancel_off_retry()
 
     @callback
     def _on_effect(self, effect: Effect) -> None:
@@ -196,11 +228,12 @@ class Outputs:
         if volume is not None and SirenEntityFeature.VOLUME_SET in features:
             data[ATTR_VOLUME_LEVEL] = volume / 100
         self._cancel_siren_timer()
+        self._owe_off(False)
         if SirenEntityFeature.DURATION in features:
             data[ATTR_DURATION] = duration
         else:
             self._set_siren_timer(until)
-        self._spawn(self._async_call("siren", "turn_on", data))
+        self._spawn(self._async_siren_on(data))
 
     def _siren_after(self, incident: Incident, siren_off: bool) -> None:
         """An alarm is over: turn the siren off unless another one still needs it."""
@@ -232,7 +265,75 @@ class Outputs:
     def _siren_off(self) -> None:
         self._cancel_siren_timer()
         if (siren := self._siren()) is not None:
-            self._spawn(self._async_call("siren", "turn_off", {ATTR_ENTITY_ID: siren}))
+            self._owe_off(True)
+            self._off_tries = 0
+            self._spawn(self._async_siren_off(siren))
+
+    async def _async_siren_on(self, data: dict[str, Any]) -> None:
+        try:
+            await self.hass.services.async_call("siren", "turn_on", data, blocking=True)
+        except (HomeAssistantError, ValueError) as err:
+            if ATTR_TONE not in data:
+                _LOGGER.error("siren.turn_on for %s failed: %s", data[ATTR_ENTITY_ID], err)
+                return
+            if not self._sounding(dt_util.utcnow()):
+                # "Alarm off" came while it was trying: no second try.
+                return
+            # A siren rejects a tone it no longer has with a ValueError;
+            # sounding without the tone beats not sounding.
+            _LOGGER.warning(
+                "%s did not take tone %s (%s), turning it on without",
+                data[ATTR_ENTITY_ID],
+                data[ATTR_TONE],
+                err,
+            )
+            await self._async_siren_on({k: v for k, v in data.items() if k != ATTR_TONE})
+
+    async def _async_siren_off(self, siren: str) -> None:
+        self._cancel_off_retry()
+        await self._async_call("siren", "turn_off", {ATTR_ENTITY_ID: siren})
+        if not self.off_owed:
+            return
+        state = self.hass.states.get(siren)
+        if state is None or state.state == STATE_OFF:
+            self._owe_off(False)
+            return
+        if state.state in _AWAY:
+            # Home Assistant skips it: tried again once it is back.
+            return
+        delay = OFF_RETRIES[min(self._off_tries, len(OFF_RETRIES) - 1)]
+        self._off_tries += 1
+        _LOGGER.warning("%s is still on, trying again in %s s", siren, delay)
+
+        @callback
+        def again(_now: datetime) -> None:
+            self._off_retry = None
+            self._spawn(self._async_siren_off(siren))
+
+        self._off_retry = async_call_later(self.hass, delay, again)
+
+    @callback
+    def _on_siren_state(self, event: Event[EventStateChangedData]) -> None:
+        if not self.off_owed or (new := event.data["new_state"]) is None:
+            return
+        if new.state == STATE_OFF:
+            self._owe_off(False)
+            self._cancel_off_retry()
+            return
+        old = event.data["old_state"]
+        if new.state not in _AWAY and (old is None or old.state in _AWAY):
+            # Back, and not off.
+            self._spawn(self._async_siren_off(new.entity_id))
+
+    def _owe_off(self, owed: bool) -> None:
+        if owed != self.off_owed:
+            self.off_owed = owed
+            self._alarm.async_save_soon()
+
+    def _cancel_off_retry(self) -> None:
+        if self._off_retry is not None:
+            self._off_retry()
+            self._off_retry = None
 
     def _cancel_siren_timer(self) -> None:
         if self._siren_timer is not None:
@@ -255,18 +356,6 @@ class Outputs:
         try:
             await self.hass.services.async_call(domain, service, data, blocking=True)
         except (HomeAssistantError, ValueError) as err:
-            # A siren rejects a tone it no longer has with a ValueError;
-            # sounding without the tone beats not sounding.
-            if domain == "siren" and ATTR_TONE in data:
-                _LOGGER.warning(
-                    "%s did not take tone %s (%s), turning it on without",
-                    data[ATTR_ENTITY_ID],
-                    data[ATTR_TONE],
-                    err,
-                )
-                data = {key: value for key, value in data.items() if key != ATTR_TONE}
-                await self._async_call(domain, service, data)
-                return
             _LOGGER.error("%s.%s for %s failed: %s", domain, service, data[ATTR_ENTITY_ID], err)
 
     def _spawn(self, coro: Coroutine[Any, Any, None]) -> None:

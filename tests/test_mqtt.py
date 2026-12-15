@@ -31,6 +31,7 @@ from homeassistant.util import dt as dt_util
 
 from .conftest import (
     CELLAR_WINDOW,
+    DOOR,
     GATE,
     LOCK,
     entity,
@@ -458,6 +459,64 @@ async def test_arming_with_a_code_when_asked_for(
     assert results(mqtt_mock)[-1]["result"] == "code_required"
     await command(hass, {"command": "ARM_HOME", "code": "1111"})
     assert entry.runtime_data.engine.status is Status.ARMED_HOME
+
+
+async def test_arming_the_house_weakens_no_partition_without_a_code(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    mqtt_mock: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The cellar follows the house: ARM_HOME on the house would change it too."""
+    entry = await setup_mqtt_house(hass, house, make_user("anna", "1111"))
+    alarm = entry.runtime_data
+    cellar = alarm.house.partitions[CELLAR]
+    alarm.arm(Mode.AWAY, CELLAR)
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert (alarm.engine.status, cellar.status) == (Status.DISARMED, Status.ARMED_AWAY)
+    await command(hass, "ARM_HOME")
+    assert results(mqtt_mock)[-1] == {"command": "ARM_HOME", "result": "code_required"}
+    assert (alarm.engine.status, cellar.mode) == (Status.DISARMED, Mode.AWAY)
+    await command(hass, {"command": "ARM_HOME", "code": "1111"})
+    assert results(mqtt_mock)[-1]["result"] == "ok"
+    assert cellar.mode is Mode.HOME
+
+
+async def test_arming_the_house_with_every_partition_off_needs_no_code(
+    hass: HomeAssistant, house: dict[str, str], mqtt_mock: MagicMock
+) -> None:
+    entry = await setup_mqtt_house(hass, house, make_user("anna", "1111"))
+    await command(hass, "ARM_AWAY")
+    assert results(mqtt_mock)[-1]["result"] == "ok"
+    assert entry.runtime_data.engine.status is Status.ARMING
+
+
+@pytest.mark.parametrize("state", ["pending", "triggered"])
+async def test_arming_during_an_entry_delay_or_an_alarm_says_so(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    mqtt_mock: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    state: str,
+) -> None:
+    """Nothing changes then: the keypad is not told "ok"."""
+    entry = await setup_mqtt_house(hass, house, make_user("anna", "1111"))
+    alarm = entry.runtime_data
+    await set_state(hass, LOCK, "locked")
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    if state == "pending":
+        await set_state(hass, DOOR, "on")
+    else:
+        alarm.trigger()
+        await hass.async_block_till_done()
+    assert alarm.engine.status.value == state
+    await command(hass, {"command": "ARM_HOME", "code": "1111"})
+    assert results(mqtt_mock)[-1] == {"command": "ARM_HOME", "result": "not_now"}
+    assert alarm.engine.status.value == state
 
 
 async def test_reconnect_and_reload_of_mqtt(

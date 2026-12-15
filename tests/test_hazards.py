@@ -30,7 +30,11 @@ from custom_components.house_alarm.push import ACK_PREFIX, EVENT_ACTION, EVENT_C
 from custom_components.house_alarm.runtime import ISSUE_NO_PHONE
 from homeassistant.core import EventOrigin, HomeAssistant, ServiceCall
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers import entity_registry as er, issue_registry as ir
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 
 from .conftest import (
     HOOK,
@@ -294,6 +298,38 @@ async def test_no_phone_at_all_raises_an_issue(
     await hass.async_block_till_done()
     assert _issue(hass) is not None
     options = {**options, RECIPIENTS[Kind.SMOKE]: [phones["a"].device_id]}
+    hass.config_entries.async_update_entry(entry, options=options)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _issue(hass) is None
+
+
+@pytest.mark.parametrize("kind", [Kind.INTRUSION, Kind.WATER, Kind.SMOKE])
+async def test_picked_phones_that_are_gone(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    kind: Kind,
+) -> None:
+    """An empty list reaches nobody on purpose; a picked one that is gone does not."""
+    picked = {RECIPIENTS[kind]: [phones["a"].device_id]}
+    await setup_alarm(hass, make_options(house, **picked))
+    assert _issue(hass) is None
+    # The phone was replaced and the old one deleted: at once, not at the next start.
+    dr.async_get(hass).async_remove_device(phones["a"].device_id)
+    await hass.async_block_till_done()
+    issue = _issue(hass)
+    assert issue is not None
+    names = {Kind.INTRUSION: "break-in", Kind.WATER: "water", Kind.SMOKE: "smoke"}
+    assert issue.translation_placeholders == {"kinds": names[kind]}
+
+
+async def test_picked_phones_that_come_back(
+    hass: HomeAssistant, house: dict[str, str], phones: dict[str, TestPhone]
+) -> None:
+    entry = await setup_alarm(hass, make_options(house, **{RECIPIENTS[Kind.WATER]: ["gone"]}))
+    assert _issue(hass) is not None
+    options = {**entry.options, RECIPIENTS[Kind.WATER]: [phones["b"].device_id]}
     hass.config_entries.async_update_entry(entry, options=options)
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()

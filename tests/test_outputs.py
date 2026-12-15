@@ -1,6 +1,7 @@
 """Siren, hook scripts and bus events."""
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
@@ -316,3 +317,134 @@ async def test_siren_without_the_tone(
         {"entity_id": SIREN, "duration": 180},
     ]
     assert "did not take tone tone_b" in caplog.text
+
+
+class _Siren:
+    """A siren without its own duration whose state follows the calls that work."""
+
+    def __init__(self, hass: HomeAssistant, failures: int = 0) -> None:
+        self.hass = hass
+        self.calls: list[str] = []
+        self.failures = failures
+        hass.states.async_set(SIREN, "off", NO_DURATION)
+        hass.services.async_register("siren", "turn_on", self.turn_on)
+        hass.services.async_register("siren", "turn_off", self.turn_off)
+
+    async def turn_on(self, call: ServiceCall) -> None:
+        self.calls.append("on")
+        self.hass.states.async_set(SIREN, "on", NO_DURATION)
+
+    async def turn_off(self, call: ServiceCall) -> None:
+        self.calls.append("off")
+        state = self.hass.states.get(SIREN)
+        if state is not None and state.state == "unavailable":
+            # Home Assistant skips an entity that is not available.
+            return
+        if self.failures:
+            self.failures -= 1
+            raise HomeAssistantError("no answer")
+        self.hass.states.async_set(SIREN, "off", NO_DURATION)
+
+
+async def test_turning_the_siren_off_is_tried_until_it_is_off(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Without a duration of its own nothing else turns it off."""
+    siren = _Siren(hass, failures=2)
+    entry = await setup_alarm(hass, _options(house))
+    entry.runtime_data.trigger()
+    await hass.async_block_till_done()
+    await later(hass, freezer, 181)
+    assert siren.calls == ["on", "off"]
+    # Another attribute: no extra try, the pause goes on.
+    hass.states.async_set(SIREN, "on", {**NO_DURATION, "volume": 1})
+    await hass.async_block_till_done()
+    assert siren.calls == ["on", "off"]
+    await later(hass, freezer, 10)
+    assert siren.calls == ["on", "off", "off"]
+    await later(hass, freezer, 30)
+    assert siren.calls == ["on", "off", "off", "off"]
+    state = hass.states.get(SIREN)
+    assert state is not None and state.state == "off"
+    # Off: nothing more, also when somebody turns it on by hand later.
+    hass.states.async_set(SIREN, "on", NO_DURATION)
+    await later(hass, freezer, 3600)
+    assert siren.calls.count("off") == 3
+    assert "is still on, trying again" in caplog.text
+
+
+async def test_a_siren_that_was_away_is_turned_off_when_it_is_back(
+    hass: HomeAssistant, house: dict[str, str], freezer: FrozenDateTimeFactory
+) -> None:
+    siren = _Siren(hass)
+    entry = await setup_alarm(hass, _options(house))
+    entry.runtime_data.trigger()
+    await hass.async_block_till_done()
+    hass.states.async_set(SIREN, "unavailable", NO_DURATION)
+    entry.runtime_data.acknowledge(None, None)
+    await hass.async_block_till_done()
+    await later(hass, freezer, 3600)
+    assert siren.calls == ["on", "off"]
+    # Back, and still sounding.
+    hass.states.async_set(SIREN, "on", NO_DURATION)
+    await hass.async_block_till_done()
+    assert siren.calls == ["on", "off", "off"]
+    state = hass.states.get(SIREN)
+    assert state is not None and state.state == "off"
+
+
+async def test_the_siren_is_turned_off_after_a_restart_too(
+    hass: HomeAssistant, house: dict[str, str], freezer: FrozenDateTimeFactory
+) -> None:
+    siren = _Siren(hass, failures=1)
+    entry = await setup_alarm(hass, _options(house))
+    entry.runtime_data.trigger()
+    await hass.async_block_till_done()
+    entry.runtime_data.acknowledge(None, None)
+    await hass.async_block_till_done()
+    assert siren.calls == ["on", "off"]
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert siren.calls == ["on", "off", "off"]
+    state = hass.states.get(SIREN)
+    assert state is not None and state.state == "off"
+    # Nothing owed any more.
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert siren.calls.count("off") == 2
+
+
+async def test_no_second_try_with_the_tone_after_alarm_off(
+    hass: HomeAssistant, house: dict[str, str]
+) -> None:
+    """The first try without the tone came back after "Alarm off": not again."""
+    hass.states.async_set(SIREN, "off", {"supported_features": 1 | 2 | 4, "available_tones": ["tone_b"]})
+    order: list[str] = []
+    gate = asyncio.Event()
+
+    async def turn_on(call: ServiceCall) -> None:
+        if "tone" in call.data:
+            order.append("on with tone")
+            await gate.wait()
+            raise HomeAssistantError("timeout")
+        order.append("on without tone")
+
+    async def turn_off(call: ServiceCall) -> None:
+        order.append("off")
+
+    hass.services.async_register("siren", "turn_on", turn_on)
+    hass.services.async_register("siren", "turn_off", turn_off)
+    entry = await setup_alarm(hass, _options(house))
+    entry.runtime_data.trigger()
+    for _ in range(5):
+        await asyncio.sleep(0)
+    entry.runtime_data.acknowledge(None, None)
+    for _ in range(5):
+        await asyncio.sleep(0)
+    gate.set()
+    await hass.async_block_till_done()
+    assert order == ["on with tone", "off"]
+

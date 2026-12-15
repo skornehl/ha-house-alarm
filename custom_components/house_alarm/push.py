@@ -622,6 +622,9 @@ class Pusher:
             return
         self._resends[key] = resends + 1
         _LOGGER.info("No receipt from %s, sending the alarm push again", phone.name)
+        if payload["data"]["push"] == IOS_CRITICAL:
+            # An iPhone sends no receipts, so it rang already.
+            payload = {**payload, "data": {**payload["data"], "push": IOS_ALARM}}
         self._spawn(self._async_send(phone, payload, incident_id))
 
     def _spawn(self, coro: Coroutine[Any, Any, None]) -> None:
@@ -656,9 +659,10 @@ class Pusher:
         user_id = event.context.user_id
         if (device_id := event.data.get(ATTR_DEVICE_ID)) is not None:
             claimed = next((phone for phone in allowed if phone.device_id == device_id), None)
-            if claimed is None or not user_id or not claimed.user_ids:
+            if claimed is None or user_id in claimed.user_ids:
                 return claimed
-            if user_id in claimed.user_ids:
+            if not user_id or not claimed.user_ids:
+                _LOGGER.info("Nobody knows whose phone %s is, its ID is enough", claimed.name)
                 return claimed
             _LOGGER.warning(
                 "A phone claims to be %s, but another user sent it", claimed.name

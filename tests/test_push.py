@@ -237,9 +237,11 @@ async def test_the_button_works_for_every_honest_phone(
     house: dict[str, str],
     phones: dict[str, TestPhone],
     freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
     case: str,
 ) -> None:
     """When in doubt, "Alarm off" has to work."""
+    caplog.set_level("INFO", "custom_components.house_alarm")
     a, b = phones["a"], phones["b"]
     (app,) = [e for e in hass.config_entries.async_entries("mobile_app") if e.title == "Test Phone A"]
     if case == "no user":
@@ -258,6 +260,7 @@ async def test_the_button_works_for_every_honest_phone(
     _press(hass, a.calls[0], device_id=a.device_id, user_id=b.user_id)
     await hass.async_block_till_done()
     assert entry.runtime_data.engine.display_status == "acknowledged"
+    assert ("Nobody knows whose phone Test Phone A is" in caplog.text) is (case == "no user")
 
 
 CRITICAL = {
@@ -293,6 +296,43 @@ async def test_critical_pushes_for_iphones(
     first, water = a.calls[0].data["data"], a.calls[4].data["data"]
     assert first.keys() == water.keys()
     assert (first["channel"], first["sticky"]) == ("alarm_stream", True)
+
+
+async def test_critical_pushes_ring_once_without_a_receipt(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """iPhones send no receipts: the two pushes after it would ring at full volume, too."""
+    changes = {CONF_CRITICAL: ["smoke"], CONF_CONFIRMATION: True}
+    await setup_alarm(hass, _options(house, phones, **changes))
+    calls = phones["a"].calls
+    await set_state(hass, SMOKE, "on")
+    for _ in range(3):
+        await later(hass, freezer, 61)
+    first, *again = [call.data for call in calls]
+    assert first["data"]["push"] == CRITICAL
+    assert again == [{**first, "data": {**first["data"], "push": NORMAL}}] * 2
+
+
+async def test_critical_push_that_failed_is_sent_critical_again(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    attempts: list[ServiceCall] = []
+
+    async def fail(call: ServiceCall) -> None:
+        attempts.append(call)
+        raise HomeAssistantError("no push channel")
+
+    hass.services.async_register("notify", phones["a"].service, fail)
+    await setup_alarm(hass, _options(house, phones, **{CONF_CRITICAL: ["smoke"]}))
+    await set_state(hass, SMOKE, "on")
+    await later(hass, freezer, 30)
+    assert [call.data["data"]["push"] for call in attempts] == [CRITICAL] * 2
 
 
 @pytest.mark.parametrize("test_mode", [True, False])

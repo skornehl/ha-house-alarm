@@ -1290,6 +1290,13 @@ def test_home_assistant_stops_again_before_the_sensors_are_known() -> None:
     assert engine.last_heard(at(5002)) == at(5002)
 
 
+def test_a_deleted_sensor_does_not_stop_the_clock_of_the_others() -> None:
+    engine = restarted(wet(WATER_A, WATER_B), at(100))
+    engine.set_missing(WATER_A, at(200))
+    engine.set_sensor(WATER_B, OPEN, at(200), unloaded=True)
+    assert engine.last_heard(at(5000)) == at(5000)
+
+
 def test_an_outage_goes_on_over_a_restart() -> None:
     engine = wet()
     engine.set_sensor(WATER_A, GONE, at(100))

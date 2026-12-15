@@ -613,7 +613,8 @@ class Engine:
         """
         if not self._handled:
             return None
-        return self.stored_at if self._handled.keys() & self._unconfirmed else now
+        waiting = {s for s, handled in self._handled.items() if handled.gone is None}
+        return self.stored_at if waiting & self._unconfirmed else now
 
     def left_out(self) -> set[str]:
         """Return the bypassed sensors that would count otherwise."""

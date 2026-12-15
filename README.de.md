@@ -17,8 +17,8 @@ Eine Alarmanlage für Home Assistant, die du mit dem Türschloss scharf schaltes
   lauter Alarm (Push und Sirene).
 - **Wasser, Rauch, Kohlenmonoxid, Gas und Hitze** sind immer scharf. Push,
   Sirene und Quittieren funktionieren bei ihnen genauso.
-- Der Alarm-Push bleibt auf dem Handy und kommt wieder, wenn du ihn wegwischst.
-  Der Knopf **Alarm aus** quittiert den Alarm (Sirene aus, Push weg), schaltet
+- Der Alarm-Push bleibt auf dem Handy und kommt wieder, wenn du ihn wegwischst
+  (Android). Der Knopf **Alarm aus** quittiert den Alarm (Sirene aus, Push weg), schaltet
   das Haus aber nie unscharf.
 
 House Alarm nutzt Entitäten, die du schon hast: ein Schloss, Personen, Tür- und
@@ -692,10 +692,17 @@ nicht mehr unscharf.
 - Mit einem **Standardcode** in den Entitätseinstellungen des Panels könnte
   jeder ohne Code entschärfen. Ist einer gesetzt, meldet House Alarm eine
   Reparatur.
+- **Testmodus** und die Sirenen-Schalter brauchen keinen Code, auch nicht bei
+  scharfer Anlage: Jeder, der Home Assistant öffnen kann, kann sie schalten. Der
+  Testmodus macht jeden Alarm leise und ohne Sirene, auch Rauch, Gas und Wasser.
 
 ## Bekannte Einschränkungen
 
 - Empfangsbestätigungen gibt es nur auf Android; iPhones senden keine.
+- Auf iPhones ist ein Alarm-Push zeitkritisch: Er kommt durch einen Fokus, aber
+  nicht durch den Stummschalter, und er kommt nicht wieder, wenn du ihn
+  wegwischst. Der Alarmkanal, das Bleiben auf dem Handy und das Wiederkommen gibt
+  es nur auf Android.
 - Home Assistant schreibt fehlgeschlagene Cloud-Pushes (Zeitüberschreitung,
   Mengenbegrenzung) nur ins Log. House Alarm bemerkt sie nur mit
   Empfangsbestätigung.

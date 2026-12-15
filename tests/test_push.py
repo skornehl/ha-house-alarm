@@ -39,6 +39,7 @@ from custom_components.house_alarm.push import (
 from homeassistant.core import Context, EventOrigin, HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_capture_events,
@@ -111,6 +112,8 @@ async def test_alarm_push_and_button(
     assert push["data"] == {
         "tag": f"house_alarm_{incident.id}",
         "channel": "alarm_stream",
+        # iOS: through a focus and the silent switch (not critical).
+        "push": {"interruption-level": "time-sensitive"},
         "priority": "high",
         "ttl": 0,
         "sticky": True,
@@ -403,6 +406,33 @@ async def test_updates_and_endings(
     )
 
 
+@pytest.mark.parametrize(
+    ("language", "kind", "message"),
+    [
+        ("en", Kind.SMOKE, "TEST – not a real alarm. Raised by hand at {time}."),
+        ("en", Kind.WATER, "TEST – not a real alarm. Raised by hand at {time}."),
+        ("de", Kind.SMOKE, "TEST – kein echter Alarm. Von Hand ausgelöst um {time}."),
+        ("de", Kind.INTRUSION, "TEST – kein echter Alarm. Von Hand ausgelöst um {time}. Niemand zu Hause."),
+    ],
+)
+async def test_a_test_alarm_says_it_was_raised_by_hand(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    language: str,
+    kind: Kind,
+    message: str,
+) -> None:
+    """Not "Triggered by hand detects smoke": there is no sensor."""
+    hass.config.language = language
+    entry = await setup_alarm(hass, _options(house, phones))
+    entry.runtime_data.test_alarm(kind, Mode.AWAY, False)
+    await hass.async_block_till_done()
+    incident = next(iter(entry.runtime_data.house.incidents.values()))
+    time = dt_util.as_local(incident.started).strftime("%H:%M")
+    assert phones["a"].calls[-1].data["message"] == message.format(time=time)
+
+
 async def test_disarm_ends_the_alarm(
     hass: HomeAssistant,
     house: dict[str, str],
@@ -413,7 +443,7 @@ async def test_disarm_ends_the_alarm(
     await hass.async_block_till_done()
     push = phones["a"].calls[0].data
     assert push["title"] == "🚔 BREAK-IN: unknown"
-    assert push["message"].startswith("Triggered by hand opened at")
+    assert push["message"] == f"Raised by hand at {alarm_time(entry)}. Nobody at home."
     entry.runtime_data.disarm()
     await hass.async_block_till_done()
     assert phones["a"].calls[-1].data["message"] == "Disarmed: 🚔 BREAK-IN: unknown"
@@ -717,7 +747,7 @@ async def test_custom_texts_and_test_alarms(
     await hass.async_block_till_done()
     push = phones["a"].calls[-1].data
     assert push["title"] == "🕵️ Possible break-in: unknown"
-    assert push["message"].startswith("TEST – not a real alarm. Triggered by hand opened at")
+    assert push["message"].startswith("TEST – not a real alarm. Raised by hand at ")
 
 
 QUIET = {
@@ -799,7 +829,7 @@ async def test_real_alarms_stay_loud_in_test_mode(
     push = a.calls[-1]
     assert push.data["data"]["channel"] == "alarm_stream"
     assert "importance" not in push.data["data"]
-    assert "push" not in push.data["data"]
+    assert push.data["data"]["push"] == {"interruption-level": "time-sensitive"}
 
     # Test mode switched on during a real alarm: it stays loud.
     alarm.set_test_mode(True)

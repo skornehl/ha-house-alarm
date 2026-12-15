@@ -112,7 +112,7 @@ async def test_alarm_push_and_button(
     assert push["data"] == {
         "tag": f"house_alarm_{incident.id}",
         "channel": "alarm_stream",
-        # iOS: through a focus and the silent switch (not critical).
+        # iOS: through a focus, not through the silent switch (not critical).
         "push": {"interruption-level": "time-sensitive"},
         "priority": "high",
         "ttl": 0,

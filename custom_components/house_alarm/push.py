@@ -333,8 +333,8 @@ class Pusher:
         data: dict[str, Any] = {
             "tag": tag(incident),
             "channel": "alarm_stream",
-            # iOS: through a focus and the silent switch. Critical would also
-            # sound when the phone is muted; not without asking first.
+            # iOS: through a focus, but not through the silent switch. Only
+            # "critical" sounds when the phone is muted; not without asking first.
             "push": {"interruption-level": "time-sensitive"},
             "priority": "high",
             "ttl": 0,

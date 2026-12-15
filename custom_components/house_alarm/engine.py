@@ -277,8 +277,8 @@ class Incident:
     unanswered: tuple[str, ...] = ()
     # When siren and script started again for another device, None: never.
     sounded: datetime | None = None
-    # Those of the entry route and inside that somebody who came home passed:
-    # in the alarm, but they may still start it again.
+    # Those of the entry route and inside that somebody coming home has freed:
+    # in the alarm, but they may start it again once more.
     released: frozenset[str] = frozenset()
     # Where it happened. Not stored: it is stored with its partition.
     partition: str = MAIN
@@ -800,6 +800,8 @@ class Engine:
         would join it and be the same. What still detects now is real.
         """
         if self.test_mode(now):
+            # Nothing starts again in test mode, nor once it is over.
+            self._stop_waiting()
             return []
         effects: list[Effect] = []
         for incident in list(self.incidents.values()):
@@ -1201,9 +1203,9 @@ class Engine:
     def _welcome(self) -> None:
         """Somebody unlocked the door or came home during a break-in alarm.
 
-        Nothing waits to start it again. And what was passed on the way may do
-        so later, or a break-in through the front door would be silent as soon
-        as somebody came home once.
+        Nothing waits to start it again. And the entry route and motion in the
+        alarm may do so once more later, or a break-in through the front door
+        would be silent as soon as somebody came home once.
         """
         incident = self.active(Kind.INTRUSION)
         if incident is None:
@@ -1437,7 +1439,8 @@ class Engine:
 
         Within the siren time it is the same break-in or leak. A device that is
         in the alarm already never does: a loose contact would go on for good.
-        Except for what somebody passed who came home, see ``_welcome``.
+        Except for the entry route and motion after somebody came home, see
+        ``_welcome``.
         """
         if incident.test or self.test_mode(now):
             return False
@@ -1495,7 +1498,7 @@ class Engine:
         if key == _AGAIN:
             incident, sensor = self.active(Kind.INTRUSION), self._again_by
             self._stop_waiting()
-            if incident is None or sensor is None or not self._starts_again(incident, now):
+            if incident is None or sensor is None:
                 return []
             return self._start_again(incident, sensor, now)
         if key == _LEAVING:

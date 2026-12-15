@@ -312,6 +312,7 @@ def test_test_mode_of_the_house_stops_the_waiting_of_a_partition() -> None:
     house = _with_doors()
     house.set_sensor(SIDE_DOOR, OPEN, at(5000))
     house.set_test_mode(True, at(5010))
+    house.set_test_mode(False, at(5020))
     assert _repeats(house.tick(at(5030))) == []
 
 

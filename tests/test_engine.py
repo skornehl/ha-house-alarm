@@ -1334,6 +1334,18 @@ def test_coming_home_does_not_use_up_motion_that_waited_with_the_door() -> None:
     repeats(engine.set_sensor(MOTION, OPEN, at(9000)), MOTION)
 
 
+def test_coming_home_also_frees_the_motion_sensor_that_raised_the_alarm() -> None:
+    """Once per coming home, so a faulty one does not go on for good."""
+    engine = armed(Mode.AWAY)
+    raised(engine.set_sensor(MOTION, OPEN, at(100)))
+    engine.set_presence(True, at(1000))
+    engine.set_sensor(MOTION, CLOSED, at(1010))
+    engine.set_presence(False, at(2000))
+    repeats(engine.set_sensor(MOTION, OPEN, at(5000)), MOTION)
+    engine.set_sensor(MOTION, CLOSED, at(5010))
+    assert engine.set_sensor(MOTION, OPEN, at(9000)) == []
+
+
 def test_the_window_of_the_alarm_stays_used_up_after_coming_home() -> None:
     engine = ignored()
     engine.set_lock(LockState.UNLOCKED, at(1000))
@@ -1455,6 +1467,9 @@ def test_test_mode_switched_on_while_the_front_door_waits() -> None:
     engine = ignored(test_mode_duration=timedelta(0))
     joins(engine.set_sensor(DOOR, OPEN, at(5000)), DOOR)
     engine.set_test_mode(True, at(5010))
+    assert engine.next_deadline() is None
+    # Over before the delay would have been: nothing left of it.
+    engine.set_test_mode(False, at(5020))
     assert engine.tick(at(5030)) == []
 
 

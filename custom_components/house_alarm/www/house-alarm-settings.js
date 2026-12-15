@@ -8,7 +8,7 @@
  * Every name that comes from Home Assistant is set as text, never as HTML.
  */
 (() => {
-  const PAGE_VERSION = "1";
+  const PAGE_VERSION = "2";
   const DOMAIN = "house_alarm";
   const INTEGRATION = `/config/integrations/integration/${DOMAIN}`;
   const MODES = ["home", "night", "away", "vacation"];
@@ -361,6 +361,15 @@
       return kinds.find((other) => there(`${other}_recipients`)) || null;
     }
 
+    /**
+     * Whether somebody has to get this kind of alarm: a sensor can raise it.
+     * Break-ins always: those phones also get faults of the lock, wrong codes, and
+     * the alarms of partitions without phones of their own.
+     */
+    _watched(kind, get = (key) => this._get(key)) {
+      return kind === "intrusion" || get(`${kind}_sensors`).length > 0;
+    }
+
     _moved(before, now) {
       const ids = [
         ...ROLES.flatMap((role) => this._data.settings[role]).map((id) => this._entity(id).entity_id),
@@ -655,12 +664,13 @@
         h("div", { class: "row" }, h("i", { class: `dot ${ok ? "ok" : "warn"}`, role: "img", "aria-label": this._t(ok ? "fine" : "attention") }), h("div", { class: "n" }, h("b", null, title), text && h("span", null, text)), controls);
       const choose = (tab, unfold) => h("button", { class: "btn", "data-focus": `choose:${tab}:${unfold || ""}`, onclick: () => this._go(tab, unfold) }, this._t("choose"));
       const answer = detectors.length - missing.length - silent.length;
-      const lost = this._kinds(get).filter((kind) => !this._reaches(kind, get));
+      const lost = this._kinds(get).filter((kind) => this._watched(kind, get) && !this._reaches(kind, get));
       const siren = get("siren") && this._entity(get("siren"));
       const lock = this._entity(get("lock"));
       const lockState = this._state(get("lock"))?.state;
       const rows = [
-        (!silent.length && !missing.length) && point(true, this._n("answering", answer), open.length ? this._t("open_now", { names: names(open) }) : this._t("none_open")),
+        !detectors.length && point(false, this._t("no_sensors"), this._t("no_sensors_text"), choose("sensors")),
+        detectors.length > 0 && !silent.length && !missing.length && point(true, this._n("answering", answer), open.length ? this._t("open_now", { names: names(open) }) : this._t("none_open")),
         silent.length > 0 && point(false, this._n("silent", silent.length), names(silent)),
         missing.length > 0 && point(false, this._n("missing_n", missing.length), names(missing), h("button", { class: "btn", "data-focus": "look", onclick: () => this._go("sensors") }, this._t("look"))),
         detecting.length > 0 && point(false, this._t("detecting"), names(detecting)),
@@ -876,7 +886,8 @@
     _summary(kind) {
       const phones = this._get(`${kind}_recipients`).length;
       const reaches = this._reaches(kind);
-      const parts = [];
+      const watched = this._watched(kind);
+      const parts = watched ? [] : [this._t("no_sensor_yet")];
       if (!reaches) parts.push(this._t("no_phones"));
       else parts.push(reaches === kind ? this._n("phones", phones) : this._t("phones_like", { kind: this._kind(reaches) }));
       const time = this._duration(this._get(`${kind}_siren_duration`) ?? 0);
@@ -889,7 +900,7 @@
         parts.push(this._get(`${kind}_siren`) ? this._t("siren_time", { time }) : this._t("siren_off"));
       }
       if (kind !== "intrusion") parts.push(this._t(this._get(`${kind}_end`) === "auto" ? "ends_auto" : "ends_button"));
-      return h("span", { class: reaches ? "" : "attention" }, parts.join(" · "));
+      return h("span", { class: watched && !reaches ? "attention" : "" }, parts.join(" · "));
     }
 
     _tab_alarms() {
@@ -923,7 +934,7 @@
       return [
         h("div", { class: "chips" },
           picked.map((id) => this._chip(this._name(id), () => set(without(picked, id)), { missing: this._data.phones.find((p) => p.id === id)?.missing, focus: `remove:${key}:${id}` })),
-          !picked.length && h("span", { class: this._reaches(kind) ? "" : "attention" }, this._reaches(kind) ? this._t("phones_like", { kind: this._kind(this._reaches(kind)) }) : this._t("no_phones")),
+          !picked.length && h("span", { class: this._watched(kind) && !this._reaches(kind) ? "attention" : "" }, this._reaches(kind) ? this._t("phones_like", { kind: this._kind(this._reaches(kind)) }) : this._t("no_phones")),
           free.length ? this._select(key, [["", `+ ${this._t("phone")}`], ...free.map((phone) => [phone.id, phone.name])], "", (id) => id && set([...picked, id])) : null),
         !this._data.phones.some((phone) => !phone.missing) && h("div", { class: "explain" }, this._t("no_app")),
       ];
@@ -1093,6 +1104,7 @@
           this._field("mqtt_state", this._label("mqtt_state"), this._boolean("mqtt_state")),
           this._field("mqtt_commands", this._label("mqtt_commands"), this._boolean("mqtt_commands")),
           this._field("mqtt_topic", this._label("mqtt_topic"), topic))),
+        h("p", { class: "note" }, this._t("dialog_note")),
         h("p", { class: "note" }, `House Alarm · ${this._t("page_version", { version: PAGE_VERSION })}`),
       ];
     }

@@ -19,18 +19,20 @@
       },
       "reconfigure": {
         "title": "Change the setup",
-        "description": "Lock, persons, entry route and doors and windows. Everything else stays as it is.",
+        "description": "Lock, persons, entry route and doors and windows, and what the gear of House Alarm opens. Everything else stays as it is.",
         "data": {
           "lock": "Door lock",
           "persons": "Persons",
           "entry_sensors": "Entry route",
-          "perimeter_sensors": "Doors and windows"
+          "perimeter_sensors": "Doors and windows",
+          "settings_page": "The gear opens the settings page"
         },
         "data_description": {
           "lock": "Locked means armed, unlocked means disarmed.",
           "persons": "If one of them is at home, the alarm is silent. Unknown counts as away.",
           "entry_sensors": "Usually the front door. Opening it starts the entry delay instead of an alarm.",
-          "perimeter_sensors": "Raise an alarm at once."
+          "perimeter_sensors": "Raise an alarm at once.",
+          "settings_page": "Switched off, the gear opens the dialog with a menu instead, for example when the page does not load."
         }
       }
     },
@@ -969,6 +971,10 @@
     "page_no_phone_text": "Such an alarm would reach nobody.",
     "page_phones_fine": "Every alarm reaches a phone",
     "page_phones_fine_text": "A test alarm shows whether it arrives.",
+    "page_no_sensors": "No sensor is picked yet",
+    "page_no_sensors_text": "House Alarm watches nothing so far.",
+    "page_no_sensor_yet": "no sensor yet",
+    "page_dialog_note": "Rather the dialog with the menu? Switch off “The gear opens the settings page” under ⋮ → Reconfigure.",
     "page_siren_fine": "Siren",
     "page_no_siren": "No siren is picked",
     "page_no_siren_text": "Alarms come as a push only.",

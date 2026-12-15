@@ -17,20 +17,23 @@ rules:
       Base entity in entity.py, actions in services.py, the state machine in
       engine.py with the house above it in house.py, its connection to Home
       Assistant in runtime.py, entities that were deleted in missing.py, users
-      and their codes in users.py and code.py, MQTT in mqtt_link.py, and the
-      dashboard card in frontend.py and www/.
+      and their codes in users.py and code.py, MQTT in mqtt_link.py, what can be
+      set and how it is checked in settings.py, for the dialog and the settings
+      page in settings_page.py, the dashboard card in frontend.py, and the
+      scripts of both in www/.
   config-flow:
     status: done
     comment: >-
       The options and the sub-entries of partitions and users included. Every
       field has a description, checked by a test. The push texts share the one
       of their step: the same placeholders and the same meaning of an empty
-      field for all of them.
+      field for all of them. The settings page stores the same options by the
+      same rules; a test sends every kind of change through both.
   config-flow-test-coverage:
     status: done
     comment: >-
-      100 % for config_flow.py, enforced in CI; every error with recovery, also
-      when adding and changing a partition or a user.
+      100 % for config_flow.py and settings.py, enforced in CI; every error with
+      recovery, also when adding and changing a partition or a user.
   dependency-transparency:
     status: exempt
     comment: >-
@@ -139,8 +142,9 @@ rules:
     status: done
     comment: >-
       Changes what the setup asked for (lock, persons, entry route, doors and
-      windows); the other options stay. Partitions and users have their own, for
-      everything they consist of.
+      windows) and whether the gear opens the settings page or the dialog; the
+      other options stay. Partitions and users have their own, for everything
+      they consist of.
   repair-issues:
     status: done
     comment: >-

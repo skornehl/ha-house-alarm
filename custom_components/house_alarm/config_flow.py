@@ -66,6 +66,7 @@ from .const import (
     CONF_RIGHTS,
     CONF_SENSORS,
     CONF_SENSOR_MODES,
+    CONF_SETTINGS_PAGE,
     CONF_SIREN,
     CONF_WINDOW,
     DEFAULT_OPTIONS,
@@ -128,6 +129,10 @@ USER_SCHEMA = vol.Schema(
         vol.Optional(CONF_PERIMETER_SENSORS, default=[]): CONTACTS,
     }
 )
+
+# What the gear opens is asked here, in a form that does not need the settings page.
+RECONFIGURE_SCHEMA = USER_SCHEMA.extend({vol.Optional(CONF_SETTINGS_PAGE): BooleanSelector()})
+
 
 PARTITION_SCHEMA = vol.Schema(
     {
@@ -242,21 +247,34 @@ class HouseAlarmConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Change what the setup asked for; the other options stay."""
+        """Change what the setup asked for, and what the gear opens; the options stay.
+
+        Only what was changed is checked and stored. The form cannot show a sensor
+        that is missing, and whoever only wants the dialog back must not lose it.
+        """
         entry = self._get_reconfigure_entry()
         elsewhere = sensors_elsewhere(self.hass, entry, MAIN)
-        options = {**entry.options, **to_options(self.hass, user_input or {})}
+        shown = {
+            **to_form(self.hass, entry.options),
+            CONF_SETTINGS_PAGE: entry.data.get(CONF_SETTINGS_PAGE, True),
+        }
+        changed = {k: value for k, value in (user_input or {}).items() if value != shown[k]}
+        page = changed.pop(CONF_SETTINGS_PAGE, None)
+        options = {**entry.options, **to_options(self.hass, changed)}
         errors: dict[str, str] = {}
         if user_input is not None:
-            errors = check_sensors(self.hass, options, elsewhere)
+            errors = check_sensors(self.hass, options, elsewhere) if changed else {}
             if not errors:
                 return self.async_update_and_abort(
-                    entry, options=without_removed_sensors(options)
+                    entry,
+                    data_updates={} if page is None else {CONF_SETTINGS_PAGE: page},
+                    options=without_removed_sensors(options) if changed else options,
                 )
-        shown = user_input or to_form(self.hass, entry.options)
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=self.add_suggested_values_to_schema(USER_SCHEMA, shown),
+            data_schema=self.add_suggested_values_to_schema(
+                RECONFIGURE_SCHEMA, user_input or shown
+            ),
             errors=errors,
             description_placeholders=taken_names(self.hass, options, elsewhere),
         )

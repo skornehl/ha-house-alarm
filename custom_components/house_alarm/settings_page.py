@@ -7,7 +7,9 @@ here: the page gets the settings that are on it and nothing else.
 The page sends what was changed, and which state it has seen. If somebody else
 changed something in the meantime, nothing is stored and the page has to say so.
 
-Nothing links to the page yet.
+The gear of the integration opens it. Home Assistant links to the dialog nowhere
+else then, so "Reconfigure" has a switch that gives the gear back to the dialog:
+that form does not need the page. Without the page, the gear opens the dialog, too.
 """
 from __future__ import annotations
 
@@ -21,6 +23,7 @@ from typing import Any
 import voluptuous as vol
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
+from homeassistant.components.frontend import async_remove_panel
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.panel_custom import async_register_panel
 from homeassistant.components.websocket_api import async_register_command
@@ -35,11 +38,13 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.selector import Selector
+from homeassistant.util.hass_dict import HassKey
 
 from .const import (
     ACKNOWLEDGERS,
     ARMED_BY_MAIN,
     CONF_ARMED_BY,
+    CONF_SETTINGS_PAGE,
     DOMAIN,
     MAX_CONFIRM_GROUPS,
     RECIPIENTS,
@@ -67,10 +72,17 @@ ERR_CHANGED = "changed"
 
 # Change it with every change of the page, see CARD_VERSION in frontend.py. A test
 # compares it with the file.
-PAGE_VERSION = "1"
+PAGE_VERSION = "2"
 PAGE_URL = f"/{DOMAIN}_static/house-alarm-settings.js"
 PAGE_FILE = Path(__file__).parent / "www" / "house-alarm-settings.js"
-PAGE_PATH = "house-alarm"
+# Not "house-alarm": that may well be a dashboard of the user.
+PAGE_PATH = "house-alarm-settings"
+
+# Whether the file of the page is served, and what the gear opens since the page
+# was registered: our domain, or None for the dialog.
+_SERVED: HassKey[bool] = HassKey(f"{DOMAIN}_page_served")
+_GEAR: HassKey[str | None] = HassKey(f"{DOMAIN}_page_gear")
+
 # What the page shows or switches of House Alarm itself: domain and key.
 CONTROLS: Mapping[str, tuple[str, str]] = {
     "panel": ("alarm_control_panel", "panel"),
@@ -106,21 +118,43 @@ def async_setup_settings_page(hass: HomeAssistant) -> None:
     async_register_command(hass, websocket_page_texts)
 
 
-async def async_register_page(hass: HomeAssistant) -> None:
-    """Serve the page and register it, once per run.
-
-    Without a title it is not in the sidebar.
-    """
+async def async_serve_page(hass: HomeAssistant) -> None:
+    """Serve the file of the page, once per run."""
+    if not await hass.async_add_executor_job(PAGE_FILE.is_file):
+        raise FileNotFoundError(PAGE_FILE)
     await hass.http.async_register_static_paths(
         [StaticPathConfig(PAGE_URL, str(PAGE_FILE), cache_headers=False)]
     )
+    hass.data[_SERVED] = True
+
+
+async def async_show_page(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Register the page, or change what the gear opens. Without a title it is in no sidebar.
+
+    Nothing happens without a change: saving on the page loads House Alarm again,
+    and whoever is on it must not be thrown out.
+    """
+    gear = DOMAIN if entry.data.get(CONF_SETTINGS_PAGE, True) else None
+    if not hass.data.get(_SERVED) or (_GEAR in hass.data and hass.data[_GEAR] == gear):
+        return
+    async_hide_page(hass)
     await async_register_panel(
         hass,
         frontend_url_path=PAGE_PATH,
         webcomponent_name="house-alarm-settings",
         module_url=f"{PAGE_URL}?v={PAGE_VERSION}",
         require_admin=True,
+        config_panel_domain=gear,
     )
+    hass.data[_GEAR] = gear
+
+
+@callback
+def async_hide_page(hass: HomeAssistant) -> None:
+    """Take the page away, if it is ours."""
+    if _GEAR in hass.data:
+        del hass.data[_GEAR]
+        async_remove_panel(hass, PAGE_PATH)
 
 
 @require_admin

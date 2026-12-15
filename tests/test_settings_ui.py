@@ -10,6 +10,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_capture_events
 
 from custom_components.house_alarm.const import DOMAIN
 from custom_components.house_alarm.settings_page import (
@@ -20,8 +21,14 @@ from custom_components.house_alarm.settings_page import (
     _answer,
 )
 from custom_components.house_alarm.texts import PAGE, TRANSLATIONS, read_page_texts
-from homeassistant.components.frontend import DATA_PANELS
+from homeassistant.components.frontend import (
+    DATA_PANELS,
+    EVENT_PANELS_UPDATED,
+    async_register_built_in_panel,
+)
+from homeassistant.config_entries import SOURCE_RECONFIGURE
 from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 
 from .browser import BROWSER, HOME, run
 from .conftest import (
@@ -35,6 +42,7 @@ from .conftest import (
     TONES,
     WATER,
     WINDOW_A,
+    WINDOW_B,
     TestPhone,
     entity,
     make_options,
@@ -43,10 +51,12 @@ from .conftest import (
     set_state,
     setup_alarm,
 )
+from .test_config_flow import suggested
 
 # Every version of the page with its file, see test_card.py.
 VERSIONS = {
     "1": "4d4ffe9749e43169b574b90176ca8f56888a5eeefc8e58096268ea83b7d5d3f5",
+    "2": "c427d5947923d1d87b31ca7aeb937d5f66890793dfcd69d4a04374e83f51b5cc",
 }
 TEST_PAGE = Path(__file__).parent / "page" / "page.test.html"
 SCRIPT = PAGE_FILE.read_text("utf-8")
@@ -62,32 +72,135 @@ def test_a_changed_page_has_a_new_version() -> None:
     assert f'const PAGE_VERSION = "{PAGE_VERSION}";' in SCRIPT
 
 
-async def test_served_without_a_link(
+def _gear(hass: HomeAssistant) -> str | None:
+    """Return what the gear of the integration opens: the page, or None for the dialog."""
+    panels = hass.data.get(DATA_PANELS, {}).items()
+    return next((path for path, panel in panels if panel.config_panel_domain == DOMAIN), None)
+
+
+async def _reconfigure(hass: HomeAssistant, entry: MockConfigEntry, **changes: Any) -> Any:
+    """Fill in "Reconfigure" with what it suggests and some changes."""
+    flow = hass.config_entries.flow
+    form = await flow.async_init(
+        DOMAIN, context={"source": SOURCE_RECONFIGURE, "entry_id": entry.entry_id}
+    )
+    shown = suggested(form)
+    result = await flow.async_configure(form["flow_id"], {**shown, **changes})
+    await hass.async_block_till_done()
+    return result
+
+
+async def test_the_gear_opens_the_page(
     hass: HomeAssistant, house: dict[str, str], mock_frontend: MagicMock
 ) -> None:
-    await setup_alarm(hass, make_options(house))
+    entry = await setup_alarm(hass, make_options(house))
     (config,) = mock_frontend.async_register_static_paths.await_args_list[1].args[0]
     assert (config.url_path, Path(config.path), config.cache_headers) == (PAGE_URL, PAGE_FILE, False)
+    assert _gear(hass) == PAGE_PATH
     panel = hass.data[DATA_PANELS][PAGE_PATH]
     assert panel.require_admin is True
-    # Not in the sidebar, and nothing links to it.
-    assert (panel.sidebar_title, panel.config_panel_domain) == (None, None)
+    # Not in the sidebar: the gear is enough.
+    assert panel.sidebar_title is None
     assert panel.config is not None
     assert panel.config["_panel_custom"]["module_url"] == f"{PAGE_URL}?v={PAGE_VERSION}"
+    # Saving loads House Alarm again. Whoever is on the page stays there.
+    updated = async_capture_events(hass, EVENT_PANELS_UPDATED)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.data[DATA_PANELS][PAGE_PATH] is panel
+    assert updated == []
 
 
-async def test_the_alarm_works_without_its_page(
-    hass: HomeAssistant, house: dict[str, str], caplog: pytest.LogCaptureFixture
+async def test_the_gear_can_open_the_dialog_again(
+    hass: HomeAssistant, house: dict[str, str]
 ) -> None:
-    with patch(
-        "custom_components.house_alarm.settings_page.async_register_panel",
-        side_effect=ValueError("taken"),
+    """With a switch that does not need the page."""
+    entry = await setup_alarm(hass, make_options(house))
+    alarm, before = entry.runtime_data, dict(entry.options)
+    result = await _reconfigure(hass, entry, settings_page=False)
+    assert result["reason"] == "reconfigure_successful"
+    assert _gear(hass) is None
+    # The page is still there for whoever knows its address.
+    assert PAGE_PATH in hass.data[DATA_PANELS]
+    menu = await hass.config_entries.options.async_init(entry.entry_id)
+    assert menu["type"] is FlowResultType.MENU
+    hass.config_entries.options.async_abort(menu["flow_id"])
+    # No setting of the alarm: it goes on without loading again.
+    assert dict(entry.options) == before
+    assert entry.runtime_data is alarm
+    # After a restart, too.
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _gear(hass) is None
+    await _reconfigure(hass, entry, settings_page=True)
+    assert _gear(hass) == PAGE_PATH
+
+
+async def test_reconfigure_keeps_what_is_not_changed(
+    hass: HomeAssistant, house: dict[str, str]
+) -> None:
+    """Whoever only wants the dialog back must not lose a window that is late.
+
+    Nor be held up by something old: here a sensor with two roles.
+    """
+    sensors = [house[WINDOW_B], "0" * 32, MOTION]
+    options = make_options(house, perimeter_sensors=sensors, outage_alarm_sensors=["old"])
+    entry = await setup_alarm(hass, options)
+    assert (await _reconfigure(hass, entry, settings_page=False))["type"] is FlowResultType.ABORT
+    assert dict(entry.options) == options
+    assert _gear(hass) is None
+
+
+@pytest.mark.parametrize("broken", ["registration", "file", "frontend", "web server"])
+async def test_the_alarm_works_without_its_page(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    mock_frontend: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+    broken: str,
+) -> None:
+    """Then the gear opens the dialog, and "Reconfigure" works as well."""
+    page = "custom_components.house_alarm.settings_page"
+    components = set(hass.config.components) - ({"frontend"} if broken == "frontend" else set())
+    if broken == "web server":
+        mock_frontend.async_register_static_paths.side_effect = [None, RuntimeError("no web server")]
+    with (
+        patch.object(hass.config, "components", components),
+        patch(f"{page}.PAGE_FILE", Path("gone.js") if broken == "file" else PAGE_FILE),
+        patch(
+            f"{page}.async_register_panel",
+            side_effect=ValueError("taken") if broken == "registration" else None,
+        ) as register,
     ):
-        await setup_alarm(hass, make_options(house))
-    assert "Could not set up the settings page" in caplog.text
+        entry = await setup_alarm(hass, make_options(house))
+        assert ("Could not set up the settings page" in caplog.text) is (broken != "frontend")
+        assert register.called is (broken == "registration")
+        assert (await _reconfigure(hass, entry, settings_page=False))["reason"] == "reconfigure_successful"
+    assert _gear(hass) is None
     await set_state(hass, LOCK, "locked")
     state = hass.states.get(entity(hass, "alarm_control_panel", "panel"))
     assert state is not None and state.state == "arming"
+
+
+async def test_the_page_goes_with_house_alarm(hass: HomeAssistant, house: dict[str, str]) -> None:
+    entry = await setup_alarm(hass, make_options(house))
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert PAGE_PATH not in hass.data[DATA_PANELS]
+    # And comes back with it, in the same run of Home Assistant.
+    await setup_alarm(hass, make_options(house), entry_id="again")
+    assert _gear(hass) == PAGE_PATH
+
+
+async def test_a_panel_of_somebody_else_stays(
+    hass: HomeAssistant, house: dict[str, str], caplog: pytest.LogCaptureFixture
+) -> None:
+    async_register_built_in_panel(hass, "lovelace", "Mine", frontend_url_path=PAGE_PATH)
+    entry = await setup_alarm(hass, make_options(house))
+    assert "Could not set up the settings page" in caplog.text
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.data[DATA_PANELS][PAGE_PATH].component_name == "lovelace"
 
 
 # Texts

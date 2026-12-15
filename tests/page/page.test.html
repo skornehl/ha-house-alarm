@@ -299,6 +299,30 @@ const TESTS = {
     page.close();
   },
 
+  async "nobody is warned about what nobody watches"() {
+    const none = Object.fromEntries(Object.keys(ANSWER.settings).filter((key) => /_(sensors|recipients)$/.test(key)).map((key) => [key, []]));
+    const page = await Page.open({ settings: { ...none, perimeter_sensors: [ID.window], water_sensors: [ID.water] } });
+    const warned = () => [...page.root.querySelectorAll("main .row b")].map((n) => n.textContent).filter((text) => text.includes("no phone"));
+    is("only kinds with a sensor", warned(), ["Break-in: no phone is picked", "Water: no phone is picked"]);
+    await page.go("alarms");
+    const card = (kind) => page.root.querySelector(`[data-kind="${kind}"] .head`);
+    check("a sign where a sensor is", card("water").querySelector(".attention") && card("intrusion").querySelector(".attention"));
+    check("none where none is, and why", !card("smoke").querySelector(".attention") && card("smoke").textContent.includes("no sensor yet"), card("smoke").textContent);
+    await page.press("alarm:smoke");
+    check("nor inside", !page.root.querySelector('[data-kind="smoke"] .attention'));
+    page.close();
+    // Break-ins always count: those phones also get faults of the lock, wrong
+    // codes, and the alarms of a garage without phones of its own.
+    const garage = await Page.open({ settings: { ...none, water_sensors: [ID.water], water_recipients: [ANSWER.phones[0].id] } });
+    check("break-ins without a door or window of the house", garage.text.includes("Break-in: no phone is picked") && !garage.text.includes("Every alarm reaches a phone"), garage.text);
+    garage.close();
+    const empty = await Page.open({ settings: none });
+    check("no sensor at all", empty.text.includes("No sensor is picked yet") && !empty.text.includes("0 sensors answer") && !empty.text.includes("Every alarm reaches a phone"), empty.text);
+    await empty.press("choose:sensors:");
+    check("goes there", empty.at("tab:sensors").getAttribute("aria-selected") === "true");
+    empty.close();
+  },
+
   async "alarms: end, siren, script and texts"() {
     const page = await Page.open({ settings: { water_end: "button", water_title: null, water_message: "Wet!", water_script: null, siren: ID.siren } });
     await page.go("alarms");
@@ -346,6 +370,7 @@ const TESTS = {
     await page.type("number:siren_volume", "");
     is("siren", page.draft, { siren: ID.siren, siren_tone: DATA.tones[1] });
     await page.type("number:siren_volume", "70");
+    check("the way back to the dialog", page.text.includes("Reconfigure"));
     await page.press("switch:mqtt_state");
     await page.type("mqtt_topic", "home/alarm");
     is("more", page.draft, { siren: ID.siren, siren_tone: DATA.tones[1], siren_volume: 70, mqtt_state: true, mqtt_topic: "home/alarm" });

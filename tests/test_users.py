@@ -5,6 +5,7 @@ import asyncio
 from copy import deepcopy
 import json
 import logging
+import threading
 from types import MappingProxyType
 from typing import Any
 from unittest.mock import patch
@@ -49,6 +50,7 @@ from .conftest import (
     LOCK,
     SALT,
     STRINGS,
+    WINDOW_B,
     TestPhone,
     arm_away,
     entity,
@@ -378,6 +380,48 @@ async def test_user_deleted_while_the_code_is_checked(
     with patch("custom_components.house_alarm.runtime.find_code", slow):
         assert await panel(hass, "alarm_disarm", code="2222") == "invalid_code"
     assert entry.runtime_data.engine.status is not Status.DISARMED
+
+
+@pytest.mark.parametrize(("code", "result"), [("1111", "not_loaded"), ("9999", "invalid_code")])
+async def test_code_check_that_ends_after_a_reload(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+    code: str,
+    result: str,
+) -> None:
+    """What was loaded before must not write its old state over the new one."""
+    entry = await setup_users(hass, house, make_user("anna", "1111"))
+    await arm_away(hass, freezer)
+    before = entry.runtime_data
+    running, go_on = threading.Event(), threading.Event()
+
+    def slow(code: str, stored: list[str]) -> str | None:
+        running.set()
+        assert go_on.wait(10)
+        return find_code(code, stored)
+
+    with patch("custom_components.house_alarm.runtime.find_code", slow):
+        check = asyncio.create_task(panel(hass, "alarm_disarm", code=code))
+        while not running.is_set():
+            # The clock stands still, so no time to wait for.
+            await asyncio.sleep(0)
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        go_on.set()
+        # Nothing was disarmed, and it says so.
+        assert await check == result
+    assert entry.runtime_data is not before
+    await set_state(hass, WINDOW_B, "on")
+    await hass.async_block_till_done()
+    assert before._timer is None
+    assert before._store._data is None
+    # Whatever else comes too late for it.
+    before.trigger()
+    before.async_save_soon()
+    assert before._timer is None
+    assert before._store._data is None
+    assert entry.runtime_data.engine.status is Status.TRIGGERED
 
 
 async def test_many_codes_at_once_are_locked_out_too(

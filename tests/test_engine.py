@@ -2426,6 +2426,41 @@ def test_home_window_in_local_time_with_daylight_saving() -> None:
     assert day.in_home_window(berlin(1, 17)) is False
 
 
+def test_home_window_edge_in_the_hour_that_comes_twice() -> None:
+    """On 25 October 2026 it is 02:30 at 00:30 UTC and again at 01:30 UTC."""
+    first, between, second = (
+        datetime(2026, 10, 25, hour, minute, tzinfo=UTC) for hour, minute in ((0, 30), (1, 10), (1, 30))
+    )
+    # Locked when it is 02:10 again: standby, armed at the second 02:30.
+    start = make(home_window=(time(2, 30), time(6)), time_zone=BERLIN)
+    start.set_presence(True, T0)
+    start.apply_home_window(first - timedelta(hours=1))
+    start.tick(first)
+    start.set_lock(LockState.LOCKED, between)
+    assert start.display_status == "standby"
+    start.tick(second)
+    assert start.status is Status.ARMED_HOME
+    assert start.next_deadline() == datetime(2026, 10, 25, 5, 0, tzinfo=UTC)
+    # And it ends at the second one, too.
+    end = make(home_window=(time(22), time(2, 30)), time_zone=BERLIN)
+    end.set_presence(True, T0)
+    end.apply_home_window(first - timedelta(hours=1))
+    end.tick(first)
+    end.set_lock(LockState.LOCKED, between)
+    assert end.status is Status.ARMED_HOME
+    end.tick(second)
+    assert end.display_status == "standby"
+
+
+def test_home_window_edge_in_the_hour_that_is_skipped() -> None:
+    """On 29 March 2026 there is no 02:30: 03:30 counts, and nothing before it."""
+    engine = make(home_window=(time(22), time(2, 30)), time_zone=BERLIN)
+    night = datetime(2026, 3, 28, 22, 0, tzinfo=UTC)
+    engine.apply_home_window(night)
+    engine.tick(night)
+    assert engine.next_deadline() == datetime(2026, 3, 29, 1, 30, tzinfo=UTC)
+
+
 def test_home_window_ignores_test_mode() -> None:
     engine = windowed(test_mode_duration=timedelta(0))
     engine.set_test_mode(True, berlin(1, 19))

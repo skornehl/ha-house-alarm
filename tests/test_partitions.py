@@ -325,7 +325,7 @@ async def test_own_phones(
     entry.runtime_data.trigger(GARAGE)
     await hass.async_block_till_done()
     assert (len(a.calls), len(b.calls)) == (0, 1)
-    assert b.calls[0].data["message"].startswith("Triggered by hand opened at")
+    assert b.calls[0].data["message"].startswith("Raised by hand at ")
     action = b.calls[0].data["data"]["actions"][0]["action"]
     # The phone of the house cannot acknowledge it.
     for phone, state in ((a, "triggered"), (b, "armed_home")):

@@ -292,6 +292,14 @@ class Pusher:
             # The texts of the house speak about its door and who is at home.
             template = options.get(f"{key}_message") or text(self.hass, "partition_message")
             unanswered = "partition_unanswered"
+        if not incident.sensors and not options.get(f"{key}_message"):
+            # Raised by hand or a test alarm: no sensor that "detects".
+            if incident.kind is not Kind.INTRUSION:
+                template = text(self.hass, "manual_hazard")
+            elif incident.partition != MAIN:
+                template = text(self.hass, "manual_partition")
+            else:
+                template = text(self.hass, f"manual_{key}")
         opened = [s for s in incident.sensors if s not in incident.unanswered]
         if incident.unanswered and not opened:
             # "Opened" would be wrong, also in a text of the user.
@@ -327,6 +335,9 @@ class Pusher:
         data: dict[str, Any] = {
             "tag": tag(incident),
             "channel": "alarm_stream",
+            # iOS: through a focus, but not through the silent switch. Only
+            # "critical" sounds when the phone is muted; not without asking first.
+            "push": {"interruption-level": "time-sensitive"},
             "priority": "high",
             "ttl": 0,
             "sticky": True,

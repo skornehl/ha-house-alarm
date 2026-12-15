@@ -17,8 +17,8 @@ An alarm system for Home Assistant that is armed by the door lock.
   alarm (push and siren).
 - **Water, smoke, carbon monoxide, gas and heat** are always armed and share
   the push, siren and acknowledge logic.
-- The alarm push stays on the phone and comes back when it is swiped away. Its
-  **Alarm off** button acknowledges the alarm (siren off, push gone) but never
+- The alarm push stays on the phone and comes back when it is swiped away
+  (Android). Its **Alarm off** button acknowledges the alarm (siren off, push gone) but never
   disarms the house.
 
 House Alarm works on entities you already have (a lock, persons, door and
@@ -657,10 +657,16 @@ lock, locking no longer arms and unlocking no longer disarms.
   *Activity* then no longer shows which action was behind a change.
 - A **default code** in the panel's entity settings would let anyone disarm
   without a code. House Alarm raises a repair issue when one is set.
+- **Test mode** and the siren switches need no code, also while armed: anybody
+  who can open Home Assistant can switch them. Test mode makes every alarm quiet
+  and without siren, smoke, gas and water too.
 
 ## Known limitations
 
 - Delivery receipts work on Android only; iPhones send none.
+- On iPhones an alarm push is time-sensitive: it gets through a focus, but not
+  through the silent switch, and it does not come back when it is swiped away.
+  The alarm channel, staying on the phone and coming back are Android only.
 - Home Assistant only logs failed cloud pushes (timeouts, rate limits). House
   Alarm notices them only with delivery receipts.
 - Locks that do not report who unlocked cannot tell the inside knob from a key.

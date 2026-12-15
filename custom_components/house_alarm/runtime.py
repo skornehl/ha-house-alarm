@@ -160,6 +160,8 @@ class HouseAlarm:
         }
         self.house = House(*self._configs())
         self._store = _store(hass, entry.entry_id)
+        # Unloaded: what ends later, like the check of a code, changes nothing.
+        self._closed = False
         # Last entity ID and name seen per stored reference, to name missing ones.
         self._known: dict[str, str] = {}
         self._names: dict[str, str] = {}
@@ -388,10 +390,12 @@ class HouseAlarm:
     @callback
     def async_save_soon(self) -> None:
         """Write the state in a moment."""
-        self._store.async_delay_save(self._data, 1)
+        if not self._closed:
+            self._store.async_delay_save(self._data, 1)
 
     async def async_save_now(self) -> None:
-        """Write the state at once (unload)."""
+        """Write the state at once (unload); from now on the next instance has it."""
+        self._closed = True
         await self._store.async_save(self._data())
 
     # Listeners
@@ -507,11 +511,16 @@ class HouseAlarm:
                 raise ServiceValidationError(
                     translation_domain=DOMAIN, translation_key="invalid_code"
                 )
+            if self._closed:
+                # Reloaded in the meantime: say so, or it would look disarmed.
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN, translation_key="not_loaded"
+                )
             if user.unlimited and (self._code_failures or self._code_locks):
                 self._code_failures = 0
                 self._code_locks = 0
                 self._code_locked_until = None
-                self._store.async_delay_save(self._data, 1)
+                self.async_save_soon()
         if not any(user.may(right, partition) for partition in partitions):
             raise ServiceValidationError(translation_domain=DOMAIN, translation_key="not_allowed")
         return user
@@ -527,7 +536,7 @@ class HouseAlarm:
             lock_time = min(CODE_LOCK_TIME * 2 ** (self._code_locks - 1), CODE_LOCK_MAX)
             self._code_locked_until = now + lock_time
             self.push.send_code_locked(_minutes(lock_time))
-        self._store.async_delay_save(self._data, 1)
+        self.async_save_soon()
 
     @callback
     def set_siren_enabled(self, mode: Mode, enabled: bool, partition: str = MAIN) -> None:
@@ -708,8 +717,10 @@ class HouseAlarm:
         and disarm. What follows from it waits its turn: otherwise the siren
         would start for an alarm that is already over.
         """
+        if self._closed:
+            return
         self._note_changed_by(user)
-        self._store.async_delay_save(self._data, 1)
+        self.async_save_soon()
         self._follow_deadline()
         self._waiting.append((effects, source))
         if self._telling:

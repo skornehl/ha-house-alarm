@@ -389,7 +389,7 @@ partition. That level is set once from its name and stays when it is renamed.
 |---|---|
 | `<topic>/state` | The state of the panel, retained: `disarmed`, `arming`, `armed_home`, `armed_night`, `armed_away`, `armed_vacation`, `pending`, `triggered` |
 | `<topic>/command` | `ARM_HOME`, `ARM_NIGHT`, `ARM_AWAY`, `ARM_VACATION`, `DISARM`, `ACKNOWLEDGE`, as text or as JSON: `{"command": "DISARM", "code": "1234"}` |
-| `<topic>/command/result` | The answer, for example `{"command": "DISARM", "result": "invalid_code"}`. Results: `ok`, `code_required`, `invalid_code`, `code_locked`, `not_allowed`, `no_codes`, `not_now` (arming during an entry delay or an alarm), `unknown_command` |
+| `<topic>/command/result` | The answer, for example `{"command": "DISARM", "result": "invalid_code"}`. Results: `ok`, `code_required`, `invalid_code`, `code_locked`, `not_allowed`, `no_codes`, `not_now` (arming during an entry delay or an alarm), `not_loaded` (House Alarm was just reloaded: send it again), `unknown_command` |
 
 - **Disarming and acknowledging always need a code** here, also without
   *Arming on a panel needs a code*. Without users they are refused (`no_codes`).

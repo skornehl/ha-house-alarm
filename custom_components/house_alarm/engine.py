@@ -952,17 +952,15 @@ class Engine:
     def _next_window_change(self, window: tuple[time, time], now: datetime) -> datetime:
         zone = self._config.time_zone
         today = now.astimezone(zone).date()
-        return min(
-            moment
-            for offset in range(2)
-            for edge in window
-            if (
-                moment := datetime.combine(today + timedelta(days=offset), edge, zone).astimezone(
-                    UTC
-                )
-            )
-            > now
-        )
+        moments: set[datetime] = set()
+        for offset in range(2):
+            for edge in window:
+                local = datetime.combine(today + timedelta(days=offset), edge, zone)
+                first = local.astimezone(UTC)
+                # In the hour that comes twice when summer time ends, both count.
+                # One that is skipped when it starts has an earlier "second".
+                moments |= {first, max(first, local.replace(fold=1).astimezone(UTC))}
+        return min(moment for moment in moments if moment > now)
 
     def _on_window(self, now: datetime) -> list[Effect]:
         """The home window started or ended (or changed in the options)."""

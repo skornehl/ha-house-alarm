@@ -411,7 +411,7 @@ Diese Ebene entsteht einmal aus seinem Namen und bleibt, wenn du ihn umbenennst.
 |---|---|
 | `<topic>/state` | Der Zustand des Panels, retained: `disarmed`, `arming`, `armed_home`, `armed_night`, `armed_away`, `armed_vacation`, `pending`, `triggered` |
 | `<topic>/command` | `ARM_HOME`, `ARM_NIGHT`, `ARM_AWAY`, `ARM_VACATION`, `DISARM`, `ACKNOWLEDGE`, als Text oder als JSON: `{"command": "DISARM", "code": "1234"}` |
-| `<topic>/command/result` | Die Antwort, zum Beispiel `{"command": "DISARM", "result": "invalid_code"}`. Ergebnisse: `ok`, `code_required`, `invalid_code`, `code_locked`, `not_allowed`, `no_codes`, `not_now` (Schärfen während einer Eingangsverzögerung oder eines Alarms), `unknown_command` |
+| `<topic>/command/result` | Die Antwort, zum Beispiel `{"command": "DISARM", "result": "invalid_code"}`. Ergebnisse: `ok`, `code_required`, `invalid_code`, `code_locked`, `not_allowed`, `no_codes`, `not_now` (Schärfen während einer Eingangsverzögerung oder eines Alarms), `not_loaded` (House Alarm wurde gerade neu geladen: noch einmal senden), `unknown_command` |
 
 - **Entschärfen und Quittieren brauchen hier immer einen Code**, auch ohne
   *Schärfen am Panel braucht einen Code*. Ohne Benutzer werden sie abgelehnt

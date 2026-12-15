@@ -313,7 +313,7 @@
           "home_entry_delay": "Sekunden, die der Eingangsweg offen sein darf, bevor der Alarm losgeht.",
           "away_exit_delay": "Sekunden nach dem Abschließen, bis die Anlage scharf ist.",
           "away_entry_delay": "Sekunden, die der Eingangsweg offen sein darf, bevor der Alarm losgeht.",
-          "strict_unlock": "Ist niemand zu Hause, startet Aufschließen nur die Eingangsverzögerung. Unscharf wird es erst, wenn jemand zu Hause ist (oder mit dem Code), sonst geht der Alarm los. Schützt vor Aufschließen von innen nach einem Einbruch, kostet aber einen Alarm, wenn jemand heimkommt, dessen Handy nicht erkannt wird.",
+          "strict_unlock": "Ist niemand zu Hause, startet Aufschließen nur die Eingangsverzögerung, oder es lässt die laufen, die die Tür gestartet hat. Unscharf wird es erst, wenn jemand zu Hause ist (oder mit dem Code), sonst geht der Alarm los. Schützt vor Aufschließen von innen nach einem Einbruch, kostet aber einen Alarm, wenn jemand heimkommt, dessen Handy nicht erkannt wird.",
           "home_window_start": "Ist jemand zu Hause, ist die Anlage nur zwischen diesen beiden Uhrzeiten scharf, jeden Tag und in Ortszeit (über Mitternacht geht, etwa 22:00 bis 06:00). Außerhalb wartet die abgeschlossene Tür: Sie schärft zur Startzeit, oder abwesend, sobald niemand mehr zu Hause ist. Beide leer lassen, um wie bisher bei jedem Abschließen zu schärfen.",
           "home_window_end": "Zu dieser Uhrzeit wird eine zu Hause geschärfte Anlage ohne Push unscharf. Ist niemand zu Hause, entscheidet allein das Schloss, zu jeder Zeit."
         }

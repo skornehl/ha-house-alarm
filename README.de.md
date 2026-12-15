@@ -230,7 +230,7 @@ Speichern lädt die Integration neu; ihr Zustand bleibt erhalten.
 | Heim-WLAN-Namen | – | Für WLAN-Sensoren unter den Anwesenheitsquellen |
 | Ausgangsverzögerung (jemand / niemand zu Hause) | 0 s / 30 s | Nach dem Abschließen, bis die Anlage scharf ist |
 | Eingangsverzögerung (jemand / niemand zu Hause) | 0 s / 30 s | Wie lange der Eingangsweg offen sein darf |
-| Aufschließen braucht jemanden zu Hause | aus | Ist niemand zu Hause, startet Aufschließen nur die Eingangsverzögerung. Unscharf wird es erst, wenn jemand zu Hause ist, oder mit dem Code. Das schützt davor, dass nach einem Einbruch von innen aufgeschlossen wird. Dafür gibt es einen Alarm, wenn jemand heimkommt, dessen Handy nicht erkannt wird |
+| Aufschließen braucht jemanden zu Hause | aus | Ist niemand zu Hause, startet Aufschließen nur die Eingangsverzögerung, oder es lässt die laufen, die die Tür gestartet hat. Unscharf wird es erst, wenn jemand zu Hause ist, oder mit dem Code. Das schützt davor, dass nach einem Einbruch von innen aufgeschlossen wird. Dafür gibt es einen Alarm, wenn jemand heimkommt, dessen Handy nicht erkannt wird |
 | Zu Hause scharf ab / bis | – | Das Zeitfenster zu Hause, siehe *So entscheidet House Alarm*. Beide oder keine; leer schärft wie bisher bei jedem Abschließen |
 
 ### Melder

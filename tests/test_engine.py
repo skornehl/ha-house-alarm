@@ -927,6 +927,64 @@ def test_strict_unlock_when_home_disarms() -> None:
     assert engine.status is Status.DISARMED
 
 
+def test_strict_unlock_after_the_door_opened() -> None:
+    """The contact often reports before the lock: unlocking still needs someone at home."""
+    engine = armed(Mode.AWAY, strict_unlock=True)
+    assert engine.set_sensor(DOOR, OPEN, at(100)) == []
+    assert engine.set_lock(LockState.UNLOCKED, at(101)) == []
+    assert engine.status is Status.PENDING
+    assert raised(engine.tick(at(130))).sensors == (DOOR, LOCK)
+
+
+@pytest.mark.parametrize("how", ["coming home", "code"])
+def test_strict_unlock_after_the_door_opened_then_disarmed(how: str) -> None:
+    engine = armed(Mode.AWAY, strict_unlock=True)
+    engine.set_sensor(DOOR, OPEN, at(100))
+    engine.set_lock(LockState.UNLOCKED, at(101))
+    if how == "coming home":
+        engine.set_presence(True, at(110))
+    else:
+        engine.disarm(at(110))
+    assert engine.status is Status.DISARMED
+    assert engine.tick(at(130)) == []
+
+
+def test_strict_unlock_after_the_door_opened_then_locked_again() -> None:
+    """Locking takes back the unlocking, not the open door."""
+    engine = armed(Mode.AWAY, strict_unlock=True)
+    engine.set_sensor(DOOR, OPEN, at(100))
+    engine.set_lock(LockState.UNLOCKED, at(101))
+    assert engine.set_lock(LockState.LOCKED, at(105)) == []
+    assert engine.status is Status.PENDING
+    assert raised(engine.tick(at(130))).sensors == (DOOR,)
+
+
+@pytest.mark.parametrize(
+    ("mode", "changes"),
+    [
+        (Mode.AWAY, {}),
+        (Mode.AWAY, {"strict_unlock": True, "follows": True}),
+        (Mode.HOME, {"strict_unlock": True}),
+    ],
+    ids=["not strict", "follower", "someone at home"],
+)
+def test_unlocking_after_the_door_opened_disarms(mode: Mode, changes: dict[str, bool]) -> None:
+    engine = armed(mode, home=ModeSettings(entry_delay=timedelta(seconds=30)), **changes)
+    engine.set_sensor(DOOR, OPEN, at(100))
+    assert engine.status is Status.PENDING
+    engine.set_lock(LockState.UNLOCKED, at(101))
+    assert engine.status is Status.DISARMED
+
+
+def test_strict_unlock_after_the_door_opened_on_vacation() -> None:
+    engine = armed(Mode.AWAY, strict_unlock=True)
+    engine.arm(Mode.VACATION, at(90))
+    assert engine.status is Status.ARMED_VACATION
+    engine.set_sensor(DOOR, OPEN, at(100))
+    engine.set_lock(LockState.UNLOCKED, at(101))
+    assert engine.status is Status.PENDING
+
+
 def test_strict_entry_delay_keeps_the_door_and_triggers_on_a_window() -> None:
     engine = armed(Mode.AWAY, strict_unlock=True)
     engine.set_lock(LockState.UNLOCKED, at(100))

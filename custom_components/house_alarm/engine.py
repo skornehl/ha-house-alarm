@@ -902,28 +902,32 @@ class Engine:
         if self.status is Status.DISARMED:
             return self._start_arming(None, now)
         if self.status is Status.PENDING and self._pending_unlock:
-            # Locked again within the strict entry delay.
-            self._clear_pending()
-            assert self.mode is not None
-            self.status = ARMED[self.mode]
+            # Locked again within the strict entry delay: what unlocking did
+            # is undone. An entry delay a door started goes on.
+            self._pending_unlock = False
+            self._pending = tuple(s for s in self._pending if s != self._config.lock)
+            if not self._pending:
+                self._clear_pending()
+                assert self.mode is not None
+                self.status = ARMED[self.mode]
         return []
 
     def _on_unlocked(self, now: datetime) -> list[Effect]:
         self.held = False
         if self.status is Status.ARMING or self.armed:
-            if (
-                self.status in (Status.ARMED_AWAY, Status.ARMED_VACATION)
-                and self._config.strict_unlock
-                and not self._config.follows
-                and not self.anyone_home
-            ):
+            if self.armed and self._unlocking_needs_someone():
                 self._pending_unlock = True
                 return self._start_entry_delay((self._config.lock,), now)
             return self._disarm()
         if self.status is Status.PENDING:
-            # The entry delay is there for exactly this; not when unlocking
-            # started it (strict mode needs someone at home or the code).
-            return [] if self._pending_unlock else self._disarm()
+            # The entry delay is there for exactly this. With strict unlocking
+            # it needs someone at home or the code, also when the door
+            # reported before the lock and started the delay.
+            if not self._unlocking_needs_someone():
+                return self._disarm()
+            self._pending_unlock = True
+            self._pending = tuple(dict.fromkeys((*self._pending, self._config.lock)))
+            return []
         if self.status is Status.TRIGGERED:
             # Unlocking from inside must not end the alarm.
             incident = self.active(Kind.INTRUSION)
@@ -932,6 +936,15 @@ class Engine:
                 self.incidents[incident.id] = incident
                 return [AlarmUpdated(incident, UpdateReason.UNLOCKED, self._config.lock)]
         return []
+
+    def _unlocking_needs_someone(self) -> bool:
+        """Return whether unlocking only starts or keeps the entry delay (strict mode)."""
+        return (
+            self.mode in (Mode.AWAY, Mode.VACATION)
+            and self._config.strict_unlock
+            and not self._config.follows
+            and not self.anyone_home
+        )
 
     def _start_arming(self, mode: Mode | None, now: datetime) -> list[Effect]:
         if mode is None and self.anyone_home and not self.in_home_window(now):

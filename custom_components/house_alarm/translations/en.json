@@ -313,7 +313,7 @@
           "home_entry_delay": "Seconds the entry route may be open before the alarm goes off.",
           "away_exit_delay": "Seconds after locking before the alarm is armed.",
           "away_entry_delay": "Seconds the entry route may be open before the alarm goes off.",
-          "strict_unlock": "When nobody is at home, unlocking only starts the entry delay. It disarms once someone is at home (or with the code); otherwise the alarm goes off. Guards against unlocking from inside after breaking in, at the cost of an alarm when someone comes home whose phone is not seen.",
+          "strict_unlock": "When nobody is at home, unlocking only starts the entry delay, or keeps the one the door started. It disarms once someone is at home (or with the code); otherwise the alarm goes off. Guards against unlocking from inside after breaking in, at the cost of an alarm when someone comes home whose phone is not seen.",
           "home_window_start": "With someone at home, the alarm is only armed between these two times, every day and in local time (over midnight works, for example 22:00 to 06:00). Outside them a locked door waits: it arms at the start time, or arms away once nobody is at home. Leave both empty to arm whenever the door is locked.",
           "home_window_end": "At this time an alarm armed at home is disarmed without a push. Nobody at home: the lock alone decides, at any time."
         }

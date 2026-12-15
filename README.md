@@ -220,7 +220,7 @@ reloads the integration; its state is kept.
 | Home Wi-Fi names | – | For Wi-Fi sensors among the presence sources |
 | Exit delay (someone / nobody at home) | 0 s / 30 s | After locking, before it is armed |
 | Entry delay (someone / nobody at home) | 0 s / 30 s | How long the entry route may be open |
-| Unlocking needs someone at home | off | When nobody is at home, unlocking only starts the entry delay; it disarms once someone is at home or with the code. Guards against unlocking from inside after breaking in, at the cost of an alarm when someone comes home whose phone is not seen |
+| Unlocking needs someone at home | off | When nobody is at home, unlocking only starts the entry delay, or keeps the one the door started; it disarms once someone is at home or with the code. Guards against unlocking from inside after breaking in, at the cost of an alarm when someone comes home whose phone is not seen |
 | Armed at home from / until | – | Home window, see *How it decides*. Both or neither; empty arms at every locking as before |
 
 ### Sensors

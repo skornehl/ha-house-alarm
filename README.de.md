@@ -295,7 +295,8 @@ Gas und Hitze. Ein Melder darf nur in einer Liste stehen.
 
 ### Melder je Modus
 
-Vier Listen mit den Meldern, die zu Hause, nachts, abwesend und im Urlaub
+Auf der Einstellungsseite hat jeder Melder einen Knopf je Modus. Der Dialog hat
+vier Listen mit den Meldern, die zu Hause, nachts, abwesend und im Urlaub
 **nicht** zählen. Ein Melder, der später dazukommt, zählt wie in seiner Liste
 üblich (*Innen* nur abwesend und im Urlaub).
 
@@ -318,7 +319,7 @@ ihre Handys, ihre Sirene und ihr Ende.
   quittieren darf; gibt es die nicht, die für Einbruchalarme. Ebenso, wenn es
   die gewählten Handys nicht mehr gibt. Bleibt gar keines übrig, sagt das eine
   Reparatur.
-- Nur der Knopf beendet sie, außer die Optionen sagen etwas anderes. Sirene an,
+- Nur der Knopf beendet sie, außer die Einstellungen sagen etwas anderes. Sirene an,
   900 s.
 - Ein Skript für Gasalarme sollte nichts schalten, auch kein Licht.
 - Ist kein Melder einer Art mehr gewählt, verschwindet ihr Binärsensor. Ihre
@@ -440,8 +441,8 @@ Der eine Code älterer Versionen wird von selbst zum ersten Benutzer,
 ### MQTT (optional)
 
 Für Tastenfelder und andere Systeme. Standardmäßig aus; es braucht die
-MQTT-Integration. Jeder Alarmbereich hat sein Topic: der Hauptbereich das aus
-den Optionen (Standard `house_alarm`), jeder weitere eine eigene Ebene darunter.
+MQTT-Integration. Jeder Alarmbereich hat sein Topic: der Hauptbereich das aus den
+Einstellungen (Standard `house_alarm`), jeder weitere eine eigene Ebene darunter.
 Diese Ebene entsteht einmal aus seinem Namen und bleibt, wenn du ihn umbenennst.
 
 | Topic | Was |
@@ -485,9 +486,9 @@ House Alarm spricht Deutsch und Englisch.
 | Einstellungsseite, Formulare, Zustände, Meldungen, die Karte | Die im Profil jedes Benutzers |
 
 Pushes, die Karte und die Einstellungsseite suchen jeden Text für sich: bei
-`pt-BR` erst dort, dann in `pt`, dann auf Englisch. Ein Push scheitert also nie an einem Text, der fehlt
-oder falsch ist; das Log nennt ihn. Beim Rest nimmt Home Assistant gleich
-Englisch.
+`pt-BR` erst dort, dann in `pt`, dann auf Englisch. Ein Push scheitert also nie an
+einem Text, der fehlt oder falsch ist; das Log nennt ihn. Beim Rest nimmt Home
+Assistant gleich Englisch.
 
 **Eine Sprache ergänzen** braucht eine Datei und keinen Code: Kopiere
 `translations/en.json` in `custom_components/house_alarm` unter dem Kürzel, das
@@ -715,7 +716,7 @@ seine Entitäten aus Home Assistant, und House Alarm kann ihnen nicht mehr
 folgen. Ohne das Schloss schaltet Abschließen nicht mehr scharf und Aufschließen
 nicht mehr unscharf.
 
-- Eine Reparatur nennt, was fehlt, bis du es in den Optionen neu wählst.
+- Eine Reparatur nennt, was fehlt, bis du es in den Einstellungen neu wählst.
 - Ein Push kommt, eine Minute nach dem letzten Löschen: für Wasser, Rauch und
   die anderen Melder an die Handys ihrer Art, für Schloss, übrige Melder,
   Personen, Anwesenheitsquellen und Sirene an die für Einbruchalarme. Er kommt
@@ -816,7 +817,7 @@ nicht mehr unscharf.
 | Kein Push | Das Handy ist ein Gerät der Mobile-App und für diese Art gewählt. Seine Aktion `notify.mobile_app_<name>` muss es geben. Fehlgeschlagene Aufrufe stehen im Log |
 | **Alarm aus** tut nichts | Das Log sagt, warum: ein Alarm, der vorbei ist, ein Handy, das diese Art nicht quittieren darf, oder ein Event, das nicht von einem Handy kam |
 | Ein Melder oder das Schloss antwortet nicht | Nach der Zeit für Störungen (ein blockiertes Schloss sofort): eine Warnung im Log, ein Push und `house_alarm_fault`; eine Info-Zeile, wenn es wieder da ist. Die Anlage arbeitet weiter |
-| Push „Fehlt in Home Assistant“, Reparatur „fehlen Entitäten“ | Die Entität in den Optionen neu wählen, etwa nach dem Umzug eines Geräts in eine andere Integration (siehe *Wenn eine Entität gelöscht wird*) |
+| Push „Fehlt in Home Assistant“, Reparatur „fehlen Entitäten“ | Die Entität in den Einstellungen neu wählen, etwa nach dem Umzug eines Geräts in eine andere Integration (siehe *Wenn eine Entität gelöscht wird*) |
 | Die Einstellungsseite lädt nicht | Schalte unter **⋮ → Neu konfigurieren** *Das Zahnrad öffnet die Einstellungsseite* aus: Das Zahnrad öffnet wieder den Dialog. Konnte die Seite nicht eingerichtet werden, sagt das Log, warum |
 | Sirene bleibt still | Testmodus aus und der Sirenen-Schalter des Modus an? Einen Ton, den die Sirene ablehnt, lässt House Alarm weg (siehe Log) |
 | Reparatur „erreicht kein Handy“ | Handys für Kohlenmonoxid, Gas oder Hitze wählen, oder für Rauch; bei einem Alarmbereich Handys für Einbruchalarme. Für Einbruch, Wasser und Rauch kommt sie, wenn die gewählten Handys alle weg sind, etwa ersetzt |
@@ -824,7 +825,7 @@ nicht mehr unscharf.
 | „Dieser Code darf das nicht“ | Der Benutzer darf es nicht oder nicht in diesem Alarmbereich |
 | Reparatur „Ein Code von House Alarm bewirkt nichts“ | Die Alarmbereiche eines Benutzers wurden gelöscht: andere wählen, den Benutzer ausschalten oder löschen |
 | Die Karte zeigt in der App „Konfigurationsfehler“ | Als Dashboard-Ressource hinzufügen, siehe *Die Karte in der Companion App* |
-| Reparatur „House Alarm fehlt MQTT“ | MQTT ist in den Optionen eingeschaltet, die MQTT-Integration aber nicht eingerichtet |
+| Reparatur „House Alarm fehlt MQTT“ | MQTT ist in den Einstellungen eingeschaltet, die MQTT-Integration aber nicht eingerichtet |
 | Ein Tastenfeld bekommt `no_codes` | Entschärfen per MQTT braucht einen Benutzer mit Code |
 | Ein Befehl tut nichts | Nicht retained senden, und auf `<topic>/command` des richtigen Alarmbereichs; die Antwort steht auf `<topic>/command/result` |
 | „Schon in einem anderen Alarmbereich“ | Ein Melder darf nur in einem Alarmbereich stehen: zuerst aus dem anderen herausnehmen |

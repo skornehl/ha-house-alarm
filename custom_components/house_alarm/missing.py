@@ -143,7 +143,7 @@ class MissingEntities:
             alarm = self._alarm
             entity_ids = self._entity_ids(new)
             _LOGGER.warning(
-                "No longer in Home Assistant: %s. Pick them again in the options of House Alarm",
+                "No longer in Home Assistant: %s. Pick them again in the settings of House Alarm",
                 ", ".join(entity_ids),
             )
             for stored in sorted(new, key=alarm.entity_id):

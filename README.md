@@ -281,9 +281,10 @@ monoxide, gas and heat. A sensor can be in one list only.
 
 ### Sensors per mode
 
-Four lists: the sensors that do **not** count when armed at home, at night,
-away and on vacation. A sensor that is added later counts as usual for its
-list (*Inside* only away and on vacation).
+On the settings page, every sensor has a button per mode. The dialog has four
+lists: the sensors that do **not** count when armed at home, at night, away and
+on vacation. A sensor that is added later counts as usual for its list
+(*Inside* only away and on vacation).
 
 ### Confirmation by several sensors
 
@@ -301,7 +302,7 @@ So each has its own text, script, phones, siren and end.
   may acknowledge there; without those the ones for break-in alarms. The same
   when the picked phones no longer exist. If there is none at all, a repair
   issue says so.
-- Only the button ends them, unless the options say otherwise. Siren on, 900 s.
+- Only the button ends them, unless the settings say otherwise. Siren on, 900 s.
 - A script for gas alarms should not switch anything, not even a light.
 - Once no sensor of a kind is picked any more, its binary sensor is removed;
   its settings are kept for the next one.
@@ -415,7 +416,7 @@ itself.
 ### MQTT (optional)
 
 For keypads and other systems. Off by default; it needs the MQTT integration.
-Each partition has its topic: the one of the options for the main partition
+Each partition has its topic: the one of the settings for the main partition
 (default `house_alarm`), with a level of its own below it for every further
 partition. That level is set once from its name and stays when it is renamed.
 
@@ -678,7 +679,7 @@ Deleting a device, or moving it to another integration, takes its entities out
 of Home Assistant, and House Alarm cannot follow them any more. Without the
 lock, locking no longer arms and unlocking no longer disarms.
 
-- A repair issue names what is missing until it is picked again in the options.
+- A repair issue names what is missing until it is picked again in the settings.
 - One push, a minute after the last deletion: water, smoke and the other
   detectors to the phones of their kind, the lock, the other sensors, persons,
   presence sources and the siren to the ones of break-in alarms. It comes again
@@ -768,7 +769,7 @@ lock, locking no longer arms and unlocking no longer disarms.
 | No push | The phone is a Mobile App device and is picked for that kind. Its notify action `notify.mobile_app_<name>` must exist. Failed calls are logged |
 | **Alarm off** does nothing | The log says why: an alarm that is over, a phone that may not acknowledge that kind, or an event that did not come from a phone |
 | A sensor or the lock does not answer | After the fault delay (a jammed lock at once): a warning in the log, a push and `house_alarm_fault`; an info line when it is back. The alarm keeps working |
-| Push "Missing in Home Assistant", repair issue "misses entities" | Pick the entity again in the options, for example after moving a device to another integration (see *When an entity is deleted*) |
+| Push "Missing in Home Assistant", repair issue "misses entities" | Pick the entity again in the settings, for example after moving a device to another integration (see *When an entity is deleted*) |
 | The settings page does not load | Switch off *The gear opens the settings page* under **⋮ → Reconfigure**: the gear opens the dialog again. When the page could not be set up, the log says why |
 | Siren silent | Test mode is off and the siren switch of the mode is on. A tone the siren rejects is left out (see the log) |
 | Repair issue "reaches no phone" | Pick phones for carbon monoxide, gas or heat, or for smoke; for a partition, phones for break-in alarms. For break-in, water and smoke it comes when the picked phones are all gone, for example replaced |
@@ -776,7 +777,7 @@ lock, locking no longer arms and unlocking no longer disarms.
 | "This code may not do that" | The user may not do it, or not in this partition |
 | Repair issue "A code of House Alarm opens nothing" | The partitions of a user were deleted: pick others, switch the user off, or delete it |
 | The card shows "Configuration error" in the app | Add it as a dashboard resource, see *The card in the Companion App* |
-| Repair issue "House Alarm misses MQTT" | MQTT is switched on in the options, but the MQTT integration is not set up |
+| Repair issue "House Alarm misses MQTT" | MQTT is switched on in the settings, but the MQTT integration is not set up |
 | A keypad gets `no_codes` | Disarming over MQTT needs a user with a code |
 | A command does nothing | Not retained, and on `<topic>/command` of the right partition; the answer is on `<topic>/command/result` |
 | "Already in another partition" | A sensor can be in one partition only: take it out of the other one first |

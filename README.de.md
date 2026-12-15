@@ -5,6 +5,7 @@
 [![Home Assistant 2026.1+](https://img.shields.io/badge/Home%20Assistant-2026.1%2B-18BCF2?style=for-the-badge&logo=homeassistant&logoColor=white)](https://www.home-assistant.io/)
 [![Checks](https://img.shields.io/github/actions/workflow/status/skornehl/ha-house-alarm/validate.yml?branch=main&style=for-the-badge&label=checks)](https://github.com/skornehl/ha-house-alarm/actions/workflows/validate.yml)
 [![License](https://img.shields.io/github/license/skornehl/ha-house-alarm?style=for-the-badge&color=9333EA)](LICENSE)
+![AI assisted](https://img.shields.io/badge/AI-assisted-8B5CF6?style=for-the-badge)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-yellow?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/skornehl)
 [![PayPal](https://img.shields.io/badge/PayPal-support-blue?style=for-the-badge&logo=paypal&logoColor=white)](https://paypal.me/Kornehl)
 
@@ -243,13 +244,37 @@ Home Assistant 2026.1 oder neuer. Ein House Alarm je Home Assistant.
 | Eingangsweg | Meist die Haustür; Öffnen startet die Eingangsverzögerung |
 | Türen und Fenster | Lösen sofort aus |
 
-Alles Weitere steht in den Optionen. Diese vier änderst du später über
-**⋮ → Neu konfigurieren** oder in den Optionen.
+Alles Weitere steht in den Einstellungen. Diese vier änderst du später dort oder
+über **⋮ → Neu konfigurieren**.
 
 ## Konfiguration
 
-**Einstellungen → Geräte & Dienste → House Alarm → Konfigurieren.** Beim
-Speichern lädt die Integration neu; ihr Zustand bleibt erhalten.
+**Einstellungen → Geräte & Dienste → House Alarm → Konfigurieren** (das Zahnrad)
+öffnet die Einstellungsseite, nur für Administratoren. Beim Speichern lädt die
+Integration neu; ihr Zustand bleibt erhalten.
+
+Die Tabellen unten nennen die Namen aus dem Dialog, den das Zahnrad vorher
+geöffnet hat. Die Seite hat dieselben Optionen, manche mit kürzeren Namen.
+
+### Einstellungsseite
+
+- *Übersicht* sagt, was du vor dem Ende des Testmodus ansehen solltest: Handys,
+  die Sirene und Melder, die nicht antworten. Beim Beenden fragt sie erst nach
+  und warnt, wenn ein Alarm läuft oder ein Melder gerade meldet.
+- *Melder*, *Alarme*, *Schärfen* und *Mehr* enthalten alle Optionen. Vor
+  **Speichern** wird nichts geschrieben, und dann nur, was geändert wurde. Was
+  noch nicht gespeichert ist, ist auch noch da, wenn du die Seite verlässt und
+  zurückkommst, bis der Browser neu lädt.
+- Hat inzwischen jemand anders gespeichert, wird nichts überschrieben: Die Seite
+  sagt es, behält deine Änderungen und zeigt, was ihr beide geändert habt.
+- Ein Melder, der in Home Assistant fehlt, ist markiert und bleibt, bis du ihn
+  entfernst.
+- *Bereiche & Benutzer* zeigt sie nur. Angelegt und geändert werden sie auf der
+  Seite der Integration.
+- Unter **⋮ → Neu konfigurieren** gibt es den Schalter *Das Zahnrad öffnet die
+  Einstellungsseite*. Ausgeschaltet öffnet das Zahnrad den Dialog mit seinem
+  Menü, wie vorher. Das tut es auch, wenn die Seite nicht eingerichtet werden
+  konnte.
 
 ### Schloss, Anwesenheit und Verzögerungen
 
@@ -270,7 +295,8 @@ Gas und Hitze. Ein Melder darf nur in einer Liste stehen.
 
 ### Melder je Modus
 
-Vier Listen mit den Meldern, die zu Hause, nachts, abwesend und im Urlaub
+Auf der Einstellungsseite hat jeder Melder einen Knopf je Modus. Der Dialog hat
+vier Listen mit den Meldern, die zu Hause, nachts, abwesend und im Urlaub
 **nicht** zählen. Ein Melder, der später dazukommt, zählt wie in seiner Liste
 üblich (*Innen* nur abwesend und im Urlaub).
 
@@ -293,7 +319,7 @@ ihre Handys, ihre Sirene und ihr Ende.
   quittieren darf; gibt es die nicht, die für Einbruchalarme. Ebenso, wenn es
   die gewählten Handys nicht mehr gibt. Bleibt gar keines übrig, sagt das eine
   Reparatur.
-- Nur der Knopf beendet sie, außer die Optionen sagen etwas anderes. Sirene an,
+- Nur der Knopf beendet sie, außer die Einstellungen sagen etwas anderes. Sirene an,
   900 s.
 - Ein Skript für Gasalarme sollte nichts schalten, auch kein Licht.
 - Ist kein Melder einer Art mehr gewählt, verschwindet ihr Binärsensor. Ihre
@@ -389,7 +415,7 @@ Code. Die Tür und der Knopf im Push brauchen keinen.
 | Darf | alles | Schärfen, entschärfen, Alarme quittieren |
 | In diesen Alarmbereichen | alle | Wer den Hauptbereich entschärfen darf, entschärft die mitlaufenden Alarmbereiche mit. Wasser, Rauch und die anderen Melder gehören zum Hauptbereich |
 
-| Option (*Konfigurieren → Code*) | Standard | Bedeutung |
+| Option (*Mehr*, im Dialog *Code*) | Standard | Bedeutung |
 |---|---|---|
 | Schärfen am Panel braucht einen Code | aus | Dann können es nur Benutzer, die schärfen dürfen, auch bei Automationen. Das Abschließen der Tür braucht keinen |
 
@@ -415,8 +441,8 @@ Der eine Code älterer Versionen wird von selbst zum ersten Benutzer,
 ### MQTT (optional)
 
 Für Tastenfelder und andere Systeme. Standardmäßig aus; es braucht die
-MQTT-Integration. Jeder Alarmbereich hat sein Topic: der Hauptbereich das aus
-den Optionen (Standard `house_alarm`), jeder weitere eine eigene Ebene darunter.
+MQTT-Integration. Jeder Alarmbereich hat sein Topic: der Hauptbereich das aus den
+Einstellungen (Standard `house_alarm`), jeder weitere eine eigene Ebene darunter.
 Diese Ebene entsteht einmal aus seinem Namen und bleibt, wenn du ihn umbenennst.
 
 | Topic | Was |
@@ -457,20 +483,21 @@ House Alarm spricht Deutsch und Englisch.
 | Was | Sprache |
 |---|---|
 | Pushes, Namen der Entitäten | Die von Home Assistant aus seinen Systemeinstellungen, für alle |
-| Formulare, Zustände, Meldungen, die Karte | Die im Profil jedes Benutzers |
+| Einstellungsseite, Formulare, Zustände, Meldungen, die Karte | Die im Profil jedes Benutzers |
 
-Pushes und die Karte suchen jeden Text für sich: bei `pt-BR` erst dort, dann in
-`pt`, dann auf Englisch. Ein Push scheitert also nie an einem Text, der fehlt
-oder falsch ist; das Log nennt ihn. Beim Rest nimmt Home Assistant gleich
-Englisch.
+Pushes, die Karte und die Einstellungsseite suchen jeden Text für sich: bei
+`pt-BR` erst dort, dann in `pt`, dann auf Englisch. Ein Push scheitert also nie an
+einem Text, der fehlt oder falsch ist; das Log nennt ihn. Beim Rest nimmt Home
+Assistant gleich Englisch.
 
 **Eine Sprache ergänzen** braucht eine Datei und keinen Code: Kopiere
 `translations/en.json` in `custom_components/house_alarm` unter dem Kürzel, das
 die Sprache in Home Assistant hat, zum Beispiel `fr.json`, und übersetze die
 Texte darin. Namen in geschweiften Klammern wie `{room}` bleiben, wie sie sind.
-Der Abschnitt `common` am Ende enthält die Texte der Pushes und, mit `card_`
-davor, die der Karte. Die Datei muss gültiges JSON sein: Mit einer kaputten lädt
-Home Assistant House Alarm gar nicht. Ein Test prüft das und dass nichts fehlt.
+Der Abschnitt `common` am Ende enthält die Texte der Pushes, mit `card_` davor
+die der Karte und mit `page_` die der Einstellungsseite. Die Datei muss gültiges
+JSON sein: Mit einer kaputten lädt Home Assistant House Alarm gar nicht. Ein Test
+prüft das und dass nichts fehlt.
 
 Die Alarmtexte sagen, was im Notfall zu tun ist. Lass sie bitte von jemandem
 prüfen, dessen Sprache es ist. Eine Sprache, die niemand geprüft hat, ist hier
@@ -506,7 +533,7 @@ So läuft House Alarm eine Weile neben bestehenden Alarm-Automationen:
 3. Vergleiche die Pushes mit denen der alten Automationen; probiere
    **Probealarm** aus.
 4. Passt alles, schalte die alten Automationen aus, wähle Handys, Sirene und
-   Skripte und schalte den Testmodus aus.
+   Skripte und beende den Testmodus in der *Übersicht* der Einstellungsseite.
 
 ## Dashboard-Karte
 
@@ -689,7 +716,7 @@ seine Entitäten aus Home Assistant, und House Alarm kann ihnen nicht mehr
 folgen. Ohne das Schloss schaltet Abschließen nicht mehr scharf und Aufschließen
 nicht mehr unscharf.
 
-- Eine Reparatur nennt, was fehlt, bis du es in den Optionen neu wählst.
+- Eine Reparatur nennt, was fehlt, bis du es in den Einstellungen neu wählst.
 - Ein Push kommt, eine Minute nach dem letzten Löschen: für Wasser, Rauch und
   die anderen Melder an die Handys ihrer Art, für Schloss, übrige Melder,
   Personen, Anwesenheitsquellen und Sirene an die für Einbruchalarme. Er kommt
@@ -728,6 +755,8 @@ nicht mehr unscharf.
   Codes nicht in der Datenbank landen, schließe in den Einstellungen des
   Recorders `call_service` unter `event_types` aus. *Aktivität* zeigt dann nicht
   mehr, welche Aktion hinter einer Änderung stand.
+- Die Einstellungsseite und ihre Befehle sind nur für Administratoren. Sie
+  bekommen weder die Codes noch deren Hashes.
 - Mit einem **Standardcode** in den Entitätseinstellungen des Panels könnte
   jeder ohne Code entschärfen. Ist einer gesetzt, meldet House Alarm eine
   Reparatur.
@@ -788,14 +817,15 @@ nicht mehr unscharf.
 | Kein Push | Das Handy ist ein Gerät der Mobile-App und für diese Art gewählt. Seine Aktion `notify.mobile_app_<name>` muss es geben. Fehlgeschlagene Aufrufe stehen im Log |
 | **Alarm aus** tut nichts | Das Log sagt, warum: ein Alarm, der vorbei ist, ein Handy, das diese Art nicht quittieren darf, oder ein Event, das nicht von einem Handy kam |
 | Ein Melder oder das Schloss antwortet nicht | Nach der Zeit für Störungen (ein blockiertes Schloss sofort): eine Warnung im Log, ein Push und `house_alarm_fault`; eine Info-Zeile, wenn es wieder da ist. Die Anlage arbeitet weiter |
-| Push „Fehlt in Home Assistant“, Reparatur „fehlen Entitäten“ | Die Entität in den Optionen neu wählen, etwa nach dem Umzug eines Geräts in eine andere Integration (siehe *Wenn eine Entität gelöscht wird*) |
+| Push „Fehlt in Home Assistant“, Reparatur „fehlen Entitäten“ | Die Entität in den Einstellungen neu wählen, etwa nach dem Umzug eines Geräts in eine andere Integration (siehe *Wenn eine Entität gelöscht wird*) |
+| Die Einstellungsseite lädt nicht | Schalte unter **⋮ → Neu konfigurieren** *Das Zahnrad öffnet die Einstellungsseite* aus: Das Zahnrad öffnet wieder den Dialog. Konnte die Seite nicht eingerichtet werden, sagt das Log, warum |
 | Sirene bleibt still | Testmodus aus und der Sirenen-Schalter des Modus an? Einen Ton, den die Sirene ablehnt, lässt House Alarm weg (siehe Log) |
 | Reparatur „erreicht kein Handy“ | Handys für Kohlenmonoxid, Gas oder Hitze wählen, oder für Rauch; bei einem Alarmbereich Handys für Einbruchalarme. Für Einbruch, Wasser und Rauch kommt sie, wenn die gewählten Handys alle weg sind, etwa ersetzt |
 | „Der Code war zu oft falsch“ beim richtigen Code | Nach 3 falschen Codes ist jeder Code eine Weile gesperrt, siehe *Benutzer und Codes* |
 | „Dieser Code darf das nicht“ | Der Benutzer darf es nicht oder nicht in diesem Alarmbereich |
 | Reparatur „Ein Code von House Alarm bewirkt nichts“ | Die Alarmbereiche eines Benutzers wurden gelöscht: andere wählen, den Benutzer ausschalten oder löschen |
 | Die Karte zeigt in der App „Konfigurationsfehler“ | Als Dashboard-Ressource hinzufügen, siehe *Die Karte in der Companion App* |
-| Reparatur „House Alarm fehlt MQTT“ | MQTT ist in den Optionen eingeschaltet, die MQTT-Integration aber nicht eingerichtet |
+| Reparatur „House Alarm fehlt MQTT“ | MQTT ist in den Einstellungen eingeschaltet, die MQTT-Integration aber nicht eingerichtet |
 | Ein Tastenfeld bekommt `no_codes` | Entschärfen per MQTT braucht einen Benutzer mit Code |
 | Ein Befehl tut nichts | Nicht retained senden, und auf `<topic>/command` des richtigen Alarmbereichs; die Antwort steht auf `<topic>/command/result` |
 | „Schon in einem anderen Alarmbereich“ | Ein Melder darf nur in einem Alarmbereich stehen: zuerst aus dem anderen herausnehmen |
@@ -821,8 +851,11 @@ Assistant und werden für sich getestet. Die Tests benutzen nur erfundene
 Entitäten. Die Karte (`www/house-alarm-card.js`) braucht keinen Build-Schritt.
 Ihre Tests in `tests/card` laufen in Chromium oder Chrome ohne Fenster und
 werden ohne Browser übersprungen. Jede Änderung an ihr braucht eine neue
-`CARD_VERSION`, ein Test prüft das. Änderungen an dieser Anleitung gehören in
-beide Sprachen, `README.md` und `README.de.md`; ein Test vergleicht sie.
+`CARD_VERSION`, ein Test prüft das. Dasselbe gilt für die Einstellungsseite:
+`www/house-alarm-settings.js`, `tests/page` und `PAGE_VERSION`. Was sich einstellen
+lässt und wie es geprüft wird, steht in `settings.py`, für die Seite und den
+Dialog. Änderungen an dieser Anleitung gehören in beide Sprachen, `README.md` und
+`README.de.md`; ein Test vergleicht sie.
 
 ## Lizenz
 

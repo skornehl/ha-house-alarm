@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "House Alarm",
-        "description": "Locking the door arms the alarm, unlocking disarms it. With someone at home it alerts silently, with nobody at home loudly. Everything else is in the options.",
+        "description": "Locking the door arms the alarm, unlocking disarms it. With someone at home it alerts silently, with nobody at home loudly. Everything else is in the settings.",
         "data": {
           "lock": "Door lock",
           "persons": "Persons",
@@ -19,18 +19,20 @@
       },
       "reconfigure": {
         "title": "Change the setup",
-        "description": "Lock, persons, entry route and doors and windows. Everything else stays as it is.",
+        "description": "Lock, persons, entry route and doors and windows, and what the gear of House Alarm opens. Everything else stays as it is.",
         "data": {
           "lock": "Door lock",
           "persons": "Persons",
           "entry_sensors": "Entry route",
-          "perimeter_sensors": "Doors and windows"
+          "perimeter_sensors": "Doors and windows",
+          "settings_page": "The gear opens the settings page"
         },
         "data_description": {
           "lock": "Locked means armed, unlocked means disarmed.",
           "persons": "If one of them is at home, the alarm is silent. Unknown counts as away.",
           "entry_sensors": "Usually the front door. Opening it starts the entry delay instead of an alarm.",
-          "perimeter_sensors": "Raise an alarm at once."
+          "perimeter_sensors": "Raise an alarm at once.",
+          "settings_page": "Switched off, the gear opens the dialog with a menu instead, for example when the page does not load."
         }
       }
     },
@@ -112,7 +114,7 @@
             "home_entry_delay": "Seconds the entry route may be open before the alarm goes off.",
             "away_exit_delay": "Seconds after locking before the alarm is armed.",
             "away_entry_delay": "Seconds the entry route may be open before the alarm goes off.",
-            "outage_alarm_sensors": "Doors, windows and motion sensors that raise a break-in alarm instead of a fault push when they stop answering while armed, after the time set for faults in the options. Not after a restart, and not when they were already gone when arming. If a hub fails, all its sensors stop answering."
+            "outage_alarm_sensors": "Doors, windows and motion sensors that raise a break-in alarm instead of a fault push when they stop answering while armed, after the time set for faults in the settings. Not after a restart, and not when they were already gone when arming. If a hub fails, all its sensors stop answering."
           }
         },
         "modes": {
@@ -236,7 +238,7 @@
             "name": "Shown on the panel and in events, so everybody who can open Home Assistant can see it.",
             "code": "At least {min_length} characters. The panels show a keypad if all codes are digits.",
             "enabled": "Off: the code counts as wrong. The user and its settings stay.",
-            "rights": "Arming only matters if the options ask for a code for it.",
+            "rights": "Arming only matters if the settings ask for a code for it.",
             "partitions": "Who may disarm the main partition also disarms the ones armed together with it. Water, smoke and the other detectors belong to the main partition."
           }
         },
@@ -254,7 +256,7 @@
             "name": "Shown on the panel and in events, so everybody who can open Home Assistant can see it.",
             "code": "Empty keeps the current code. At least {min_length} characters; the panels show a keypad if all codes are digits.",
             "enabled": "Off: the code counts as wrong. The user and its settings stay.",
-            "rights": "Arming only matters if the options ask for a code for it.",
+            "rights": "Arming only matters if the settings ask for a code for it.",
             "partitions": "Who may disarm the main partition also disarms the ones armed together with it. Water, smoke and the other detectors belong to the main partition."
           }
         }
@@ -561,7 +563,7 @@
         },
         "data_description": {
           "mqtt_state": "The state of each panel, retained on [topic]/state. Switched off, it is cleared.",
-          "mqtt_commands": "ARM_HOME, ARM_NIGHT, ARM_AWAY, ARM_VACATION, DISARM and ACKNOWLEDGE on [topic]/command, as plain text or as JSON with the keys command and code. Disarming and acknowledging always need a code; without users they are refused. Arming needs one only if the option Code asks for it, so anybody who may send to your broker can arm. Never send them retained: the broker would keep the code; House Alarm clears the command topic after every command.",
+          "mqtt_commands": "ARM_HOME, ARM_NIGHT, ARM_AWAY, ARM_VACATION, DISARM and ACKNOWLEDGE on [topic]/command, as plain text or as JSON with the keys command and code. Disarming and acknowledging always need a code; without users they are refused. Arming needs one only if the settings ask for it, so anybody who may send to your broker can arm. Never send them retained: the broker would keep the code; House Alarm clears the command topic after every command.",
           "mqtt_topic": "Of the main partition, for example house_alarm. No # or +."
         }
       }
@@ -727,7 +729,7 @@
   "issues": {
     "missing_entities": {
       "title": "House Alarm misses entities",
-      "description": "These configured entities do not exist any more: {entities}. Until they are replaced, House Alarm does not watch them. Open the House Alarm options (or the partition they belong to) and pick them again (for example after moving devices to another integration)."
+      "description": "These configured entities do not exist any more: {entities}. Until they are replaced, House Alarm does not watch them. Open the settings of House Alarm (or the partition they belong to) and pick them again (for example after moving devices to another integration)."
     },
     "test_mode": {
       "title": "House Alarm is in test mode",
@@ -743,7 +745,7 @@
     },
     "no_phone": {
       "title": "House Alarm reaches no phone",
-      "description": "No phone gets these alarms: {kinds}. Open the House Alarm options, *Push notifications*, and pick phones for them. For carbon monoxide, gas and heat, phones for smoke alarms are enough; for a partition, phones for break-in alarms."
+      "description": "No phone gets these alarms: {kinds}. Open the settings of House Alarm and pick phones for them, under *Alarms* (in the dialog *Push notifications*). For carbon monoxide, gas and heat, phones for smoke alarms are enough; for a partition, phones for break-in alarms."
     },
     "user_without_partition": {
       "title": "A code of House Alarm opens nothing",
@@ -751,7 +753,7 @@
     },
     "mqtt_missing": {
       "title": "House Alarm misses MQTT",
-      "description": "MQTT is switched on in the options of House Alarm, but the MQTT integration is not set up. Until it is, nothing is sent or followed. Set up MQTT, or switch it off in House Alarm."
+      "description": "MQTT is switched on in the settings of House Alarm, but the MQTT integration is not set up. Until it is, nothing is sent or followed. Set up MQTT, or switch it off in House Alarm."
     }
   },
   "exceptions": {
@@ -969,6 +971,10 @@
     "page_no_phone_text": "Such an alarm would reach nobody.",
     "page_phones_fine": "Every alarm reaches a phone",
     "page_phones_fine_text": "A test alarm shows whether it arrives.",
+    "page_no_sensors": "No sensor is picked yet",
+    "page_no_sensors_text": "House Alarm watches nothing so far.",
+    "page_no_sensor_yet": "no sensor yet",
+    "page_dialog_note": "Rather the dialog with the menu? Switch off “The gear opens the settings page” under ⋮ → Reconfigure.",
     "page_siren_fine": "Siren",
     "page_no_siren": "No siren is picked",
     "page_no_siren_text": "Alarms come as a push only.",

@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "House Alarm",
-        "description": "Abschließen schaltet die Alarmanlage scharf, Aufschließen unscharf. Ist jemand zu Hause, meldet sie still, sonst laut. Alles Weitere steht in den Optionen.",
+        "description": "Abschließen schaltet die Alarmanlage scharf, Aufschließen unscharf. Ist jemand zu Hause, meldet sie still, sonst laut. Alles Weitere steht in den Einstellungen.",
         "data": {
           "lock": "Türschloss",
           "persons": "Personen",
@@ -19,18 +19,20 @@
       },
       "reconfigure": {
         "title": "Einrichtung ändern",
-        "description": "Schloss, Personen, Eingangsweg sowie Türen und Fenster. Alles andere bleibt, wie es ist.",
+        "description": "Schloss, Personen, Eingangsweg sowie Türen und Fenster, dazu was das Zahnrad von House Alarm öffnet. Alles andere bleibt, wie es ist.",
         "data": {
           "lock": "Türschloss",
           "persons": "Personen",
           "entry_sensors": "Eingangsweg",
-          "perimeter_sensors": "Türen und Fenster"
+          "perimeter_sensors": "Türen und Fenster",
+          "settings_page": "Das Zahnrad öffnet die Einstellungsseite"
         },
         "data_description": {
           "lock": "Abgeschlossen heißt scharf, aufgeschlossen unscharf.",
           "persons": "Ist eine davon zu Hause, ist der Alarm still. Unbekannt zählt als abwesend.",
           "entry_sensors": "Meist die Haustür. Öffnen startet die Eingangsverzögerung statt eines Alarms.",
-          "perimeter_sensors": "Lösen sofort aus."
+          "perimeter_sensors": "Lösen sofort aus.",
+          "settings_page": "Ausgeschaltet öffnet das Zahnrad stattdessen den Dialog mit dem Menü, etwa wenn die Seite nicht lädt."
         }
       }
     },
@@ -112,7 +114,7 @@
             "home_entry_delay": "Sekunden, die der Eingangsweg offen sein darf, bevor der Alarm losgeht.",
             "away_exit_delay": "Sekunden nach dem Abschließen, bis die Anlage scharf ist.",
             "away_entry_delay": "Sekunden, die der Eingangsweg offen sein darf, bevor der Alarm losgeht.",
-            "outage_alarm_sensors": "Türen, Fenster und Bewegungsmelder, die Einbruchalarm statt einer Störungsmeldung auslösen, wenn sie bei scharfer Anlage nicht mehr antworten, nach der Zeit für Störungen in den Optionen. Nicht nach einem Neustart und nicht, wenn sie beim Schärfen schon weg waren. Fällt eine Zentrale aus, antworten alle ihre Melder nicht mehr."
+            "outage_alarm_sensors": "Türen, Fenster und Bewegungsmelder, die Einbruchalarm statt einer Störungsmeldung auslösen, wenn sie bei scharfer Anlage nicht mehr antworten, nach der Zeit für Störungen in den Einstellungen. Nicht nach einem Neustart und nicht, wenn sie beim Schärfen schon weg waren. Fällt eine Zentrale aus, antworten alle ihre Melder nicht mehr."
           }
         },
         "modes": {
@@ -236,7 +238,7 @@
             "name": "Steht am Panel und in Events. Jeder, der Home Assistant öffnen kann, sieht ihn also.",
             "code": "Mindestens {min_length} Zeichen. Die Panels zeigen ein Ziffernfeld, wenn alle Codes aus Ziffern bestehen.",
             "enabled": "Aus: Der Code gilt als falsch. Der Benutzer und seine Einstellungen bleiben.",
-            "rights": "Schärfen spielt nur eine Rolle, wenn die Optionen dafür einen Code verlangen.",
+            "rights": "Schärfen spielt nur eine Rolle, wenn die Einstellungen dafür einen Code verlangen.",
             "partitions": "Wer den Hauptbereich entschärfen darf, entschärft die mitlaufenden Alarmbereiche mit. Wasser, Rauch und die anderen Melder gehören zum Hauptbereich."
           }
         },
@@ -254,7 +256,7 @@
             "name": "Steht am Panel und in Events. Jeder, der Home Assistant öffnen kann, sieht ihn also.",
             "code": "Leer behält den jetzigen Code. Mindestens {min_length} Zeichen; die Panels zeigen ein Ziffernfeld, wenn alle Codes aus Ziffern bestehen.",
             "enabled": "Aus: Der Code gilt als falsch. Der Benutzer und seine Einstellungen bleiben.",
-            "rights": "Schärfen spielt nur eine Rolle, wenn die Optionen dafür einen Code verlangen.",
+            "rights": "Schärfen spielt nur eine Rolle, wenn die Einstellungen dafür einen Code verlangen.",
             "partitions": "Wer den Hauptbereich entschärfen darf, entschärft die mitlaufenden Alarmbereiche mit. Wasser, Rauch und die anderen Melder gehören zum Hauptbereich."
           }
         }
@@ -561,7 +563,7 @@
         },
         "data_description": {
           "mqtt_state": "Der Zustand jedes Panels, retained auf [topic]/state. Ausgeschaltet wird er gelöscht.",
-          "mqtt_commands": "ARM_HOME, ARM_NIGHT, ARM_AWAY, ARM_VACATION, DISARM und ACKNOWLEDGE auf [topic]/command, als Text oder als JSON mit den Schlüsseln command und code. Entschärfen und Quittieren brauchen immer einen Code; ohne Benutzer werden sie abgelehnt. Schärfen braucht nur einen, wenn die Option Code das verlangt, also kann jeder schärfen, der an deinen Broker senden darf. Nie retained senden: Der Broker behielte den Code; House Alarm leert das Befehls-Topic nach jedem Befehl.",
+          "mqtt_commands": "ARM_HOME, ARM_NIGHT, ARM_AWAY, ARM_VACATION, DISARM und ACKNOWLEDGE auf [topic]/command, als Text oder als JSON mit den Schlüsseln command und code. Entschärfen und Quittieren brauchen immer einen Code; ohne Benutzer werden sie abgelehnt. Schärfen braucht nur einen, wenn die Einstellungen das verlangen, also kann jeder schärfen, der an deinen Broker senden darf. Nie retained senden: Der Broker behielte den Code; House Alarm leert das Befehls-Topic nach jedem Befehl.",
           "mqtt_topic": "Des Hauptbereichs, etwa house_alarm. Ohne # und +."
         }
       }
@@ -727,7 +729,7 @@
   "issues": {
     "missing_entities": {
       "title": "House Alarm fehlen Entitäten",
-      "description": "Diese konfigurierten Entitäten gibt es nicht mehr: {entities}. Bis sie ersetzt sind, überwacht House Alarm sie nicht. In den Optionen von House Alarm (oder im Alarmbereich, zu dem sie gehören) neu auswählen (etwa nach dem Umzug von Geräten in eine andere Integration)."
+      "description": "Diese konfigurierten Entitäten gibt es nicht mehr: {entities}. Bis sie ersetzt sind, überwacht House Alarm sie nicht. In den Einstellungen von House Alarm (oder im Alarmbereich, zu dem sie gehören) neu auswählen (etwa nach dem Umzug von Geräten in eine andere Integration)."
     },
     "test_mode": {
       "title": "House Alarm ist im Testmodus",
@@ -743,7 +745,7 @@
     },
     "no_phone": {
       "title": "House Alarm erreicht kein Handy",
-      "description": "Diese Alarme bekommt kein Handy: {kinds}. In den Optionen von House Alarm unter *Push-Benachrichtigungen* Handys dafür wählen. Für Kohlenmonoxid, Gas und Hitze reichen Handys für Rauchalarme, für einen Alarmbereich die für Einbruchalarme."
+      "description": "Diese Alarme bekommt kein Handy: {kinds}. In den Einstellungen von House Alarm unter *Alarme* Handys dafür wählen (im Dialog *Push-Benachrichtigungen*). Für Kohlenmonoxid, Gas und Hitze reichen Handys für Rauchalarme, für einen Alarmbereich die für Einbruchalarme."
     },
     "user_without_partition": {
       "title": "Ein Code von House Alarm bewirkt nichts",
@@ -751,7 +753,7 @@
     },
     "mqtt_missing": {
       "title": "House Alarm fehlt MQTT",
-      "description": "In den Optionen von House Alarm ist MQTT eingeschaltet, die MQTT-Integration ist aber nicht eingerichtet. Bis dahin wird nichts gesendet oder befolgt. MQTT einrichten oder in House Alarm ausschalten."
+      "description": "In den Einstellungen von House Alarm ist MQTT eingeschaltet, die MQTT-Integration ist aber nicht eingerichtet. Bis dahin wird nichts gesendet oder befolgt. MQTT einrichten oder in House Alarm ausschalten."
     }
   },
   "exceptions": {
@@ -969,6 +971,10 @@
     "page_no_phone_text": "Ein solcher Alarm würde niemanden erreichen.",
     "page_phones_fine": "Jeder Alarm erreicht ein Handy",
     "page_phones_fine_text": "Ob er ankommt, zeigt ein Probealarm.",
+    "page_no_sensors": "Noch kein Melder gewählt",
+    "page_no_sensors_text": "So bewacht die Alarmanlage noch nichts.",
+    "page_no_sensor_yet": "noch kein Melder",
+    "page_dialog_note": "Lieber der Dialog mit dem Menü? Schalte unter ⋮ → Neu konfigurieren „Das Zahnrad öffnet die Einstellungsseite“ aus.",
     "page_siren_fine": "Sirene",
     "page_no_siren": "Keine Sirene gewählt",
     "page_no_siren_text": "Alarme kommen nur als Push.",

@@ -5,6 +5,7 @@
 [![Home Assistant 2026.1+](https://img.shields.io/badge/Home%20Assistant-2026.1%2B-18BCF2?style=for-the-badge&logo=homeassistant&logoColor=white)](https://www.home-assistant.io/)
 [![Checks](https://img.shields.io/github/actions/workflow/status/skornehl/ha-house-alarm/validate.yml?branch=main&style=for-the-badge&label=checks)](https://github.com/skornehl/ha-house-alarm/actions/workflows/validate.yml)
 [![License](https://img.shields.io/github/license/skornehl/ha-house-alarm?style=for-the-badge&color=9333EA)](LICENSE)
+![AI assisted](https://img.shields.io/badge/AI-assisted-8B5CF6?style=for-the-badge)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-yellow?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/skornehl)
 [![PayPal](https://img.shields.io/badge/PayPal-support-blue?style=for-the-badge&logo=paypal&logoColor=white)](https://paypal.me/Kornehl)
 
@@ -231,13 +232,35 @@ Home Assistant 2026.1 or newer. One House Alarm per Home Assistant.
 | Entry route | Usually the front door; opening it starts the entry delay |
 | Doors and windows | Raise the alarm at once |
 
-Everything else is in the options. To change these four later, use
-**⋮ → Reconfigure** or the options.
+Everything else is in the settings. To change these four later, use them or
+**⋮ → Reconfigure**.
 
 ## Configuration
 
-**Settings → Devices & services → House Alarm → Configure.** Saving a change
-reloads the integration; its state is kept.
+**Settings → Devices & services → House Alarm → Configure** (the gear) opens the
+settings page, for administrators only. Saving a change reloads the integration;
+its state is kept.
+
+The tables below use the names of the dialog that the gear opened before. The
+page has the same options, some with shorter names.
+
+### Settings page
+
+- *Overview* says what to look at before test mode ends: phones, the siren and
+  sensors that do not answer. Ending test mode asks first, and warns when an
+  alarm is on or a detector reports.
+- *Sensors*, *Alarms*, *Arming* and *More* have all options. Nothing is stored
+  before **Save**, and then only what was changed. What is not saved yet is still
+  there when you leave the page and come back, until the browser reloads.
+- When somebody else saved in the meantime, nothing is overwritten: the page says
+  so, keeps your changes and shows what both of you changed.
+- A sensor that is missing in Home Assistant is marked, and stays until you
+  remove it.
+- *Partitions & users* only shows them. They are added and changed on the page of
+  the integration.
+- **⋮ → Reconfigure** has a switch, *The gear opens the settings page*. Switched
+  off, the gear opens the dialog with its menu, as before. It also does when the
+  page could not be set up.
 
 ### Lock, presence and delays
 
@@ -258,9 +281,10 @@ monoxide, gas and heat. A sensor can be in one list only.
 
 ### Sensors per mode
 
-Four lists: the sensors that do **not** count when armed at home, at night,
-away and on vacation. A sensor that is added later counts as usual for its
-list (*Inside* only away and on vacation).
+On the settings page, every sensor has a button per mode. The dialog has four
+lists: the sensors that do **not** count when armed at home, at night, away and
+on vacation. A sensor that is added later counts as usual for its list
+(*Inside* only away and on vacation).
 
 ### Confirmation by several sensors
 
@@ -278,7 +302,7 @@ So each has its own text, script, phones, siren and end.
   may acknowledge there; without those the ones for break-in alarms. The same
   when the picked phones no longer exist. If there is none at all, a repair
   issue says so.
-- Only the button ends them, unless the options say otherwise. Siren on, 900 s.
+- Only the button ends them, unless the settings say otherwise. Siren on, 900 s.
 - A script for gas alarms should not switch anything, not even a light.
 - Once no sensor of a kind is picked any more, its binary sensor is removed;
   its settings are kept for the next one.
@@ -368,7 +392,7 @@ and the push button do not.
 | May | everything | Arm, disarm, acknowledge alarms |
 | In these partitions | all | Who may disarm the main partition also disarms the ones armed together with it. Water, smoke and the other detectors belong to the main partition |
 
-| Option (*Configure → Code*) | Default | Meaning |
+| Option (*More*, in the dialog *Code*) | Default | Meaning |
 |---|---|---|
 | Arming on a panel needs a code | off | Only users who may arm can then do it, automations included. Locking the door needs none |
 
@@ -392,7 +416,7 @@ itself.
 ### MQTT (optional)
 
 For keypads and other systems. Off by default; it needs the MQTT integration.
-Each partition has its topic: the one of the options for the main partition
+Each partition has its topic: the one of the settings for the main partition
 (default `house_alarm`), with a level of its own below it for every further
 partition. That level is set once from its name and stays when it is renamed.
 
@@ -431,19 +455,20 @@ House Alarm speaks English and German.
 | What | Language |
 |---|---|
 | Pushes, names of the entities | The one of Home Assistant, set in its system settings, for everybody |
-| Forms, states, messages, the card | The one in the profile of each user |
+| Settings page, forms, states, messages, the card | The one in the profile of each user |
 
-Pushes and the card look up each text on its own: for `pt-BR` there, then in
-`pt`, then in English. So a push never fails for a text that is missing or
+Pushes, the card and the settings page look up each text on its own: for `pt-BR`
+there, then in `pt`, then in English. So a push never fails for a text that is missing or
 wrong; the log names it. For the rest, Home Assistant goes straight to English.
 
 **Adding a language** takes one file and no code: copy `translations/en.json` in
 `custom_components/house_alarm` to the code of the language in Home Assistant,
 for example `fr.json`, and translate the texts in it. Names in curly brackets
 such as `{room}` stay as they are. The section `common` at the end has the texts
-of the pushes, and with `card_` in front those of the card. The file has to be
-valid JSON: with a broken one, Home Assistant does not load House Alarm at all.
-A test checks that, and that nothing is missing.
+of the pushes, with `card_` in front those of the card, and with `page_` those of
+the settings page. The file has to be valid JSON: with a broken one, Home
+Assistant does not load House Alarm at all. A test checks that, and that nothing
+is missing.
 
 The alarm texts tell people what to do in an emergency. Please have somebody
 check them whose language it is. A language nobody has checked is marked so here.
@@ -477,7 +502,7 @@ To run House Alarm next to existing alarm automations for a while:
 2. Pick only your own phone for every kind and leave the scripts empty.
 3. Compare its pushes with those of the old automations; try **Test alarm**.
 4. When it is right, switch the old automations off, pick the phones, the
-   siren and the scripts, and switch test mode off.
+   siren and the scripts, and end test mode on the *Overview* of the settings page.
 
 ## Dashboard card
 
@@ -654,7 +679,7 @@ Deleting a device, or moving it to another integration, takes its entities out
 of Home Assistant, and House Alarm cannot follow them any more. Without the
 lock, locking no longer arms and unlocking no longer disarms.
 
-- A repair issue names what is missing until it is picked again in the options.
+- A repair issue names what is missing until it is picked again in the settings.
 - One push, a minute after the last deletion: water, smoke and the other
   detectors to the phones of their kind, the lock, the other sensors, persons,
   presence sources and the siren to the ones of break-in alarms. It comes again
@@ -690,6 +715,8 @@ lock, locking no longer arms and unlocking no longer disarms.
   panel, with the code that was entered. To keep codes out of the database,
   exclude `call_service` under `event_types` in the settings of the recorder.
   *Activity* then no longer shows which action was behind a change.
+- The settings page and its commands are for administrators. They get neither the
+  codes nor their hashes.
 - A **default code** in the panel's entity settings would let anyone disarm
   without a code. House Alarm raises a repair issue when one is set.
 - **Test mode** and the siren switches need no code, also while armed: anybody
@@ -742,14 +769,15 @@ lock, locking no longer arms and unlocking no longer disarms.
 | No push | The phone is a Mobile App device and is picked for that kind. Its notify action `notify.mobile_app_<name>` must exist. Failed calls are logged |
 | **Alarm off** does nothing | The log says why: an alarm that is over, a phone that may not acknowledge that kind, or an event that did not come from a phone |
 | A sensor or the lock does not answer | After the fault delay (a jammed lock at once): a warning in the log, a push and `house_alarm_fault`; an info line when it is back. The alarm keeps working |
-| Push "Missing in Home Assistant", repair issue "misses entities" | Pick the entity again in the options, for example after moving a device to another integration (see *When an entity is deleted*) |
+| Push "Missing in Home Assistant", repair issue "misses entities" | Pick the entity again in the settings, for example after moving a device to another integration (see *When an entity is deleted*) |
+| The settings page does not load | Switch off *The gear opens the settings page* under **⋮ → Reconfigure**: the gear opens the dialog again. When the page could not be set up, the log says why |
 | Siren silent | Test mode is off and the siren switch of the mode is on. A tone the siren rejects is left out (see the log) |
 | Repair issue "reaches no phone" | Pick phones for carbon monoxide, gas or heat, or for smoke; for a partition, phones for break-in alarms. For break-in, water and smoke it comes when the picked phones are all gone, for example replaced |
 | "The code was wrong too often" with the right code | Every code is locked for a while after 3 wrong ones, see *Users and codes* |
 | "This code may not do that" | The user may not do it, or not in this partition |
 | Repair issue "A code of House Alarm opens nothing" | The partitions of a user were deleted: pick others, switch the user off, or delete it |
 | The card shows "Configuration error" in the app | Add it as a dashboard resource, see *The card in the Companion App* |
-| Repair issue "House Alarm misses MQTT" | MQTT is switched on in the options, but the MQTT integration is not set up |
+| Repair issue "House Alarm misses MQTT" | MQTT is switched on in the settings, but the MQTT integration is not set up |
 | A keypad gets `no_codes` | Disarming over MQTT needs a user with a code |
 | A command does nothing | Not retained, and on `<topic>/command` of the right partition; the answer is on `<topic>/command/result` |
 | "Already in another partition" | A sensor can be in one partition only: take it out of the other one first |
@@ -774,8 +802,11 @@ presence, test mode and siren for everything in it) have no Home Assistant
 imports and are tested on their own. Tests use made-up entities only. The card
 (`www/house-alarm-card.js`) has no build step; its tests in `tests/card` run in
 headless Chromium or Chrome and are skipped without one. Every change of it
-needs a new `CARD_VERSION`, which a test checks. Changes to this README belong
-in both languages, `README.md` and `README.de.md`; a test compares them.
+needs a new `CARD_VERSION`, which a test checks. The same goes for the settings
+page: `www/house-alarm-settings.js`, `tests/page` and `PAGE_VERSION`. What can be
+set and how it is checked is in `settings.py`, for the page and the dialog.
+Changes to this README belong in both languages, `README.md` and `README.de.md`;
+a test compares them.
 
 ## License
 

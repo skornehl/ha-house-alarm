@@ -34,6 +34,7 @@ from custom_components.house_alarm.const import (
     CONF_PERSONS,
     CONF_PRESENCE_SOURCES,
     CONF_SENSOR_MODES,
+    CONF_SETTINGS_PAGE,
     CONF_SIREN,
     CONF_SIREN_TONE,
     CONF_SIREN_VOLUME,
@@ -167,6 +168,7 @@ async def test_reconfigure(hass: HomeAssistant, house: dict[str, str]) -> None:
         CONF_PERSONS: [PERSON_A, PERSON_B],
         CONF_ENTRY_SENSORS: [DOOR],
         CONF_PERIMETER_SENSORS: [WINDOW_A, WINDOW_B],
+        CONF_SETTINGS_PAGE: True,
     }
 
     # The motion sensor already has a role in the options.
@@ -175,11 +177,14 @@ async def test_reconfigure(hass: HomeAssistant, house: dict[str, str]) -> None:
         CONF_PERSONS: [PERSON_A],
         CONF_ENTRY_SENSORS: [DOOR],
         CONF_PERIMETER_SENSORS: [WINDOW_A, MOTION],
+        CONF_SETTINGS_PAGE: False,
     }
     result = await hass.config_entries.flow.async_configure(result["flow_id"], user_input)
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "duplicate_sensor"}
     assert suggested(result)[CONF_PERIMETER_SENSORS] == [WINDOW_A, MOTION]
+    assert suggested(result)[CONF_SETTINGS_PAGE] is False
+    assert entry.data == {}
 
     user_input[CONF_PERIMETER_SENSORS] = [WINDOW_A]
     result = await hass.config_entries.flow.async_configure(result["flow_id"], user_input)
@@ -187,6 +192,8 @@ async def test_reconfigure(hass: HomeAssistant, house: dict[str, str]) -> None:
     assert result["reason"] == "reconfigure_successful"
     await hass.async_block_till_done()
     assert entry.options[CONF_PERSONS] == [PERSON_A]
+    assert CONF_SETTINGS_PAGE not in entry.options
+    assert entry.data == {CONF_SETTINGS_PAGE: False}
     assert entry.options[CONF_PERIMETER_SENSORS] == [house.get(WINDOW_A, WINDOW_A)]
     # The rest stays, and the entry runs with the new settings.
     assert entry.options[CONF_STRICT_UNLOCK] is True

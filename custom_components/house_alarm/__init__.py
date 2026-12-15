@@ -22,7 +22,12 @@ from .mqtt_link import async_name_partition_topics
 from .push import async_update_phone_ids
 from .runtime import HouseAlarm, async_remove_store
 from .services import async_setup_services
-from .settings_page import async_register_page, async_setup_settings_page
+from .settings_page import (
+    async_hide_page,
+    async_serve_page,
+    async_setup_settings_page,
+    async_show_page,
+)
 from .texts import async_setup_texts
 from .users import async_copy_code, async_take_over_code
 
@@ -54,10 +59,19 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             # The house is watched without its card, too.
             _LOGGER.exception("Could not set up the dashboard card")
         try:
-            await async_register_page(hass)
+            await async_serve_page(hass)
         except Exception:
             _LOGGER.exception("Could not set up the settings page")
     return True
+
+
+async def _async_show_page(hass: HomeAssistant, entry: HouseAlarmConfigEntry) -> None:
+    """Have the gear open what the user wants. The alarm works without it."""
+    try:
+        await async_show_page(hass, entry)
+    except Exception:
+        # The gear opens the dialog then.
+        _LOGGER.exception("Could not set up the settings page")
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: HouseAlarmConfigEntry) -> bool:
@@ -73,6 +87,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HouseAlarmConfigEntry) -
     alarm.async_start()
     entry.async_on_unload(alarm.async_stop)
     entry.async_on_unload(entry.add_update_listener(_async_entry_changed))
+    await _async_show_page(hass, entry)
     return True
 
 
@@ -81,6 +96,7 @@ async def _async_entry_changed(hass: HomeAssistant, entry: HouseAlarmConfigEntry
     if async_copy_code(hass, entry):
         # Called again for that change.
         return
+    await _async_show_page(hass, entry)
     if entry.runtime_data.settings_changed:
         entry.runtime_data.async_end_deleted()
         hass.config_entries.async_schedule_reload(entry.entry_id)
@@ -95,8 +111,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: HouseAlarmConfigEntry) 
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: HouseAlarmConfigEntry) -> None:
-    """Delete the stored state and the repair issues."""
+    """Delete the stored state, the settings page and the repair issues."""
     await async_remove_store(hass, entry.entry_id)
+    async_hide_page(hass)
     # There is one entry only, so all of them belong to it.
     for domain, issue_id in list(ir.async_get(hass).issues):
         if domain == DOMAIN:

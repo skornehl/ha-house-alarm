@@ -94,6 +94,9 @@ CONF_PARTITIONS: Final = "partitions"
 ALL_PARTITIONS: Final = "all"
 CONF_CODE_USER: Final = "code_user"
 CONF_CODE_ARM_REQUIRED: Final = "code_arm_required"
+# In the data of the entry, not in the options: the gear of the integration opens
+# the settings page. Switched off, it opens the dialog as before.
+CONF_SETTINGS_PAGE: Final = "settings_page"
 # MQTT: both off by default. The topic is the one of the main partition; a
 # further partition adds its own level, set once so renaming keeps it.
 CONF_MQTT_STATE: Final = "mqtt_state"

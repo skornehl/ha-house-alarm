@@ -69,6 +69,8 @@ CONF_SMOKE_ACKNOWLEDGERS: Final = "smoke_acknowledgers"
 # Android delivery receipts; seconds to wait for one.
 CONF_CONFIRMATION: Final = "confirmation"
 CONF_CONFIRMATION_TIMEOUT: Final = "confirmation_timeout"
+# Kinds whose alarm push sounds on a muted iPhone as well.
+CONF_CRITICAL: Final = "critical_alarms"
 # Siren (durations in seconds, volume in percent) and a script per kind.
 CONF_SIREN: Final = "siren"
 CONF_SIREN_TONE: Final = "siren_tone"
@@ -166,6 +168,7 @@ DEFAULT_OPTIONS: Final[dict[str, Any]] = {
     CONF_SMOKE_ACKNOWLEDGERS: [],
     CONF_CONFIRMATION: False,
     CONF_CONFIRMATION_TIMEOUT: 60,
+    CONF_CRITICAL: [],
     CONF_MQTT_STATE: False,
     CONF_MQTT_COMMANDS: False,
     CONF_MQTT_TOPIC: "house_alarm",

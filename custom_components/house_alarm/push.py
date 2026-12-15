@@ -8,7 +8,8 @@ again, at most twice.
 
 The button is checked: its token has to belong to an active alarm, the event
 has to come from a phone, and that phone has to be one that may acknowledge
-the kind of alarm.
+the kind of alarm. Which one it is the app says itself, so the user of the event
+has to be one of that phone.
 
 In test mode every push is quiet: no sound, no vibration, also not with Do
 Not Disturb off. Real alarms keep the loud alarm stream.
@@ -34,6 +35,7 @@ from .const import (
     ACKNOWLEDGERS,
     CONF_CONFIRMATION,
     CONF_CONFIRMATION_TIMEOUT,
+    CONF_CRITICAL,
     CONF_FAULT_DELAY,
     CONF_LOCK,
     DOMAIN,
@@ -83,6 +85,14 @@ RESEND_INTERVAL = timedelta(seconds=2)
 # takes a channel's importance only when it creates the channel. "low" makes
 # no sound, and a new channel does not vibrate.
 QUIET_CHANNEL = "House Alarm Test"
+# iOS: through a focus, but not through the silent switch.
+IOS_ALARM = {"interruption-level": "time-sensitive"}
+# iOS: also when the phone is muted. The sound makes it critical, the level
+# alone would keep the normal one.
+IOS_CRITICAL = {
+    "interruption-level": "critical",
+    "sound": {"name": "default", "critical": 1, "volume": 1.0},
+}
 
 
 def quiet_data() -> dict[str, Any]:
@@ -102,7 +112,8 @@ class Phone:
     name: str
     # notify.<service>
     service: str
-    user_id: str | None
+    # Whose phone it is, for every app on it; empty when that is not known.
+    user_ids: frozenset[str]
 
 
 def _config_entry_ids(device: dr.DeviceEntry) -> set[str]:
@@ -170,23 +181,25 @@ def phones(hass: HomeAssistant, device_ids: Iterable[str]) -> list[Phone]:
         if (device := devices.async_get(device_id)) is None:
             _LOGGER.warning("Phone %s no longer exists", device_id)
             continue
-        for entry_id in _config_entry_ids(device):
-            entry = hass.config_entries.async_get_entry(entry_id)
-            if entry is None or entry.domain != MOBILE_APP:
-                continue
-            # The legacy notify service is named after the registration.
-            device_name = entry.data.get("device_name") or entry.title
-            result.append(
-                Phone(
-                    device_id=device_id,
-                    name=device.name_by_user or device.name or device_name,
-                    service=slugify(f"{MOBILE_APP}_{device_name}"),
-                    user_id=entry.data.get("user_id"),
-                )
-            )
-            break
-        else:
+        apps = [
+            entry
+            for entry_id in _config_entry_ids(device)
+            if (entry := hass.config_entries.async_get_entry(entry_id)) is not None
+            and entry.domain == MOBILE_APP
+        ]
+        if not apps:
             _LOGGER.warning("Device %s is not a phone with the companion app", device_id)
+            continue
+        # The legacy notify service is named after the registration.
+        device_name = apps[0].data.get("device_name") or apps[0].title
+        result.append(
+            Phone(
+                device_id=device_id,
+                name=device.name_by_user or device.name or device_name,
+                service=slugify(f"{MOBILE_APP}_{device_name}"),
+                user_ids=frozenset(user for app in apps if (user := app.data.get("user_id"))),
+            )
+        )
     return result
 
 
@@ -329,15 +342,24 @@ class Pusher:
             return incident.test
         return self._alarm.house.test_mode(dt_util.utcnow())
 
-    def alarm_payload(self, incident: Incident) -> dict[str, Any]:
-        """Return the notify data of an alarm push."""
+    def alarm_payload(self, incident: Incident, *, starts: bool = False) -> dict[str, Any]:
+        """Return the notify data of an alarm push.
+
+        ``starts``: the alarm starts, or starts again. Only then is the push
+        critical: iOS never replaces such a push, so every change would stay on
+        the phone as one more, at full volume.
+        """
         title, message = self.alarm_texts(incident)
+        critical = (
+            starts
+            and incident.kind.value in option(self._alarm.entry.options, CONF_CRITICAL)
+            # Neither in test mode nor for a test alarm.
+            and not incident.test
+        )
         data: dict[str, Any] = {
             "tag": tag(incident),
             "channel": "alarm_stream",
-            # iOS: through a focus, but not through the silent switch. Only
-            # "critical" sounds when the phone is muted; not without asking first.
-            "push": {"interruption-level": "time-sensitive"},
+            "push": IOS_CRITICAL if critical else IOS_ALARM,
             "priority": "high",
             "ttl": 0,
             "sticky": True,
@@ -367,7 +389,7 @@ class Pusher:
                 # Like a new alarm: sent again without a receipt, too.
                 for key in [key for key in self._resends if key[0] == effect.incident.id]:
                     del self._resends[key]
-            self._send_alarm(effect.incident)
+            self._send_alarm(effect.incident, starts=isinstance(effect, AlarmRaised))
         elif isinstance(effect, AlarmAcknowledged):
             source = self._alarm.ack_source
             by = (source.by if source else effect.by) or text(self.hass, "someone")
@@ -506,8 +528,8 @@ class Pusher:
 
     # Sending
 
-    def _send_alarm(self, incident: Incident) -> None:
-        payload = self.alarm_payload(incident)
+    def _send_alarm(self, incident: Incident, *, starts: bool) -> None:
+        payload = self.alarm_payload(incident, starts=starts)
         for phone in self.recipients(incident.kind, incident.partition):
             self._spawn(self._async_send(phone, payload, incident.id))
 
@@ -600,6 +622,9 @@ class Pusher:
             return
         self._resends[key] = resends + 1
         _LOGGER.info("No receipt from %s, sending the alarm push again", phone.name)
+        if payload["data"]["push"] == IOS_CRITICAL:
+            # An iPhone sends no receipts, so it rang already.
+            payload = {**payload, "data": {**payload["data"], "push": IOS_ALARM}}
         self._spawn(self._async_send(phone, payload, incident_id))
 
     def _spawn(self, coro: Coroutine[Any, Any, None]) -> None:
@@ -627,14 +652,22 @@ class Pusher:
         """Return the phone an event came from, if it is one of ``allowed``.
 
         The Android app adds the device ID to its events; otherwise the user
-        the app registered with decides.
+        the app registered with decides. Home Assistant adds the user itself, so
+        a phone cannot claim to be the one of somebody else. If either user is
+        not known, the device ID is enough: "Alarm off" has to work.
         """
-        if (device_id := event.data.get(ATTR_DEVICE_ID)) is not None:
-            return next((phone for phone in allowed if phone.device_id == device_id), None)
         user_id = event.context.user_id
-        if user_id is None:
-            return None
-        return next((phone for phone in allowed if phone.user_id == user_id), None)
+        if (device_id := event.data.get(ATTR_DEVICE_ID)) is not None:
+            claimed = next((phone for phone in allowed if phone.device_id == device_id), None)
+            if claimed is None or user_id in claimed.user_ids:
+                return claimed
+            if not user_id or not claimed.user_ids:
+                _LOGGER.info("Nobody knows whose phone %s is, its ID is enough", claimed.name)
+                return claimed
+            _LOGGER.warning(
+                "A phone claims to be %s, but another user sent it", claimed.name
+            )
+        return next((phone for phone in allowed if user_id in phone.user_ids), None)
 
     @callback
     def _on_action(self, event: Event) -> None:

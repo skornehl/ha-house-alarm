@@ -14,6 +14,7 @@ from custom_components.house_alarm.const import (
     CONF_AWAY_EXIT_DELAY,
     CONF_CONFIRMATION,
     CONF_CONFIRMATION_TIMEOUT,
+    CONF_CRITICAL,
     CONF_CONFIRM_GROUPS,
     CONF_ENTRY_SENSORS,
     CONF_FAULT_DELAY,
@@ -585,6 +586,31 @@ async def test_options_push(
     assert entry.options[CONF_INTRUSION_ACKNOWLEDGERS] == [b]
     assert entry.options[CONF_WATER_RECIPIENTS] == []
     assert entry.options[CONF_CONFIRMATION_TIMEOUT] == 90
+
+
+async def test_options_critical_pushes(
+    hass: HomeAssistant, house: dict[str, str], phones: dict[str, TestPhone]
+) -> None:
+    entry = await setup_alarm(hass, make_options(house))
+    rest = {CONF_CONFIRMATION: False, CONF_CONFIRMATION_TIMEOUT: 60}
+    result = await _open(hass, entry, "push")
+    assert suggested(result)[CONF_CRITICAL] == []
+    field = result["data_schema"].schema[CONF_CRITICAL]
+    assert field.config["options"] == ["intrusion", "water", "smoke"]
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {**rest, CONF_CRITICAL: ["intrusion", "smoke"]}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert entry.options[CONF_CRITICAL] == ["intrusion", "smoke"]
+
+    # A kind whose sensors are gone is no choice, and must not block the form.
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, CONF_CRITICAL: ["gas", "smoke"]}
+    )
+    await hass.async_block_till_done()
+    result = await _open(hass, entry, "push")
+    assert suggested(result)[CONF_CRITICAL] == ["smoke"]
 
 
 async def test_options_siren(hass: HomeAssistant, house: dict[str, str]) -> None:

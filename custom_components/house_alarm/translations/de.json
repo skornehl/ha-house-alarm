@@ -446,6 +446,7 @@
           "water_acknowledgers": "Dürfen Wasseralarme quittieren",
           "smoke_recipients": "Handys für Rauchalarme",
           "smoke_acknowledgers": "Dürfen Rauchalarme quittieren",
+          "critical_alarms": "Kritische Pushes auf iPhones",
           "confirmation": "Android-Handys um eine Empfangsbestätigung bitten",
           "confirmation_timeout": "Ohne Bestätigung erneut senden nach",
           "carbon_monoxide_recipients": "Handys für Kohlenmonoxid-Alarme",
@@ -462,6 +463,7 @@
           "water_acknowledgers": "Leer: jedes Handy, das den Alarm bekommt.",
           "smoke_recipients": "Bekommen auch Störungen der Rauchmelder und die Alarme für Kohlenmonoxid, Gas und Hitze, für die keine eigenen Handys gewählt sind. Leer: Ein Rauchalarm erreicht kein Handy, nur Sirene und Skript.",
           "smoke_acknowledgers": "Leer: jedes Handy, das den Alarm bekommt.",
+          "critical_alarms": "Diese Alarme klingeln auf einem iPhone auch bei Stummschaltung und im Fokus, mit voller Lautstärke: wenn der Alarm beginnt und wenn er neu startet. iOS muss der App kritische Hinweise erlauben. Nie im Testmodus und nie bei einem Probealarm. Android klingelt ohnehin.",
           "confirmation": "Ein Alarm-Push ohne Bestätigung wird erneut gesendet, höchstens zweimal. iPhones bestätigen nicht und bleiben außen vor.",
           "confirmation_timeout": "Nur mit Empfangsbestätigung. Zu kurz schickt einem Handy mit langsamer Verbindung Pushes doppelt.",
           "carbon_monoxide_recipients": "Leer: die Handys für Rauchalarme, sonst die für Einbruchalarme, und wer dort quittieren darf.",
@@ -588,6 +590,16 @@
       "options": {
         "intrusion_home": "Einbruch, jemand zu Hause",
         "intrusion_away": "Einbruch, niemand zu Hause",
+        "water": "Wasser",
+        "smoke": "Rauch",
+        "carbon_monoxide": "Kohlenmonoxid",
+        "gas": "Gas",
+        "heat": "Hitze"
+      }
+    },
+    "alarm_kind": {
+      "options": {
+        "intrusion": "Einbruch",
         "water": "Wasser",
         "smoke": "Rauch",
         "carbon_monoxide": "Kohlenmonoxid",

@@ -284,7 +284,7 @@ reports clear again: one that burnt or lost its hub does not end the alarm.
 | Option | Default | Meaning |
 |---|---|---|
 | Siren, tone, volume | – | Tone and volume only if the siren supports them |
-| Duration per kind | 180 s break-in and water, 900 s the others | A siren without a duration is turned off by House Alarm, also after a restart |
+| Duration per kind | 180 s break-in and water, 900 s the others | A siren without a duration is turned off by House Alarm, also after a restart. Until it reports off, House Alarm tries again, with longer pauses, and once more when it answers again |
 | Siren per kind | on | For break-in alarms, the siren switches decide per mode |
 | Script per kind | – | Started when the alarm goes off (see *Hook scripts*) |
 
@@ -370,7 +370,7 @@ partition. That level is set once from its name and stays when it is renamed.
 |---|---|
 | `<topic>/state` | The state of the panel, retained: `disarmed`, `arming`, `armed_home`, `armed_night`, `armed_away`, `armed_vacation`, `pending`, `triggered` |
 | `<topic>/command` | `ARM_HOME`, `ARM_NIGHT`, `ARM_AWAY`, `ARM_VACATION`, `DISARM`, `ACKNOWLEDGE`, as text or as JSON: `{"command": "DISARM", "code": "1234"}` |
-| `<topic>/command/result` | The answer, for example `{"command": "DISARM", "result": "invalid_code"}`. Results: `ok`, `code_required`, `invalid_code`, `code_locked`, `not_allowed`, `no_codes`, `unknown_command` |
+| `<topic>/command/result` | The answer, for example `{"command": "DISARM", "result": "invalid_code"}`. Results: `ok`, `code_required`, `invalid_code`, `code_locked`, `not_allowed`, `no_codes`, `not_now` (arming during an entry delay or an alarm), `unknown_command` |
 
 - **Disarming and acknowledging always need a code** here, also without
   *Arming on a panel needs a code*. Without users they are refused (`no_codes`).
@@ -378,7 +378,7 @@ partition. That level is set once from its name and stays when it is renamed.
   who may send to the broker can arm.
 - **Another mode while armed counts as disarming:** home leaves the motion
   sensors out. So `ARM_*` on a partition that is not disarmed needs a code that
-  may disarm.
+  may disarm, and on the main partition also when one that follows it is armed.
 - The codes count for the same lock as on the panels.
 - **Never send a command retained.** A running House Alarm gets it like any
   other and carries it out once, but the broker keeps it, code and all, for
@@ -641,7 +641,8 @@ lock, locking no longer arms and unlocking no longer disarms.
 - The button carries a token of the active alarm. Old buttons do nothing, and
   only phones allowed for that kind can use it (checked by device, else by the
   app's user).
-- Swiping the push away is not acknowledging: the push comes back.
+- Swiping the push away is not acknowledging: the push comes back, at most every
+  2 seconds.
 - A short code of digits only slows somebody down who can read the files of
   Home Assistant. Against guessing on a panel there is the lock.
 - Names of users are visible to everybody who can open Home Assistant, on the
@@ -699,7 +700,7 @@ lock, locking no longer arms and unlocking no longer disarms.
 | A sensor or the lock does not answer | After the fault delay (a jammed lock at once): a warning in the log, a push and `house_alarm_fault`; an info line when it is back. The alarm keeps working |
 | Push "Missing in Home Assistant", repair issue "misses entities" | Pick the entity again in the options, for example after moving a device to another integration (see *When an entity is deleted*) |
 | Siren silent | Test mode is off and the siren switch of the mode is on. A tone the siren rejects is left out (see the log) |
-| Repair issue "reaches no phone" | Pick phones for carbon monoxide, gas or heat, or for smoke; for a partition, phones for break-in alarms |
+| Repair issue "reaches no phone" | Pick phones for carbon monoxide, gas or heat, or for smoke; for a partition, phones for break-in alarms. For break-in, water and smoke it comes when the picked phones are all gone, for example replaced |
 | "The code was wrong too often" with the right code | Every code is locked for a while after 3 wrong ones, see *Users and codes* |
 | "This code may not do that" | The user may not do it, or not in this partition |
 | Repair issue "A code of House Alarm opens nothing" | The partitions of a user were deleted: pick others, switch the user off, or delete it |

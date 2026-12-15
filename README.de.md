@@ -299,7 +299,7 @@ hat, beendet den Alarm nicht.
 | Option | Standard | Bedeutung |
 |---|---|---|
 | Sirene, Ton, Lautstärke | – | Ton und Lautstärke nur, wenn die Sirene das kann |
-| Sirenendauer je Art | 180 s bei Einbruch und Wasser, 900 s bei den anderen | Eine Sirene ohne eigene Dauer schaltet House Alarm aus, auch nach einem Neustart |
+| Sirenendauer je Art | 180 s bei Einbruch und Wasser, 900 s bei den anderen | Eine Sirene ohne eigene Dauer schaltet House Alarm aus, auch nach einem Neustart. Bis sie „aus“ meldet, versucht House Alarm es erneut, mit längeren Pausen, und noch einmal, wenn sie wieder antwortet |
 | Sirene je Art | an | Bei Einbruchalarmen entscheiden die Sirenen-Schalter je Modus |
 | Skript je Art | – | Startet, wenn der Alarm losgeht (siehe *Hook-Skripte*) |
 
@@ -391,7 +391,7 @@ Diese Ebene entsteht einmal aus seinem Namen und bleibt, wenn du ihn umbenennst.
 |---|---|
 | `<topic>/state` | Der Zustand des Panels, retained: `disarmed`, `arming`, `armed_home`, `armed_night`, `armed_away`, `armed_vacation`, `pending`, `triggered` |
 | `<topic>/command` | `ARM_HOME`, `ARM_NIGHT`, `ARM_AWAY`, `ARM_VACATION`, `DISARM`, `ACKNOWLEDGE`, als Text oder als JSON: `{"command": "DISARM", "code": "1234"}` |
-| `<topic>/command/result` | Die Antwort, zum Beispiel `{"command": "DISARM", "result": "invalid_code"}`. Ergebnisse: `ok`, `code_required`, `invalid_code`, `code_locked`, `not_allowed`, `no_codes`, `unknown_command` |
+| `<topic>/command/result` | Die Antwort, zum Beispiel `{"command": "DISARM", "result": "invalid_code"}`. Ergebnisse: `ok`, `code_required`, `invalid_code`, `code_locked`, `not_allowed`, `no_codes`, `not_now` (Schärfen während einer Eingangsverzögerung oder eines Alarms), `unknown_command` |
 
 - **Entschärfen und Quittieren brauchen hier immer einen Code**, auch ohne
   *Schärfen am Panel braucht einen Code*. Ohne Benutzer werden sie abgelehnt
@@ -400,7 +400,8 @@ Diese Ebene entsteht einmal aus seinem Namen und bleibt, wenn du ihn umbenennst.
   kann jeder schärfen, der an den Broker senden darf.
 - **Ein anderer Modus bei scharfer Anlage zählt wie Entschärfen:** Zu Hause
   lässt die Bewegungsmelder aus. `ARM_*` für einen Alarmbereich, der nicht
-  unscharf ist, braucht also einen Code, der entschärfen darf.
+  unscharf ist, braucht also einen Code, der entschärfen darf, beim Hauptbereich
+  auch dann, wenn ein mitlaufender scharf ist.
 - Falsche Codes zählen für dieselbe Sperre wie an den Panels.
 - **Sende einen Befehl nie retained.** Ein laufendes House Alarm bekommt ihn wie
   jeden anderen und führt ihn einmal aus. Der Broker behält ihn aber samt Code,
@@ -675,7 +676,8 @@ nicht mehr unscharf.
 - Der Knopf trägt ein Token des laufenden Alarms. Alte Knöpfe tun nichts, und
   nur Handys, die für diese Art erlaubt sind, können ihn nutzen (geprüft über
   das Gerät, sonst über den Benutzer der App).
-- Wegwischen ist nicht quittieren: Der Push kommt wieder.
+- Wegwischen ist nicht quittieren: Der Push kommt wieder, höchstens alle 2
+  Sekunden.
 - Ein kurzer Code aus Ziffern bremst jemanden, der die Dateien von Home
   Assistant lesen kann, nur etwas. Gegen Raten am Panel hilft die Sperre.
 - Namen von Benutzern sieht jeder, der Home Assistant öffnen kann, am Panel und
@@ -741,7 +743,7 @@ nicht mehr unscharf.
 | Ein Melder oder das Schloss antwortet nicht | Nach der Zeit für Störungen (ein blockiertes Schloss sofort): eine Warnung im Log, ein Push und `house_alarm_fault`; eine Info-Zeile, wenn es wieder da ist. Die Anlage arbeitet weiter |
 | Push „Fehlt in Home Assistant“, Reparatur „fehlen Entitäten“ | Die Entität in den Optionen neu wählen, etwa nach dem Umzug eines Geräts in eine andere Integration (siehe *Wenn eine Entität gelöscht wird*) |
 | Sirene bleibt still | Testmodus aus und der Sirenen-Schalter des Modus an? Einen Ton, den die Sirene ablehnt, lässt House Alarm weg (siehe Log) |
-| Reparatur „erreicht kein Handy“ | Handys für Kohlenmonoxid, Gas oder Hitze wählen, oder für Rauch; bei einem Alarmbereich Handys für Einbruchalarme |
+| Reparatur „erreicht kein Handy“ | Handys für Kohlenmonoxid, Gas oder Hitze wählen, oder für Rauch; bei einem Alarmbereich Handys für Einbruchalarme. Für Einbruch, Wasser und Rauch kommt sie, wenn die gewählten Handys alle weg sind, etwa ersetzt |
 | „Der Code war zu oft falsch“ beim richtigen Code | Nach 3 falschen Codes ist jeder Code eine Weile gesperrt, siehe *Benutzer und Codes* |
 | „Dieser Code darf das nicht“ | Der Benutzer darf es nicht oder nicht in diesem Alarmbereich |
 | Reparatur „Ein Code von House Alarm bewirkt nichts“ | Die Alarmbereiche eines Benutzers wurden gelöscht: andere wählen, den Benutzer ausschalten oder löschen |

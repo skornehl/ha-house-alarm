@@ -44,6 +44,7 @@ from .const import (
     CONF_SIREN,
     DOMAIN,
     LATER_KINDS,
+    RECIPIENTS,
     ROLE_OPTIONS,
     SCRIPTS,
     SUBENTRY_PARTITION,
@@ -240,6 +241,7 @@ class HouseAlarm:
         self._known = dict(data.get("known", {}))
         self._names = dict(data.get("names", {}))
         self.mqtt_topics = list(data.get("mqtt_topics", []))
+        self.outputs.off_owed = data.get("siren_off") is True
         code = data.get("code", {})
         self._code_failures = code.get("failures", 0)
         self._code_locks = code.get("locks", 0)
@@ -349,6 +351,10 @@ class HouseAlarm:
         self._handle(effects)
         self.missing.async_update(missing, now)
         self._update_no_phone_issue()
+        # A phone that is deleted or comes back: at once, not at the next start.
+        self._unsubs.append(
+            self.hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, self._on_device_change)
+        )
         self._update_user_issue()
         self.mqtt.async_start()
 
@@ -777,6 +783,8 @@ class HouseAlarm:
             # Keys, not names.
             **({"changed_by": self._changed_by} if self._changed_by else {}),
             **({"mqtt_topics": self.mqtt_topics} if self.mqtt_topics else {}),
+            # Turned off, but the siren has not said "off" yet.
+            **({"siren_off": True} if self.outputs.off_owed else {}),
         }
 
     def _update_test_mode_issue(self) -> None:
@@ -819,16 +827,23 @@ class HouseAlarm:
             translation_key=ISSUE_USER,
         )
 
+    @callback
+    def _on_device_change(self, _event: Event[Any]) -> None:
+        self._update_no_phone_issue()
+
     def _update_no_phone_issue(self) -> None:
         """Tell when an alarm would reach nobody.
 
-        For the kinds that came later and for further partitions; the others
-        never told, and an update should not bring up a new issue.
+        For the kinds that came later and for further partitions. The others
+        without phones reach nobody on purpose, but phones that were picked
+        and are all gone do not.
         """
+        options = self.entry.options
         unheard = [
             kind
-            for kind in kinds(self.entry.options)
-            if kind in LATER_KINDS and not self.push.recipients(kind)
+            for kind in kinds(options)
+            if (kind in LATER_KINDS or option(options, RECIPIENTS[kind]))
+            and not self.push.recipients(kind)
         ]
         names = ", ".join(
             [text(self.hass, f"kind_{kind.value}") for kind in unheard]

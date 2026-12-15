@@ -221,14 +221,18 @@ async def test_swiped_away_comes_back(
     await hass.async_block_till_done()
     assert len(a.calls) == 2
     assert a.calls[1].data == a.calls[0].data
-    # Not again within 2 seconds.
+    # Not again within 2 seconds, but once they are over: it comes back.
+    cleared({"tag": tag, "device_id": a.device_id})
     cleared({"tag": tag, "device_id": a.device_id})
     await hass.async_block_till_done()
     assert len(a.calls) == 2
     await later(hass, freezer, 3)
+    assert len(a.calls) == 3
+    assert a.calls[2].data == a.calls[0].data
+    await later(hass, freezer, 3)
     cleared({"tag": tag, "device_id": a.device_id})
     await hass.async_block_till_done()
-    assert len(a.calls) == 3
+    assert len(a.calls) == 4
 
     # Other tags, phones that do not get water alarms, no tag at all.
     cleared({"tag": "house_alarm_unknown", "device_id": a.device_id})
@@ -236,9 +240,30 @@ async def test_swiped_away_comes_back(
     cleared({"tag": tag, "device_id": b.device_id})
     cleared({"device_id": a.device_id})
     await hass.async_block_till_done()
-    assert len(a.calls) == 3
+    await later(hass, freezer, 3)
+    assert len(a.calls) == 4
     assert b.calls == []
 
+
+
+async def test_no_push_comes_back_after_the_alarm(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    entry = await setup_alarm(hass, _options(house, phones))
+    a = phones["a"]
+    await set_state(hass, WATER, "on")
+    tag = a.calls[0].data["data"]["tag"]
+    for _ in range(2):
+        hass.bus.async_fire(EVENT_CLEARED, {"tag": tag, "device_id": a.device_id}, EventOrigin.remote)
+    await hass.async_block_till_done()
+    entry.runtime_data.acknowledge(None, None)
+    await hass.async_block_till_done()
+    count = len(a.calls)
+    await later(hass, freezer, 3)
+    assert len(a.calls) == count
 
 
 async def test_two_alarms_swiped_away_both_come_back(

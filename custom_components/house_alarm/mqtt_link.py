@@ -303,12 +303,22 @@ class MqttLink:
         alarm = self._alarm
         try:
             if command in ARM:
+                house = alarm.house
+                if house.partitions[partition].status in (Status.PENDING, Status.TRIGGERED):
+                    # Arming changes nothing then: disarm or acknowledge first.
+                    return "not_now"
                 user = None
-                if alarm.house.partitions[partition].status is not Status.DISARMED:
+                # The house takes the partitions along that follow it.
+                changed = [partition] + (
+                    [key for key, e in house.partitions.items() if e.config.follows]
+                    if partition == MAIN
+                    else []
+                )
+                if any(house.partitions[key].status is not Status.DISARMED for key in changed):
                     # Another mode leaves sensors out: as much as disarming.
                     if not alarm.code_required:
                         return "no_codes"
-                    user = await alarm.async_check_code(code, Right.DISARM, [partition])
+                    user = await alarm.async_check_code(code, Right.DISARM, changed)
                 elif option(alarm.entry.options, CONF_CODE_ARM_REQUIRED) and alarm.code_required:
                     user = await alarm.async_check_code(code, Right.ARM, [partition])
                 alarm.arm(ARM[command], partition, user)

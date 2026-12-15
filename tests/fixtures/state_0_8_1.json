@@ -1,0 +1,212 @@
+{
+  "options": {
+    "persons": [
+      "person.test_a"
+    ],
+    "presence_sources": [
+      "sensor.test_phone_wifi"
+    ],
+    "home_ssids": [
+      "test-home-wifi"
+    ],
+    "entry_sensors": [
+      "binary_sensor.test_front_door"
+    ],
+    "perimeter_sensors": [
+      "binary_sensor.test_window_a",
+      "binary_sensor.test_window_b"
+    ],
+    "interior_sensors": [
+      "binary_sensor.test_motion"
+    ],
+    "water_sensors": [
+      "binary_sensor.test_water"
+    ],
+    "smoke_sensors": [
+      "binary_sensor.test_smoke"
+    ],
+    "outage_alarm_sensors": [],
+    "home_exit_delay": 0,
+    "home_entry_delay": 0,
+    "away_exit_delay": 30,
+    "away_entry_delay": 30,
+    "strict_unlock": false,
+    "fault_delay": 5,
+    "test_mode_duration": 0,
+    "water_end": "button",
+    "water_max_duration": 15,
+    "smoke_end": "auto",
+    "smoke_max_duration": 15,
+    "water_siren": true,
+    "smoke_siren": true,
+    "intrusion_recipients": [],
+    "water_recipients": [],
+    "smoke_recipients": [],
+    "intrusion_acknowledgers": [],
+    "water_acknowledgers": [],
+    "smoke_acknowledgers": [],
+    "confirmation": false,
+    "confirmation_timeout": 60,
+    "mqtt_state": false,
+    "mqtt_commands": false,
+    "mqtt_topic": "house_alarm",
+    "intrusion_siren_duration": 180,
+    "water_siren_duration": 180,
+    "smoke_siren_duration": 900,
+    "carbon_monoxide_sensors": [],
+    "carbon_monoxide_recipients": [],
+    "carbon_monoxide_acknowledgers": [],
+    "carbon_monoxide_end": "button",
+    "carbon_monoxide_max_duration": 15,
+    "carbon_monoxide_siren": true,
+    "carbon_monoxide_siren_duration": 900,
+    "gas_sensors": [],
+    "gas_recipients": [],
+    "gas_acknowledgers": [],
+    "gas_end": "button",
+    "gas_max_duration": 15,
+    "gas_siren": true,
+    "gas_siren_duration": 900,
+    "heat_sensors": [],
+    "heat_recipients": [],
+    "heat_acknowledgers": [],
+    "heat_end": "button",
+    "heat_max_duration": 15,
+    "heat_siren": true,
+    "heat_siren_duration": 900,
+    "lock": "lock.test_door",
+    "siren": "siren.test_siren",
+    "intrusion_script": "script.test_hook",
+    "water_script": "script.test_hook"
+  },
+  "stored": {
+    "test_alarms": {
+      "engine": {
+        "format": 1,
+        "status": "triggered",
+        "mode": "away",
+        "forced": false,
+        "acknowledged": false,
+        "lock": "locked",
+        "lock_position": "locked",
+        "anyone_home": false,
+        "sensors": {
+          "binary_sensor.test_front_door": "closed",
+          "binary_sensor.test_window_a": "closed",
+          "binary_sensor.test_window_b": "closed",
+          "binary_sensor.test_motion": "closed",
+          "binary_sensor.test_water": "closed",
+          "binary_sensor.test_smoke": "closed"
+        },
+        "bypassed": [],
+        "incidents": [
+          {
+            "id": "c5cKHUPs-Euz2izXpHyypg",
+            "token": "FRpuFxjDtfTD8TynJZMeMA",
+            "kind": "water",
+            "started": "2026-01-10T13:00:31+00:00",
+            "sensors": [
+              "binary_sensor.test_water"
+            ],
+            "mode": null,
+            "test": true,
+            "siren": false,
+            "unlocked": false,
+            "cleared": true,
+            "manual": false,
+            "detached": false,
+            "unanswered": []
+          },
+          {
+            "id": "I-YCAB0_xi2uu2geEHtXBA",
+            "token": "9Dh-Q5qKudK570KsvGI9yw",
+            "kind": "intrusion",
+            "started": "2026-01-10T13:00:31+00:00",
+            "sensors": [
+              "binary_sensor.test_window_a"
+            ],
+            "mode": "away",
+            "test": true,
+            "siren": false,
+            "unlocked": false,
+            "cleared": false,
+            "manual": false,
+            "detached": false,
+            "unanswered": []
+          }
+        ],
+        "last": {
+          "id": "I-YCAB0_xi2uu2geEHtXBA",
+          "token": "9Dh-Q5qKudK570KsvGI9yw",
+          "kind": "intrusion",
+          "started": "2026-01-10T13:00:31+00:00",
+          "sensors": [
+            "binary_sensor.test_window_a"
+          ],
+          "mode": "away",
+          "test": true,
+          "siren": false,
+          "unlocked": false,
+          "cleared": false,
+          "manual": false,
+          "detached": false,
+          "unanswered": []
+        },
+        "siren_enabled": {
+          "home": false,
+          "away": true
+        },
+        "test_mode": false,
+        "test_mode_until": null,
+        "test_mode_duration": null,
+        "pending_sensor": null,
+        "pending_more": [],
+        "pending_unlock": false,
+        "deadlines": {},
+        "faults": [],
+        "held": false,
+        "home_window": null,
+        "counted": [
+          "binary_sensor.test_front_door",
+          "binary_sensor.test_motion",
+          "binary_sensor.test_window_a",
+          "binary_sensor.test_window_b"
+        ],
+        "hits": {},
+        "named": []
+      },
+      "known": {
+        "lock.test_door": "lock.test_door",
+        "person.test_a": "person.test_a",
+        "sensor.test_phone_wifi": "sensor.test_phone_wifi",
+        "binary_sensor.test_front_door": "binary_sensor.test_front_door",
+        "binary_sensor.test_window_a": "binary_sensor.test_window_a",
+        "binary_sensor.test_window_b": "binary_sensor.test_window_b",
+        "binary_sensor.test_motion": "binary_sensor.test_motion",
+        "binary_sensor.test_water": "binary_sensor.test_water",
+        "binary_sensor.test_smoke": "binary_sensor.test_smoke",
+        "siren.test_siren": "siren.test_siren",
+        "script.test_hook": "script.test_hook"
+      },
+      "names": {
+        "lock.test_door": "Front door lock",
+        "person.test_a": "Person A",
+        "sensor.test_phone_wifi": "Phone Wi-Fi",
+        "binary_sensor.test_front_door": "Front door contact",
+        "binary_sensor.test_window_a": "test_window_a",
+        "binary_sensor.test_window_b": "Kitchen window",
+        "binary_sensor.test_motion": "test_motion",
+        "binary_sensor.test_water": "Washing machine sensor",
+        "binary_sensor.test_smoke": "test_smoke",
+        "siren.test_siren": "test siren",
+        "script.test_hook": "test hook"
+      },
+      "missing": {},
+      "code": {
+        "failures": 0,
+        "locks": 0,
+        "locked_until": null
+      }
+    }
+  }
+}

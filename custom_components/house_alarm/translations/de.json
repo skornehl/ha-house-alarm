@@ -835,6 +835,7 @@
     "ended_title": "✅ Alarm beendet",
     "ended_disarmed": "Entschärft: {alarm}",
     "ended_cleared": "Kein Melder meldet mehr: {alarm}",
+    "ended_test_over": "Der Testmodus ist vorbei: {alarm}",
     "ended_timeout": "Nach {minutes} min beendet: {alarm}",
     "still_active": "{sensors} meldet weiterhin!",
     "arming_title": "⚠️ Scharf mit offenen Meldern",

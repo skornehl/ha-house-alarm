@@ -14,9 +14,15 @@ from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_capture_events
 
-from custom_components.house_alarm.const import CONF_INTRUSION_RECIPIENTS, DOMAIN, TITLE
+from custom_components.house_alarm.const import (
+    CONF_INTRUSION_RECIPIENTS,
+    CONF_WATER_RECIPIENTS,
+    DOMAIN,
+    EVENT_TRIGGERED,
+    TITLE,
+)
 from custom_components.house_alarm.engine import AlarmRaised, ArmingWarning, Effect, Mode, Status
 from custom_components.house_alarm.push import ACK_PREFIX, EVENT_ACTION
 from custom_components.house_alarm.runtime import HouseAlarm
@@ -29,6 +35,7 @@ from .conftest import (
     MOTION,
     PERSON_A,
     SIREN,
+    WATER,
     WINDOW_A,
     WINDOW_B,
     TestPhone,
@@ -323,3 +330,32 @@ async def test_stores_the_same_as_before(
     before = old["stored"]["alarm"]
     assert stored.keys() == before.keys()
     assert stored["engine"] == {**before["engine"], "named": []}
+
+
+async def test_old_alarms_of_test_mode_do_not_swallow_real_ones(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    siren: dict[str, list[ServiceCall]],
+    phones: dict[str, TestPhone],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """0.8.1 kept them after test mode was switched off, and later alarms joined them."""
+    old = _written_by("0_8_1")
+    old["options"][CONF_WATER_RECIPIENTS] = [phones["a"].device_id]
+    freezer.move_to("2026-01-11T13:00:00+00:00")
+    await set_state(hass, LOCK, "locked")
+    calls = phones["a"].calls
+    alarm, _ = await _update(hass, hass_storage, old, "test_alarms", phones["a"])
+    assert alarm.house.incidents == {}
+    assert alarm.engine.display_status == "armed_away"
+    messages = [call.data["message"] for call in calls]
+    assert messages.count("clear_notification") == 2
+    assert {m.split(":")[0] for m in messages} == {"clear_notification", "Test mode is over"}
+    triggered = async_capture_events(hass, EVENT_TRIGGERED)
+
+    await set_state(hass, WATER, "on")
+    await set_state(hass, WINDOW_A, "on")
+    assert [event.data["kind"] for event in triggered] == ["water", "intrusion"]
+    assert not any(event.data["test"] for event in triggered)
+    assert [call.data["data"]["channel"] for call in calls[-2:]] == ["alarm_stream"] * 2
+    assert len(siren["turn_on"]) == len(siren["script"]) == 2

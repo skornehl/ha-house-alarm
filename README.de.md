@@ -456,6 +456,11 @@ ab nach** auf 0, bleibt er an, auch über Neustarts hinweg, bis du ihn
 ausschaltest. Änderst du die Dauer, während er an ist: 0 lässt ihn an, eine Zeit
 beendet ihn so lange nach der Änderung.
 
+Endet der Testmodus, enden auch die Alarme, die in ihm ausgelöst wurden: Ihre
+Pushes verschwinden, und ein Alarmbereich mit Einbruchalarm ist wieder scharf.
+Wurde die Tür inzwischen aufgeschlossen, zählt das jetzt. Was dann noch meldet,
+löst einen echten Alarm aus. **Probealarme** sind davon nicht betroffen.
+
 So läuft House Alarm eine Weile neben bestehenden Alarm-Automationen:
 
 1. Stell die Dauer auf 0 und schalte **Testmodus** ein.
@@ -545,7 +550,7 @@ sich die Sprache, ein Name oder House Alarm selbst ändert.
 |---|---|
 | `house_alarm_triggered` | `incident`, `kind`, `mode`, `test`, `manual`, `entity_id`, `sensor`, `room`, `sensors`, `unavailable` (die aus `sensors`, die nicht mehr antworten), `people`, `started` |
 | `house_alarm_acknowledged` | `incident`, `kind`, `by`, `user_id`, `device_id` |
-| `house_alarm_ended` | `incident`, `kind`, `reason` (`disarmed`, `cleared`, `timeout`), `by` (der Benutzer, dessen Code entschärft hat), `still_active` |
+| `house_alarm_ended` | `incident`, `kind`, `reason` (`disarmed`, `cleared`, `timeout`, `test_over`), `by` (der Benutzer, dessen Code entschärft hat), `still_active` |
 | `house_alarm_open_sensors` | `open`, `unavailable` (beim Schärfen, am Ende der Ausgangsverzögerung mit dem, was seitdem aufging, und wenn durch einen Moduswechsel offene Melder zählen) |
 | `house_alarm_fault` | `entity_id`, `reason` (`unavailable`, `jammed`) |
 | `house_alarm_unconfirmed` | `entity_id`, `sensor`, `room`, `mode`, `reason` (`open`, `unavailable`) |

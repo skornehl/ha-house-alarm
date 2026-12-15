@@ -93,6 +93,7 @@ ENGLISH: Mapping[str, str] = {
     "ended_title": "✅ Alarm over",
     "ended_disarmed": "Disarmed: {alarm}",
     "ended_cleared": "No sensor detects any more: {alarm}",
+    "ended_test_over": "Test mode is over: {alarm}",
     "ended_timeout": "Ended after {minutes} min: {alarm}",
     "still_active": "{sensors} still detects!",
     "arming_title": "⚠️ Armed with open sensors",

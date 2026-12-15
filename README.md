@@ -432,6 +432,11 @@ itself off after** set to 0 it stays on, also across restarts, until it is
 switched off. Changing the duration while it is on: 0 keeps it on, a time ends
 it that long after the change.
 
+When test mode is over, so are the alarms raised in it: their pushes go away,
+and a partition in a break-in alarm is armed again. If the door was unlocked
+meanwhile, that counts now. Whatever still detects raises a real alarm.
+**Test alarms** are not affected.
+
 To run House Alarm next to existing alarm automations for a while:
 
 1. Set the duration to 0 and switch **Test mode** on.
@@ -516,7 +521,7 @@ device. They stay when the language, a name or House Alarm itself changes.
 |---|---|
 | `house_alarm_triggered` | `incident`, `kind`, `mode`, `test`, `manual`, `entity_id`, `sensor`, `room`, `sensors`, `unavailable` (those of `sensors` that stopped answering), `people`, `started` |
 | `house_alarm_acknowledged` | `incident`, `kind`, `by`, `user_id`, `device_id` |
-| `house_alarm_ended` | `incident`, `kind`, `reason` (`disarmed`, `cleared`, `timeout`), `by` (the user whose code disarmed), `still_active` |
+| `house_alarm_ended` | `incident`, `kind`, `reason` (`disarmed`, `cleared`, `timeout`, `test_over`), `by` (the user whose code disarmed), `still_active` |
 | `house_alarm_open_sensors` | `open`, `unavailable` (when arming, at the end of the exit delay what was opened since, and when a change of the mode makes open sensors count) |
 | `house_alarm_fault` | `entity_id`, `reason` (`unavailable`, `jammed`) |
 | `house_alarm_unconfirmed` | `entity_id`, `sensor`, `room`, `mode`, `reason` (`open`, `unavailable`) |

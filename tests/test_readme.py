@@ -17,7 +17,9 @@ COMPONENT = ROOT / "custom_components" / "house_alarm"
 # Names of Home Assistant itself, looked up in its frontend (2026.1 and 2026.12).
 HOME_ASSISTANT = {
     "Activity": "Aktivität",
+    "Add": "Hinzufügen",
     "Add card": "Karte hinzufügen",
+    "Add from link": "Über Link hinzufügen",
     "Add integration": "Integration hinzufügen",
     "Add resource": "Ressource hinzufügen",
     "By card": "Nach Karte",
@@ -28,8 +30,10 @@ HOME_ASSISTANT = {
     "Delete": "Löschen",
     "Devices & services": "Geräte & Dienste",
     "Download diagnostics": "Diagnosedaten herunterladen",
+    "Install": "Installieren",
     "Integration": "Integration",
     "JavaScript module": "JavaScript-Modul",
+    "Marketplace": "Marketplace",
     "Mobile App": "Mobile-App",
     "Reconfigure": "Neu konfigurieren",
     "Resources": "Ressourcen",

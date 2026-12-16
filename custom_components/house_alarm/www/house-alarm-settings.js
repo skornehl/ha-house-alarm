@@ -12,7 +12,7 @@
  * Every name that comes from Home Assistant is set as text, never as HTML.
  */
 (() => {
-  const PAGE_VERSION = "4";
+  const PAGE_VERSION = "5";
   const DOMAIN = "house_alarm";
   const INTEGRATION = `/config/integrations/integration/${DOMAIN}`;
   const MODES = ["home", "night", "away", "vacation"];
@@ -49,9 +49,10 @@
   // So long a code can be read after "Show".
   const READABLE = 5000;
 
-  // Changes that were not stored when the page was left. Home Assistant takes a
-  // page away when nobody looks at it for a while.
-  let kept = null;
+  // Where the changes are that were not stored when the page was left. Home
+  // Assistant takes a page away when nobody looks at it for a while, and puts
+  // another version there after an update: that one has to find them, too.
+  const KEPT = Symbol.for("house_alarm.settings.kept");
 
   /** Build an element. Children that are no elements are text. */
   function h(tag, props, ...children) {
@@ -112,6 +113,11 @@
       this.saving = false;
       // Whether it is asked if this is to be deleted.
       this.asking = false;
+    }
+
+    /** A form that was kept, maybe by another version of the page. */
+    static from(form) {
+      return form instanceof Form ? form : Object.assign(new Form(), form, { saving: false });
     }
 
     get house() {
@@ -175,6 +181,11 @@
     rebase(stored) {
       const clashes = new Set(this.clashes);
       for (const [key, mine] of [...this.draft]) {
+        if (!(key in stored.settings)) {
+          // Another version of the page had it.
+          this.draft.delete(key);
+          continue;
+        }
         const before = this.stored.settings[key];
         const theirs = stored.settings[key];
         let value = mine;
@@ -224,12 +235,16 @@
       // Entities that were picked here and that House Alarm has not named yet.
       this._picked = new Map();
       this._warnBeforeLeaving = (event) => {
-        if (this._everyForm().some((form) => form.changes)) event.preventDefault();
+        if (this._unsaved()) event.preventDefault();
       };
     }
 
     _everyForm() {
       return [this._house, ...this._forms.values()];
+    }
+
+    _unsaved() {
+      return this._everyForm().some((form) => form.changes);
     }
 
     connectedCallback() {
@@ -240,9 +255,7 @@
     disconnectedCallback() {
       window.removeEventListener("beforeunload", this._warnBeforeLeaving);
       this._forgetCodes();
-      kept = this._everyForm().some((form) => form.changes)
-        ? { house: this._house, forms: this._forms, picked: this._picked, tab: this._tab, open: this._open }
-        : null;
+      if (this._unsaved()) window[KEPT] = { house: this._house, forms: this._forms, picked: this._picked, tab: this._tab, open: this._open };
       this._data = null;
     }
 
@@ -263,20 +276,22 @@
     // Reading and storing
 
     async _load() {
-      const left = kept;
-      kept = null;
       try {
         const language = this._hass.locale?.language || this._hass.language || "en";
         const [texts, data] = await Promise.all([
           this._hass.callWS({ type: `${DOMAIN}/settings/texts`, language }),
           this._hass.callWS({ type: `${DOMAIN}/settings/get` }),
         ]);
+        // Taken away in the meantime: what was kept is for the one that comes next.
+        if (!this.isConnected) return;
         this._texts = texts;
+        const left = window[KEPT];
         if (left) {
-          this._house = left.house;
-          this._forms = left.forms;
+          window[KEPT] = null;
+          this._house = Form.from(left.house);
+          this._forms = new Map([...left.forms].map(([card, form]) => [card, Form.from(form)]));
           this._picked = left.picked;
-          this._tab = left.tab;
+          this._tab = TABS.includes(left.tab) ? left.tab : this._tab;
           this._open = left.open;
         }
         this._accept(data);
@@ -653,10 +668,30 @@
           h("a", { class: "icon", href: INTEGRATION, "aria-label": this._t("back") }, "←"),
           h("h1", null, this._data.title)
         ),
+        ...(this._data.page_version === PAGE_VERSION ? [] : [this._outdated()]),
         nav,
         h("main", { id: "panel", role: "tabpanel", "aria-labelledby": `tab-${this._tab}` }, this._collisions(), this[`_tab_${this._tab}`]()),
         this._bars.get(this._house),
       ];
+    }
+
+    /**
+     * The page and House Alarm are not the same version: something in between has
+     * kept an old page, or Home Assistant has not been restarted after an update.
+     */
+    _outdated() {
+      const unsaved = this._held && this._unsaved();
+      return h("div", { class: "outdated" },
+        h("p", null, this._t("outdated")),
+        unsaved && h("p", { role: "alert" }, this._t("save_first")),
+        h("button", { class: "btn full", "data-focus": "reload", onclick: () => this._change(() => {
+          this._held = this._unsaved();
+          if (!this._held) this._reload();
+        }) }, this._t("reload")));
+    }
+
+    _reload() {
+      window.location.reload();
     }
 
     _wrongTabs() {
@@ -1604,6 +1639,8 @@
         nav button[aria-selected="true"] { color: var(--pri); border-color: var(--pri); }
         nav button.wrong::after { content: " ●"; color: var(--bad); }
         main { flex: 1; width: 100%; max-width: 980px; margin: 0 auto; padding: 18px 16px 32px; }
+        .outdated { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 10px 16px; border-bottom: 1px solid var(--warn); background: color-mix(in srgb, var(--warn) 18%, var(--card)); }
+        .outdated p { margin: 0; flex: 1 1 260px; max-width: 80ch; } .outdated p + p { order: 1; flex-basis: 100%; font-weight: 500; }
         .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--ha-card-border-radius, 12px); margin-bottom: 14px; overflow: hidden; }
         .card > h2 { font-size: 16px; font-weight: 500; margin: 0; padding: 14px 16px 4px; }
         .card > p { margin: 0; padding: 0 16px 12px; color: var(--dim); }
@@ -1677,5 +1714,11 @@
     }
   }
 
-  if (!customElements.get("house-alarm-settings")) customElements.define("house-alarm-settings", HouseAlarmSettings);
+  // A name stays with its page until the browser loads everything again. So every
+  // version has its own: the one that Home Assistant asks for with the address of
+  // this file, even if it got another version. Up to 1.1.0 it was without one.
+  const asked = new URL(import.meta.url).searchParams.get("v") || PAGE_VERSION;
+  for (const name of ["house-alarm-settings", `house-alarm-settings-${asked}`]) {
+    if (!customElements.get(name)) customElements.define(name, class extends HouseAlarmSettings {});
+  }
 })();

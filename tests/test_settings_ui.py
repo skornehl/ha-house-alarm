@@ -14,6 +14,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry, async_
 
 from custom_components.house_alarm.const import DOMAIN
 from custom_components.house_alarm.settings_page import (
+    PAGE_ELEMENT,
     PAGE_FILE,
     PAGE_PATH,
     PAGE_URL,
@@ -59,6 +60,7 @@ VERSIONS = {
     "2": "c427d5947923d1d87b31ca7aeb937d5f66890793dfcd69d4a04374e83f51b5cc",
     "3": "74908ec8b493d65e165b5c2fbc0d9840dd95b22df2cc96b50a0375b21dd91e3b",
     "4": "e406e43f8bd12f043de60c72a248b429bb326a2a9be1d6e3762d1ad47e54730c",
+    "5": "85ad62f3e595c5066693dbef19e19fe44066f58f96bd09a7787f64c8fb761816",
 }
 TEST_PAGE = Path(__file__).parent / "page" / "page.test.html"
 SCRIPT = PAGE_FILE.read_text("utf-8")
@@ -72,6 +74,8 @@ def test_a_changed_page_has_a_new_version() -> None:
         f"and add it here with {digest}"
     )
     assert f'const PAGE_VERSION = "{PAGE_VERSION}";' in SCRIPT
+    # The browser keeps the page it has under a name, so the name changes as well.
+    assert PAGE_ELEMENT == f"house-alarm-settings-{PAGE_VERSION}"
 
 
 def _gear(hass: HomeAssistant) -> str | None:
@@ -104,7 +108,8 @@ async def test_the_gear_opens_the_page(
     # Not in the sidebar: the gear is enough.
     assert panel.sidebar_title is None
     assert panel.config is not None
-    assert panel.config["_panel_custom"]["module_url"] == f"{PAGE_URL}?v={PAGE_VERSION}"
+    custom = panel.config["_panel_custom"]
+    assert (custom["module_url"], custom["name"]) == (f"{PAGE_URL}?v={PAGE_VERSION}", PAGE_ELEMENT)
     # Saving loads House Alarm again. Whoever is on the page stays there.
     updated = async_capture_events(hass, EVENT_PANELS_UPDATED)
     assert await hass.config_entries.async_reload(entry.entry_id)
@@ -324,10 +329,16 @@ async def test_the_page_in_a_browser(
 ) -> None:
     """The tests in tests/page, with what House Alarm really answers."""
     data = json.dumps(await _data(hass, house, phones), default=str).replace("</", "<\\/")
-    page = TEST_PAGE.read_text("utf-8").replace("__SCRIPT__", PAGE_FILE.as_uri())
+    panel = hass.data[DATA_PANELS][PAGE_PATH].config
+    assert panel is not None
+    custom = panel["_panel_custom"]
+    version = custom["module_url"].removeprefix(PAGE_URL)
+    page = TEST_PAGE.read_text("utf-8").replace("__SCRIPT__", PAGE_FILE.as_uri() + version)
     HOME.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=HOME) as folder:
-        file = Path(folder) / "page.html"
+        other, file = Path(folder) / "other.js", Path(folder) / "page.html"
+        other.write_text(SCRIPT.replace(f'PAGE_VERSION = "{PAGE_VERSION}"', 'PAGE_VERSION = "other"'), "utf-8")
+        page = page.replace("__OTHER__", other.as_uri()).replace("__ELEMENT__", custom["name"])
         file.write_text(page.replace("__DATA__", data), "utf-8")
         results = await hass.async_add_executor_job(run, file)
     failed = [f"{r['name']}: {r['detail'][:1500]}" for r in results if not r["ok"]]

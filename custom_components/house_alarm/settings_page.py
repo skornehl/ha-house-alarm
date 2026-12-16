@@ -43,7 +43,6 @@ from homeassistant.components.websocket_api.decorators import (
     websocket_command,
 )
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigSubentry
-from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.http import KEY_HASS, HomeAssistantView
@@ -53,7 +52,6 @@ from homeassistant.util.hass_dict import HassKey
 from .code import MIN_LENGTH
 from .const import (
     ACKNOWLEDGERS,
-    CONF_ARMED_BY,
     CONF_CONFIRM_GROUPS,
     CONF_SENSOR_MODES,
     CONF_SETTINGS_PAGE,
@@ -65,11 +63,12 @@ from .const import (
     SUBENTRY_PARTITION,
     SUBENTRY_USER,
 )
-from .engine import ROLE_MODES, Kind, Mode, Role
+from .engine import MAIN, ROLE_MODES, Kind, Mode, Role
 from .helpers import describe, house_name, resolve, stored_id
 from .push import MOBILE_APP, phones
 from .settings import (
     GROUP_FIELDS,
+    Moved,
     Setting,
     SettingsError,
     page_settings,
@@ -99,7 +98,7 @@ ERR_CHANGED = "changed"
 
 # Change it with every change of the page, see CARD_VERSION in frontend.py. A test
 # compares it with the file.
-PAGE_VERSION = "2"
+PAGE_VERSION = "3"
 PAGE_URL = f"/{DOMAIN}_static/house-alarm-settings.js"
 PAGE_FILE = Path(__file__).parent / "www" / "house-alarm-settings.js"
 # Not "house-alarm": that may well be a dashboard of the user.
@@ -124,6 +123,8 @@ PARTITION_CONTROLS: Mapping[str, tuple[str, str]] = {
     "panel": CONTROLS["panel"],
     "alarm": ("binary_sensor", "intrusion_alarm"),
 }
+# Sensors that are in another partition, and in which one: storing moves them.
+TAKE = {str: str}
 
 # What a sensor is probably for, when it is not used yet.
 SUGGESTED_ROLES: Mapping[str, Role] = {
@@ -225,6 +226,7 @@ def websocket_get_settings(
         vol.Required("type"): f"{DOMAIN}/settings/save",
         vol.Required("revision"): str,
         vol.Required("changes"): {str: object},
+        vol.Optional("take", default={}): TAKE,
     }
 )
 @callback
@@ -243,7 +245,7 @@ def websocket_save_settings(
     except _Refused as err:
         connection.send_error(msg["id"], err.code, str(err))
         return
-    options, errors = with_changes(hass, entry, msg["changes"])
+    options, moved, errors = with_changes(hass, entry, msg["changes"], msg["take"])
     if errors:
         connection.send_result(msg["id"], _not_saved(errors))
         return
@@ -255,6 +257,7 @@ def websocket_save_settings(
     if changed:
         # Names only: values say who gets which alarm.
         _LOGGER.info("Changed on the settings page: %s", ", ".join(changed))
+        _store_moved(hass, entry, moved)
         hass.config_entries.async_update_entry(entry, options=options)
     connection.send_result(msg["id"], {"saved": True, "changed": changed, **_answer(hass, entry)})
 
@@ -267,6 +270,7 @@ def websocket_save_settings(
         vol.Optional("partition"): str,
         vol.Optional("revision"): str,
         vol.Required("changes"): {str: object},
+        vol.Optional("take", default={}): TAKE,
     }
 )
 @callback
@@ -281,12 +285,13 @@ def websocket_save_partition(
     except _Refused as err:
         connection.send_error(msg["id"], err.code, str(err))
         return
-    title, data, errors = partition_changes(hass, entry, key, msg["changes"])
+    title, data, moved, errors = partition_changes(hass, entry, key, msg["changes"], msg["take"])
+    if errors:
+        connection.send_result(msg["id"], _not_saved(errors))
+        return
+    _store_moved(hass, entry, moved)
     connection.send_result(
-        msg["id"],
-        _not_saved(errors)
-        if errors
-        else _store(hass, entry, SUBENTRY_PARTITION, key, title, data, msg["changes"]),
+        msg["id"], _store(hass, entry, SUBENTRY_PARTITION, key, title, data, msg["changes"])
     )
 
 
@@ -419,6 +424,22 @@ def _not_saved(errors: Iterable[SettingsError]) -> dict[str, Any]:
 
 
 @callback
+def _store_moved(hass: HomeAssistant, entry: ConfigEntry, moved: Moved) -> None:
+    """Store what is left where sensors are taken out, right before they are put in elsewhere.
+
+    Nothing is awaited in between, so House Alarm never starts without them.
+    """
+    for owner, options in moved.items():
+        _LOGGER.info("Changed on the settings page: sensors leave %s", owner)
+        if owner == MAIN:
+            hass.config_entries.async_update_entry(entry, options=options)
+        else:
+            hass.config_entries.async_update_subentry(
+                entry, entry.subentries[owner], data=options
+            )
+
+
+@callback
 def _store(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -503,16 +524,12 @@ def _answer(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
                 "revision": _revision(shown),
                 "settings": shown,
                 "controls": _controls(hass, key, PARTITION_CONTROLS),
-                # What the page shows today.
-                "name": shown[CONF_NAME],
-                "armed_by": shown[CONF_ARMED_BY],
-                "sensors": sum(len(shown.get(role, ())) for role in ROLE_OPTIONS.values()),
             }
             for key, shown in partitions.items()
         ],
         "partition_fields": _fields(partition_settings()),
         "users": [
-            {"id": key, "revision": _revision(shown), "settings": shown, **shown}
+            {"id": key, "revision": _revision(shown), "settings": shown}
             for key, shown in known.items()
         ],
         "user_fields": {**_fields(user_settings()), CONF_CODE: {"min_length": MIN_LENGTH}},

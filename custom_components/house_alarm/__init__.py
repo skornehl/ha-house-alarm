@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import logging
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.typing import ConfigType
 
@@ -100,8 +100,20 @@ async def _async_entry_changed(hass: HomeAssistant, entry: HouseAlarmConfigEntry
         # Called again for that change.
         return
     await _async_show_page(hass, entry)
-    if entry.runtime_data.settings_changed:
-        entry.runtime_data.async_end_deleted()
+    alarm = entry.runtime_data
+    if alarm.settings_changed:
+        alarm.async_end_deleted()
+        if not alarm.replaced:
+            alarm.replaced = True
+            # Not yet: a sensor that moves is stored in two steps, one right after the
+            # other, and House Alarm must not start in between.
+            hass.loop.call_soon(_reload, hass, entry)
+
+
+@callback
+def _reload(hass: HomeAssistant, entry: HouseAlarmConfigEntry) -> None:
+    """Start with the settings there are now, unless it is ending anyway."""
+    if entry.state in (ConfigEntryState.LOADED, ConfigEntryState.SETUP_IN_PROGRESS):
         hass.config_entries.async_schedule_reload(entry.entry_id)
 
 

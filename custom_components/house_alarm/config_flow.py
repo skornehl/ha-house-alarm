@@ -576,7 +576,9 @@ class PartitionFlow(
     def _check(self, user_input: Mapping[str, Any] | None) -> dict[str, str]:
         if user_input is None:
             return {}
-        return check_partition(self.hass, self._get_entry(), self._own_key, user_input)
+        return check_partition(
+            self.hass, self._get_entry(), self._own_key, user_input, self._elsewhere()
+        )
 
     def _elsewhere(self) -> set[str]:
         return sensors_elsewhere(self.hass, self._get_entry(), self._own_key)

@@ -29,6 +29,45 @@ class Server {
     this.revision = 1;
     this.saved = [];
     this.errors = null;
+    this.next = 1;
+  }
+  item(kind, id) { return this.answer[`${kind}s`].find((item) => item.id === id); }
+  /** Somebody else changes a partition or a user, or deletes it. */
+  otherItem(kind, id, changes) {
+    const item = this.item(kind, id);
+    if (changes) Object.assign(item, { settings: { ...item.settings, ...copy(changes) }, revision: `${item.revision}+` });
+    else this.answer[`${kind}s`] = this.answer[`${kind}s`].filter((other) => other !== item);
+  }
+  known(kind, message) {
+    const item = this.item(kind, message[kind]);
+    if (!item) throw { code: "not_found", message: `There is no such ${kind}` };
+    if (item.revision !== message.revision) throw { code: "changed", message: "Changed" };
+    return item;
+  }
+  saveItem(kind, message) {
+    if (message[kind]) this.known(kind, message);
+    this.saved.push(copy(message));
+    if (this.errors) return { saved: false, errors: this.errors };
+    const { code, ...changes } = message.changes;
+    let id = message[kind];
+    if (!id) {
+      id = `${kind}_${this.next++}`;
+      this.answer[`${kind}s`].push({ id, revision: "1", settings: copy(this.answer[`new_${kind}`]), controls: {} });
+    }
+    for (const [sensor, owner] of Object.entries(message.take || {})) {
+      const from = owner === "main" ? this.answer.settings : this.item("partition", owner).settings;
+      const entity = (stored) => this.answer.entities[stored]?.entity_id;
+      for (const role of ["entry_sensors", "perimeter_sensors", "interior_sensors"]) from[role] = from[role].filter((stored) => stored !== sensor && entity(stored) !== sensor);
+      if (owner === "main") this.revision += 1;
+    }
+    this.otherItem(kind, id, changes);
+    return { saved: true, id, ...this.get() };
+  }
+  deleteItem(kind, message) {
+    this.known(kind, message);
+    this.saved.push(copy(message));
+    this.otherItem(kind, message[kind], null);
+    return { saved: true, ...this.get() };
   }
   get() {
     return { ...copy(this.answer), revision: String(this.revision) };
@@ -50,9 +89,21 @@ class Server {
 function makeHass(server, { language = "en", states = {}, fail = null } = {}) {
   const calls = [];
   const asked = [];
+  const posted = [];
   return {
     calls,
     asked,
+    posted,
+    /** What fails there has the answer in its body. */
+    async callApi(method, path, body) {
+      posted.push([method, path, copy(body)]);
+      await tick();
+      try {
+        return server.saveItem("user", body);
+      } catch (error) {
+        throw { error: "Response error: 409", status_code: 409, body: error };
+      }
+    },
     locale: { language },
     states: { ...copy(STATES), ...states },
     entities: { [ANSWER.controls.alarm]: { platform: "house_alarm" } },
@@ -64,6 +115,9 @@ function makeHass(server, { language = "en", states = {}, fail = null } = {}) {
       if (command === "texts") return TEXTS[message.language];
       if (server.down) throw { code: "unknown_command", message: "Unknown command." };
       if (command === "get" && server.lost) throw new Error("Connection lost");
+      if (server.lost) throw new Error("Connection lost");
+      if (command === "save_partition") return server.saveItem("partition", message);
+      if (command.startsWith("delete_")) return server.deleteItem(command.slice(7), message);
       return command === "get" ? server.get() : server.save(message);
     },
     async callService(domain, service, data) {
@@ -97,13 +151,13 @@ class Page {
     this.node.remove();
   }
   close() {
-    this.node._discard();
+    for (const form of this.node._everyForm()) form.discard();
     this.leave();
   }
   get root() { return this.node.shadowRoot; }
   get text() { return this.root.querySelector("main").textContent; }
   get bar() { return this.root.querySelector(".bar").textContent; }
-  get draft() { return Object.fromEntries(this.node._draft); }
+  get draft() { return Object.fromEntries(this.node._house.draft); }
   at(focus) {
     const found = this.root.querySelector(`[data-focus="${CSS.escape(focus)}"]`);
     if (!found) throw new Error(`nothing to press: ${focus} in ${[...this.root.querySelectorAll("[data-focus]")].map((n) => n.dataset.focus).join(", ")}`);
@@ -142,7 +196,10 @@ const TESTS = {
       const ends = Object.fromEntries(Object.keys(ANSWER.settings).filter((key) => key.endsWith("_end") && key !== "home_window_end").map((key) => [key, "auto"]));
       // A detector of every kind, so every kind has its card.
       const kinds = Object.fromEntries(["carbon_monoxide", "gas", "heat"].map((kind) => [`${kind}_sensors`, [ID[kind]]]));
-      const page = await Page.open({ language, settings: { ...ends, ...kinds, siren_volume: 50, siren: ID.siren, home_window_start: "22:00:00", home_window_end: "06:00:00" } });
+      const server = new Server({ ...ends, ...kinds, siren_volume: 50, siren: ID.siren, home_window_start: "22:00:00", home_window_end: "06:00:00" });
+      // And a partition with something of everything.
+      Object.assign(server.answer.partitions[0].settings, { entry_sensors: [ID.free], interior_sensors: [ID.plain], intrusion_recipients: [ANSWER.phones[0].id] });
+      const page = await Page.open({ language, server });
       const found = new Set();
       for (const tab of ["overview", "sensors", "alarms", "arming", "people", "more"]) {
         await page.go(tab);
@@ -159,10 +216,16 @@ const TESTS = {
         const unnamed = [...page.root.querySelectorAll("main button, main input, main select, main textarea")].filter((n) => !n.textContent.trim() && !n.getAttribute("aria-label") && !n.getAttribute("aria-labelledby") && !n.closest("label"));
         is(`${language}/${tab}: every control has a name`, unnamed.map((n) => n.outerHTML.slice(0, 80)), []);
       }
-      is(`${language}: every setting is on the page`, [...found].sort(), Object.keys(ANSWER.fields).sort());
-      is(`${language}: looking changes nothing`, page.draft, {});
+      const of = (prefix) => [...found].filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length)).sort();
+      is(`${language}: every setting is on the page`, [...found].filter((key) => !key.includes("/")).sort(), Object.keys(ANSWER.fields).sort());
+      is(`${language}: every setting of a partition`, of("partition:garage_key/"), Object.keys(ANSWER.partition_fields).sort());
+      is(`${language}: every setting of a user`, of("user:anna/"), Object.keys(ANSWER.user_fields).sort());
+      is(`${language}: every setting of a new user`, of("user:new/"), Object.keys(ANSWER.user_fields).sort());
+      check(`${language}: a new partition`, of("partition:new/").includes("name"));
+      is(`${language}: looking changes nothing`, page.node._everyForm().map((form) => form.changes), [0, 0, 0, 0, 0]);
       // The tab an error belongs to is the one its setting is on.
       for (const key of found) {
+        if (key.includes("/")) continue;
         await page.go(page.node._tabOf(key));
         if (!page.root.querySelector(`[data-setting="${key}"]`)) check(`${language}: ${key} is on the tab ${page.node._tabOf(key)}`, false);
       }
@@ -557,7 +620,8 @@ const TESTS = {
     const evil = '<img src=x onerror="window.hacked = true"><b>x</b>';
     const server = new Server();
     for (const entity of Object.values(server.answer.entities)) entity.name = evil;
-    for (const list of ["available", "phones", "partitions", "users"]) for (const item of server.answer[list]) item.name = evil;
+    for (const list of ["available", "phones"]) for (const item of server.answer[list]) item.name = evil;
+    for (const item of [...server.answer.partitions, ...server.answer.users]) item.settings.name = evil;
     server.answer.title = evil;
     const states = Object.fromEntries(Object.entries(STATES).map(([id, state]) => [id, { ...state, attributes: { ...state.attributes, friendly_name: evil } }]));
     const page = await Page.open({ server, states });
@@ -565,6 +629,7 @@ const TESTS = {
       await page.go(tab);
       for (const node of [...page.root.querySelectorAll('main [aria-expanded="false"]')].map((n) => n.dataset.focus)) await page.press(node);
       if (tab === "sensors") await page.press("search:sensor");
+      if (tab === "people") await page.press(...["partition:garage_key", "user:anna"].map((card) => `${card}/delete`));
       check(`${tab}: shown as it is`, page.root.textContent.includes(evil) && !page.root.querySelector("img, main b b"));
     }
     check("nothing ran", !window.hacked);
@@ -617,6 +682,310 @@ const TESTS = {
     result.hidden = false;
   },
 
+  async "a partition is changed on its own"() {
+    const page = await Page.open();
+    const card = "partition:garage_key";
+    await page.go("people");
+    check("a short line about it", page.at(card).textContent.includes("1 sensor · armed by hand only"), page.at(card).textContent);
+    await page.press(card);
+    check("the phones of the house", page.root.querySelector(`[data-setting="${card}/intrusion_recipients"]`).textContent.includes("as for the house"));
+    check("nothing to save yet", !page.has(`${card}/save`) && page.has(`${card}/delete`));
+    await page.type(`${card}/name`, "Workshop");
+    await page.type(`${card}/number:home_exit_delay`, "5");
+    await page.press(`${card}/mode:${ID.gate}:night`, `choice:${card}/armed_by:main`);
+    check("says how many", page.root.querySelector(".foot").textContent.includes("4 changes"), page.root.querySelector(".foot").textContent);
+    is("the house is something else", [page.draft, page.bar], [{}, ""]);
+    // Folded, it says that something is left to do.
+    await page.press(card);
+    check("not saved yet", page.at(card).textContent.includes("not saved yet"));
+    await page.press(card, `${card}/save`);
+    const asked = page.hass.asked.at(-1);
+    is("sent: the changes and what was seen", asked, {
+      type: "house_alarm/settings/save_partition", partition: "garage_key", revision: ANSWER.partitions[0].revision,
+      changes: { name: "Workshop", home_exit_delay: 5, sensor_modes: { [ID.gate]: ["home", "away", "vacation"] }, armed_by: "main" },
+    });
+    check("says so at the card", page.root.querySelector(".foot").textContent.includes("Saved.") && page.at(card).textContent.includes("Workshop"), page.text);
+    check("nothing left", !page.has(`${card}/save`));
+    await page.type(`${card}/name`, "Shed");
+    await page.press(`${card}/discard`);
+    is("discarded", page.at(`${card}/name`).value, "Workshop");
+    page.close();
+  },
+
+  async "a new partition takes a window of the house"() {
+    const page = await Page.open({ settings: { sensor_modes: { [ID.window_b]: ["away"], [ID.window]: ["home"] }, outage_alarm_sensors: [ID.window_b] } });
+    const card = "partition:new";
+    // Something else is being changed at the same time.
+    await page.go("sensors");
+    await page.press(`mode:${ID.window_b}:night`, `mode:${ID.window}:night`);
+    await page.go("people");
+    check("not the bar of the card", page.bar.includes("1 change on the other tabs"), page.bar);
+    await page.press(card);
+    is("starts with the name", page.root.activeElement?.dataset.focus, `${card}/name`);
+    check("nothing to create yet", page.at(`${card}/save`).disabled && page.at(`${card}/save`).textContent === "Create");
+    await page.type(`${card}/name`, "Shed");
+    await page.type(`${card}/name`, "");
+    check("empty again is no change", page.at(`${card}/save`).disabled);
+    await page.type(`${card}/name`, "Shed");
+    await page.press(`search:${card}/sensor`);
+    const hits = () => [...page.root.querySelectorAll(".hit")].map((hit) => hit.textContent);
+    check("free ones first", hits()[0].startsWith("Attic window"), hits());
+    check("where the others are", hits().some((hit) => hit.includes(ID.window_b_entity) && hit.includes("now in: House Alarm")) && hits().some((hit) => hit.includes(ID.gate_entity) && hit.includes("now in: Test Garage")), hits());
+    check("water stays with the house", !hits().some((hit) => hit.includes(ID.water_entity)), hits());
+    await page.type(`find:${card}/sensor`, ID.window_b_entity);
+    page.root.querySelector(".hit").click();
+    await page.settle();
+    const row = page.at(`${card}/sensor:${ID.window_b_entity}`);
+    check("says that it moves", row.textContent.includes("Is in “House Alarm” now. It moves here when you save"), row.textContent);
+    check("with the name it has", row.textContent.includes("Kitchen window"), row.textContent);
+    is("its modes come along", page.at(`${card}/mode:${ID.window_b_entity}:home`).getAttribute("aria-pressed"), "false");
+    await page.press(`${card}/save`);
+    const { type, changes, take } = page.hass.asked.at(-1);
+    is("sent", [type, changes, take], ["house_alarm/settings/save_partition", {
+      name: "Shed", perimeter_sensors: [ID.window_b_entity], sensor_modes: { [ID.window_b_entity]: ["away"] }, outage_alarm_sensors: [ID.window_b_entity],
+    }, { [ID.window_b_entity]: "main" }]);
+    check("it is there now, unfolded", page.has("partition:partition_1/name") && page.has("partition:new") && !page.has("partition:new/name"));
+    check("saved", page.root.querySelector(".foot .message").textContent === "Saved.");
+    check("nothing moves any more", !page.text.includes("It moves here"), page.text);
+    // What was changed for it in the house went with it, the rest is still to be saved.
+    is("the house", page.draft, { sensor_modes: { [ID.window]: ["home", "night"] } });
+    await page.press("partition:new");
+    await page.press("partition:new/discard");
+    check("not so after all", !page.has("partition:new/name"));
+    page.close();
+  },
+
+  async "a sensor of a partition goes to the house"() {
+    const page = await Page.open();
+    await page.go("sensors");
+    await page.press("search:sensor");
+    await page.type("find:sensor", ID.gate_entity);
+    check("says where it is", page.root.querySelector(".hit").textContent.includes("now in: Test Garage"));
+    page.root.querySelector(".hit").click();
+    await page.settle();
+    page.server.errors = [{ step: "sensors", setting: null, error: "last_sensor", placeholders: { partition: "Test Garage" } }];
+    await page.press("save");
+    is("taken from there", page.hass.asked.at(-1).take, { [ID.gate_entity]: "garage_key" });
+    check("not the last one", page.text.includes("“Test Garage” would have no sensor left."), page.text.slice(0, 300));
+    page.close();
+  },
+
+  async "what is wrong with a partition is said at its card"() {
+    const page = await Page.open();
+    const card = "partition:garage_key";
+    await page.go("people");
+    await page.press(card);
+    await page.type(`${card}/name`, "x");
+    await page.type(`${card}/number:home_exit_delay`, "9999");
+    page.server.errors = [
+      { step: "sensors", setting: "name", error: "name_taken", placeholders: {} },
+      { step: "delays", setting: "home_exit_delay", error: "invalid_value", placeholders: {} },
+      { step: "sensors", setting: null, error: "sensor_elsewhere", placeholders: { taken: "Gate" } },
+      { step: "sensors", setting: "perimeter_sensors", error: "invalid_value", placeholders: {} },
+      { step: "push", setting: null, error: "acknowledger_not_recipient", placeholders: {} },
+      { step: "broker", setting: "mqtt_name", error: "mqtt_name_taken", placeholders: {} },
+    ];
+    await page.press(`${card}/save`);
+    for (const text of ["This name is already used.", "Enter a number from 0 to 600.", "Already in another partition: Gate.", "Doors and windows: This cannot be saved.", "Only phones that get an alarm can acknowledge it.", "Another partition already uses it."])
+      check(`says: ${text}`, page.text.includes(text), [...page.root.querySelectorAll(".error")].map((n) => n.textContent));
+    is("read out", page.root.activeElement?.textContent, "Not saved.");
+    check("marks the tab", page.at("tab:people").classList.contains("wrong"));
+    is("still there", page.at(`${card}/name`).value, "x");
+    await page.type(`${card}/name`, "y");
+    page.server.errors = null;
+    await page.press(`${card}/save`);
+    check("gone with the next one", !page.root.querySelector(".error") && !page.at("tab:people").classList.contains("wrong"));
+    page.close();
+  },
+
+  async "somebody else changed the partition"() {
+    const page = await Page.open();
+    const card = "partition:garage_key";
+    await page.go("people");
+    await page.press(card);
+    await page.type(`${card}/name`, "Mine");
+    await page.type(`${card}/number:away_exit_delay`, "7");
+    page.server.otherItem("partition", "garage_key", { name: "Theirs", home_exit_delay: 3 });
+    await page.press(`${card}/save`);
+    is("nothing stored", page.server.saved, []);
+    const form = page.root.querySelector(".item").textContent;
+    check("says so", form.includes("Somebody else has saved in the meantime") && form.includes("Theirs") && form.includes("Mine"), form);
+    is("theirs where I did nothing", page.at(`${card}/number:home_exit_delay`).value, "3");
+    await page.press(`${card}/theirs:name`);
+    await page.press(`${card}/save`);
+    is("only what is left", page.server.saved.at(-1).changes, { away_exit_delay: 7 });
+    // Deleted there while something is changed here.
+    await page.type(`${card}/name`, "Mine");
+    page.server.otherItem("partition", "garage_key", null);
+    await page.press(`${card}/save`);
+    check("is gone", !page.has(card) && page.bar.includes("“Theirs” is not there any more"), page.bar);
+    is("nor does anything wait to be saved", page.node._everyForm().map((form) => form.changes), [0]);
+    page.server.lost = true;
+    await page.press("user:anna");
+    await page.press("user:anna/in:all");
+    const api = page.hass.callApi;
+    page.hass.callApi = async () => { throw { error: "Request error", body: null }; };
+    await page.press("user:anna/save");
+    check("says why", page.root.querySelector(".foot").textContent.includes("Not saved. Request error"), page.root.querySelector(".foot").textContent);
+    page.hass.callApi = api;
+    page.close();
+  },
+
+  async "somebody else changed the user, and the house"() {
+    const page = await Page.open();
+    const card = "user:anna";
+    // What both changed in the house stays open while a user is stored.
+    await page.go("more");
+    await page.type("number:fault_delay", "9");
+    page.server.other({ fault_delay: 12 });
+    await page.press("save");
+    const open = () => page.root.querySelector('[role="region"]')?.textContent.includes("12 min");
+    check("the house", open());
+    await page.go("people");
+    await page.press(card);
+    await page.type(`${card}/name`, "Mine");
+    page.server.otherItem("user", "anna", { name: "Theirs" });
+    await page.press(`${card}/save`);
+    check("says so", page.root.querySelector(".item").textContent.includes("Saved now: Theirs"), page.root.querySelector(".item").textContent);
+    await page.press(`${card}/save`);
+    is("stored knowingly", page.server.item("user", "anna").settings.name, "Mine");
+    check("the house is still open", open() && page.has("save"));
+    page.close();
+  },
+
+  async "a code is sent and nothing else"() {
+    const page = await Page.open();
+    const card = "user:anna";
+    const code = () => page.at(`${card}/code`);
+    await page.go("people");
+    await page.press(card);
+    is("hidden, and not filled in", [code().type, code().value, code().autocomplete], ["password", "", "new-password"]);
+    const label = (who) => page.root.querySelector(`[data-setting="${who}/code"] .label`).textContent;
+    check("a new one", label(card).startsWith("New code"), label(card));
+    check("empty keeps it", page.text.includes("Empty keeps the code there is. A new one has at least 4 characters."));
+    await page.type(`${card}/code`, "975310");
+    check("a change", page.root.querySelector(".foot").textContent.includes("1 change"));
+    is("shown for a moment", (await page.press(`${card}/show`), [code().type, page.at(`${card}/show`).textContent]), ["text", "Hide"]);
+    await new Promise((resolve) => setTimeout(resolve, 5100));
+    is("then hidden again", [code().type, page.at(`${card}/show`).textContent, code().value], ["password", "Show", "975310"]);
+    await page.press(`${card}/show`, `${card}/show`);
+    is("or at once", code().type, "password");
+    // Each field on its own.
+    await page.press("user:new");
+    await page.press(`${card}/show`, "user:new/show");
+    is("both", [code().type, page.at("user:new/code").type], ["text", "text"]);
+    await new Promise((resolve) => setTimeout(resolve, 5100));
+    is("both hidden again", [code().type, page.at("user:new/code").type], ["password", "password"]);
+    await page.press("user:new/discard");
+    // Refused: it does not have to be typed in again.
+    page.server.errors = [{ step: "user", setting: "code", error: "code_taken", placeholders: {} }];
+    await page.press(`${card}/save`);
+    check("says why", page.text.includes("This code is already used."), page.text);
+    is("still there", code().value, "975310");
+    page.server.errors = null;
+    await page.press(`${card}/save`);
+    is("sent with a request", page.hass.posted.at(-1), ["POST", "house_alarm/settings/user", { user: "anna", revision: ANSWER.users[0].revision, changes: { code: "975310" } }]);
+    check("never over the websocket", !JSON.stringify(page.hass.asked).includes("975310"));
+    is("empty afterwards", code().value, "");
+    check("nothing left", !page.has(`${card}/save`));
+    // Forgotten when the card is folded, the tab or the page is left.
+    await page.type(`${card}/code`, "975310");
+    await page.press(card, card);
+    is("folded", [code().value, page.has(`${card}/save`)], ["", false]);
+    await page.type(`${card}/code`, "975310");
+    await page.go("more");
+    await page.go("people");
+    is("another tab", code().value, "");
+    await page.type(`${card}/code`, "975310");
+    await page.type(`${card}/name`, "Dora");
+    const leaving = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(leaving);
+    check("warns before the browser leaves", leaving.defaultPrevented);
+    page.leave();
+    await page.show();
+    is("the page", [code().value, page.at(`${card}/name`).value], ["", "Dora"]);
+    check("nowhere", !page.root.innerHTML.includes("975310") && !JSON.stringify([localStorage, sessionStorage]).includes("975310"));
+    page.close();
+  },
+
+  async "the tabs stay where they were scrolled to"() {
+    const page = await Page.open();
+    page.node.style.width = "300px";
+    await page.go("people");
+    const there = page.root.querySelector("nav").scrollLeft;
+    await page.press("user:anna");
+    check("also after something was pressed", there > 0 && page.root.querySelector("nav").scrollLeft === there, there);
+    page.close();
+  },
+
+  async "users: rights and where"() {
+    const page = await Page.open();
+    const card = "user:anna";
+    await page.go("people");
+    await page.press(card, `${card}/right:arm`, `${card}/in:main`);
+    await page.press(`${card}/save`);
+    is("sent", page.hass.posted.at(-1)[2].changes, { rights: ["disarm", "acknowledge"], partitions: ["garage_key"] });
+    check("in a line", page.at(card).textContent.includes("disarm, stop alarms · Test Garage"), page.at(card).textContent);
+    const pressed = () => ["all", "main", "garage_key"].filter((where) => page.at(`${card}/in:${where}`).getAttribute("aria-pressed") === "true");
+    await page.press(`${card}/in:all`);
+    is("everywhere is one", pressed(), ["all"]);
+    await page.press(`${card}/in:main`);
+    is("or the other", pressed(), ["main"]);
+    await page.press(`${card}/discard`, `switch:${card}/enabled`, `${card}/save`);
+    check("switched off", page.at(card).textContent.includes("switched off"));
+    await page.press("user:new");
+    check("no other code yet", page.root.querySelector(`[data-setting="user:new/code"] .label`).textContent.startsWith("Code"));
+    check("what a new one needs", page.root.querySelector(`[data-setting="user:new/code"]`).textContent.includes("At least 4 characters."));
+    await page.type("user:new/name", "Carl");
+    await page.type("user:new/code", "2580");
+    await page.press("user:new/save");
+    is("only what differs from a new one", page.hass.posted.at(-1)[2], { changes: { name: "Carl", code: "2580" } });
+    check("there", page.has("user:user_1/name") && page.text.includes("Carl"));
+    page.close();
+  },
+
+  async "deleting asks first and says what goes with it"() {
+    const server = new Server();
+    const alarm = ANSWER.partitions[0].controls.alarm;
+    server.otherItem("user", "anna", { partitions: ["garage_key"] });
+    server.answer.users.push({ id: "bert", revision: "1", settings: { ...server.item("user", "anna").settings, name: "Test Bert", partitions: ["main", "garage_key"] } });
+    const page = await Page.open({ server, states: { [alarm]: { ...STATES[alarm], state: "on" } } });
+    const card = "partition:garage_key";
+    await page.go("people");
+    await page.press(card);
+    await page.press(`${card}/delete`);
+    const question = () => page.root.querySelector('[role="alertdialog"]').textContent;
+    for (const text of ["Delete “Test Garage”?", "An alarm is on there.", "Its panel and its other entities go with it", "Its sensor is in no partition then", "can do nothing with it then: Test Anna."])
+      check(`says: ${text}`, question().includes(text), question());
+    is("cancel is first", page.root.activeElement?.dataset.focus, `${card}/delete-no`);
+    await page.press(`${card}/delete-no`);
+    is("nothing happened", [server.saved, page.has(`${card}/delete`)], [[], true]);
+    // Somebody is faster.
+    server.otherItem("partition", "garage_key", { name: "Workshop" });
+    await page.press(`${card}/delete`);
+    check("looks first", question().includes("Delete “Workshop”?"), question());
+    server.otherItem("partition", "garage_key", { name: "Shed" });
+    await page.press(`${card}/delete-yes`);
+    check("not what was asked for", page.has(card) && page.root.querySelector(".foot").textContent.includes("Somebody else has saved"), page.text);
+    page.hass.states[alarm].state = "off";
+    await page.press(`${card}/delete`);
+    check("no alarm any more", !question().includes("An alarm is on there."), question());
+    await page.press(`${card}/delete-yes`);
+    is("sent", server.saved, [{ type: "house_alarm/settings/delete_partition", partition: "garage_key", revision: server.saved[0]?.revision }]);
+    check("gone", !page.has(card) && page.bar.includes("Deleted."), page.bar);
+    await page.press("user:bert");
+    await page.press("user:bert/delete");
+    check("not the last user", !question().includes("needs no code any more"), question());
+    await page.press("user:bert/delete-yes");
+    await page.press("user:anna");
+    await page.press("user:anna/delete");
+    check("the last user", question().includes("Without users, the panel needs no code any more.") && question().includes("The code stops working everywhere."), question());
+    server.otherItem("user", "anna", null);
+    await page.press("user:anna/delete-yes");
+    check("gone already", !page.has("user:anna") && page.bar.includes("is not there any more"), page.bar);
+    page.close();
+  },
+
   async "without an answer"() {
     const server = new Server();
     server.down = true;
@@ -639,7 +1008,7 @@ const TESTS = {
     } catch (err) {
       check(`${name}: ran`, false, String(err?.stack || err?.message || JSON.stringify(err)));
     }
-    document.querySelectorAll("house-alarm-settings").forEach((node) => { node._draft.clear(); node.remove(); });
+    document.querySelectorAll("house-alarm-settings").forEach((node) => { for (const form of node._everyForm()) form.discard(); node.remove(); });
   }
   document.getElementById("result").textContent = JSON.stringify(results);
 })();

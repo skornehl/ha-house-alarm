@@ -5,7 +5,7 @@ Both are sub-entries. Their dialogs (config_flow.py) and the settings page
 """
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Set as AbstractSet
 from functools import cache
 from types import MappingProxyType
 from typing import Any
@@ -50,6 +50,7 @@ from .engine import MAIN, Kind
 from .mqtt_link import unique_name
 from .settings import (
     CONTACTS,
+    Moved,
     Setting,
     SettingsError,
     changed_options,
@@ -58,6 +59,7 @@ from .settings import (
     check_sensors,
     check_topic,
     failed_checks,
+    give_up,
     group_steps,
     intrusion_sensors,
     number_field,
@@ -137,7 +139,11 @@ def _check_name(name: str, taken: Collection[str]) -> dict[str, str]:
 
 
 def check_partition(
-    hass: HomeAssistant, entry: ConfigEntry, key: str | None, options: Mapping[str, Any]
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    key: str | None,
+    options: Mapping[str, Any],
+    elsewhere: AbstractSet[str],
 ) -> dict[str, str]:
     """A partition has a name of its own, and sensors that are in no other one."""
     taken = [entry.title, *(other.title for other in _others(entry, SUBENTRY_PARTITION, key))]
@@ -145,7 +151,7 @@ def check_partition(
         return errors
     if not intrusion_sensors(options):
         return {"base": "no_sensors"}
-    return check_sensors(hass, options, sensors_elsewhere(hass, entry, key))
+    return check_sensors(hass, options, elsewhere)
 
 
 def check_topic_level(entry: ConfigEntry, key: str | None, name: str) -> dict[str, str]:
@@ -183,11 +189,13 @@ def partition_changes(
     entry: ConfigEntry,
     key: str | None,
     changes: Mapping[str, Any],
-) -> tuple[str, dict[str, Any], list[SettingsError]]:
+    take: Mapping[str, str] | None = None,
+) -> tuple[str, dict[str, Any], Moved, list[SettingsError]]:
     """Return name and data of a partition with some settings changed, or what is wrong.
 
     Without a key it is a new one. As for the house, only what is different is
-    touched, and only steps with a change are checked.
+    touched, only steps with a change are checked, and others can give up a
+    sensor for it.
     """
     if key is None:
         before: dict[str, Any] = {}
@@ -198,11 +206,13 @@ def partition_changes(
     if key is None:
         options.setdefault(CONF_NAME, "")
     errors = changed.errors
+    moved: Moved = {}
     if not errors and (changed.steps or key is None):
-        elsewhere = sensors_elsewhere(hass, entry, key)
-        errors = failed_checks(
+        moved, last = give_up(hass, entry, key, options, take or {})
+        elsewhere = sensors_elsewhere(hass, entry, key, moved)
+        errors = last + failed_checks(
             {
-                "sensors": lambda: check_partition(hass, entry, key, options),
+                "sensors": lambda: check_partition(hass, entry, key, options, elsewhere),
                 "confirm": lambda: check_groups(hass, options),
                 "push": lambda: check_push(options),
                 "broker": lambda: check_topic_level(entry, key, options[CONF_MQTT_NAME]),
@@ -211,11 +221,11 @@ def partition_changes(
             lambda: taken_names(hass, options, elsewhere),
         )
     if errors:
-        return "", {}, errors
+        return "", {}, {}, errors
     options = without_removed_sensors(options)
     if key is None:
-        return *new_partition(entry, options), []
-    return options.pop(CONF_NAME), options, []
+        return *new_partition(entry, options), moved, []
+    return options.pop(CONF_NAME), options, moved, []
 
 
 # Users

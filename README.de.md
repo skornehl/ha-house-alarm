@@ -276,8 +276,11 @@ geöffnet hat. Die Seite hat dieselben Optionen, manche mit kürzeren Namen.
   sagt es, behält deine Änderungen und zeigt, was ihr beide geändert habt.
 - Ein Melder, der in Home Assistant fehlt, ist markiert und bleibt, bis du ihn
   entfernst.
-- *Bereiche & Benutzer* zeigt sie nur. Angelegt und geändert werden sie auf der
-  Seite der Integration.
+- *Bereiche & Benutzer* legt sie an, ändert und löscht sie. Jeder hat eine Karte
+  mit eigenem **Speichern**. Löschen fragt vorher und sagt, was mitgeht.
+- Ein Code ist beim Eintippen verdeckt und wird nie wieder angezeigt. Was du
+  getippt hast, ist vergessen, sobald es gespeichert ist, du die Karte zuklappst
+  oder woanders hingehst.
 - Unter **⋮ → Neu konfigurieren** gibt es den Schalter *Das Zahnrad öffnet die
   Einstellungsseite*. Ausgeschaltet öffnet das Zahnrad den Dialog mit seinem
   Menü, wie vorher. Das tut es auch, wenn die Seite nicht eingerichtet werden
@@ -373,9 +376,9 @@ Probealarm lässt eine Sirene in Ruhe, die für einen echten Alarm läuft.
 
 ### Alarmbereiche
 
-**Einstellungen → Geräte & Dienste → House Alarm → Alarmbereich hinzufügen**,
-danach **⋮ → Alarmbereich ändern** für den Rest. Dort kannst du ihn auch
-umbenennen und löschen.
+Auf der Einstellungsseite unter *Bereiche & Benutzer* oder mit **Einstellungen →
+Geräte & Dienste → House Alarm → Alarmbereich hinzufügen**, danach **⋮ →
+Alarmbereich ändern** für den Rest.
 
 | Abschnitt | Bedeutung |
 |---|---|
@@ -384,11 +387,15 @@ umbenennen und löschen.
 | Melder je Modus, Bestätigung durch mehrere Melder | Wie beim Haus, mit den Meldern des Alarmbereichs |
 | Handys | Wer seine Einbruchalarme bekommt und quittieren darf. Leer, oder wenn es keines davon mehr gibt: die des Hauses |
 
-- Um einen Melder zu verschieben, nimm ihn zuerst aus seinem Alarmbereich
-  heraus. Das Verschieben löst keinen Alarm aus, ob scharf oder nicht. Ist der
-  Melder offen, bleibt er ausgenommen, bis er schließt, und ein Push nennt ihn.
-  Eine Eingangsverzögerung, die er schon gestartet hat, läuft weiter: vorher
-  entschärfen.
+- Um einen Melder zu verschieben, wähle ihn dort, wo er hin soll: Die
+  Einstellungsseite sagt, wo er jetzt ist, und verschiebt ihn in einem Schritt,
+  samt seinen Modi. Der Dialog kann das nicht. Nimm ihn dort zuerst aus dem
+  anderen Alarmbereich heraus.
+- Das Verschieben löst keinen Alarm aus, ob scharf oder nicht. Ist der Melder
+  offen, bleibt er ausgenommen, bis er schließt, und ein Push nennt ihn. Eine
+  Eingangsverzögerung, die er schon gestartet hat, läuft weiter: vorher
+  entschärfen. Der letzte Melder eines Alarmbereichs lässt sich nicht
+  verschieben: Lösche stattdessen den Alarmbereich.
 - Ein neuer Alarmbereich, der mitläuft, wird sofort scharf, wenn das Haus scharf
   ist.
 - Löschst du einen Alarmbereich, endet sein Alarm, und sein Gerät, seine
@@ -409,10 +416,11 @@ nicht.
 
 ### Benutzer und Codes
 
-Optional. Jeder kann einen eigenen Code haben: **Einstellungen → Geräte &
-Dienste → House Alarm → Benutzer hinzufügen.** Gibt es mindestens einen
-Benutzer, brauchen das Entschärfen am Panel und die Aktion Quittieren einen
-Code. Die Tür und der Knopf im Push brauchen keinen.
+Optional. Jeder kann einen eigenen Code haben: auf der Einstellungsseite unter
+*Bereiche & Benutzer* oder mit **Einstellungen → Geräte & Dienste → House Alarm →
+Benutzer hinzufügen.** Gibt es mindestens einen Benutzer, brauchen das
+Entschärfen am Panel und die Aktion Quittieren einen Code. Die Tür und der Knopf
+im Push brauchen keinen.
 
 | Feld | Standard | Bedeutung |
 |---|---|---|
@@ -763,7 +771,8 @@ nicht mehr unscharf.
   Recorders `call_service` unter `event_types` aus. *Aktivität* zeigt dann nicht
   mehr, welche Aktion hinter einer Änderung stand.
 - Die Einstellungsseite und ihre Befehle sind nur für Administratoren. Sie
-  bekommen weder die Codes noch deren Hashes.
+  bekommen weder die Codes noch deren Hashes; ein neuer Code wird so gesendet,
+  wie der Dialog es tut.
 - Mit einem **Standardcode** in den Entitätseinstellungen des Panels könnte
   jeder ohne Code entschärfen. Ist einer gesetzt, meldet House Alarm eine
   Reparatur.
@@ -835,7 +844,7 @@ nicht mehr unscharf.
 | Reparatur „House Alarm fehlt MQTT“ | MQTT ist in den Einstellungen eingeschaltet, die MQTT-Integration aber nicht eingerichtet |
 | Ein Tastenfeld bekommt `no_codes` | Entschärfen per MQTT braucht einen Benutzer mit Code |
 | Ein Befehl tut nichts | Nicht retained senden, und auf `<topic>/command` des richtigen Alarmbereichs; die Antwort steht auf `<topic>/command/result` |
-| „Schon in einem anderen Alarmbereich“ | Ein Melder darf nur in einem Alarmbereich stehen: zuerst aus dem anderen herausnehmen |
+| „Schon in einem anderen Alarmbereich“ | Ein Melder darf nur in einem Alarmbereich stehen: zuerst aus dem anderen herausnehmen oder auf der Einstellungsseite verschieben |
 | Alles andere | Die Diagnosedaten herunterladen (House Alarm → ⋮ → Diagnosedaten herunterladen). Codes, Namen von Benutzern und Alarmbereichen, Texte, WLAN-Namen, Personen und Handys stehen nicht darin |
 
 ## Entfernen

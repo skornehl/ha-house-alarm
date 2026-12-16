@@ -1,6 +1,6 @@
 # House Alarm
 
-[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5?style=for-the-badge&logo=homeassistantcommunitystore&logoColor=white)](https://hacs.xyz/docs/faq/custom_repositories/)
+[![Marketplace: custom repository](https://img.shields.io/badge/Marketplace-Custom-41BDF5?style=for-the-badge&logo=homeassistant&logoColor=white)](https://www.home-assistant.io/integrations/marketplace/#custom-repositories)
 [![Release](https://img.shields.io/github/v/release/skornehl/ha-house-alarm?style=for-the-badge&color=6366F1)](https://github.com/skornehl/ha-house-alarm/releases)
 [![Home Assistant 2026.1+](https://img.shields.io/badge/Home%20Assistant-2026.1%2B-18BCF2?style=for-the-badge&logo=homeassistant&logoColor=white)](https://www.home-assistant.io/)
 [![Checks](https://img.shields.io/github/actions/workflow/status/skornehl/ha-house-alarm/validate.yml?branch=main&style=for-the-badge&label=checks)](https://github.com/skornehl/ha-house-alarm/actions/workflows/validate.yml)
@@ -216,9 +216,15 @@ Anything Home Assistant shows as one of these:
 
 ## Installation
 
-1. In HACS, add `https://github.com/skornehl/ha-house-alarm` as a custom
-   repository (category *Integration*).
-2. Install **House Alarm** and restart Home Assistant.
+1. Add the repository and install **House Alarm**:
+   - **Home Assistant 2026.11 and later (Marketplace):** **Settings →
+     Marketplace → Add from link**, enter `skornehl/ha-house-alarm`, select
+     **Add**, then open the repository and select **Install**. Repositories
+     added from a link need a GitHub connection, also for finding updates.
+   - **Before 2026.11 (HACS):** add
+     `https://github.com/skornehl/ha-house-alarm` as a custom repository
+     (category *Integration*) and install it.
+2. Restart Home Assistant if it asks for it (always with HACS).
 3. **Settings → Devices & services → Add integration → House Alarm.**
 
 Home Assistant 2026.1 or newer. One House Alarm per Home Assistant.
@@ -786,8 +792,8 @@ lock, locking no longer arms and unlocking no longer disarms.
 ## Removal
 
 **Settings → Devices & services → House Alarm → ⋮ → Delete.** Its stored state
-is deleted with it. Then remove it in HACS. Scripts and automations that use
-its entities or events need to be changed by hand.
+is deleted with it. Then uninstall it in the Marketplace (or in HACS). Scripts
+and automations that use its entities or events need to be changed by hand.
 
 ## Development
 

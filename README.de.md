@@ -1,6 +1,6 @@
 # House Alarm
 
-[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5?style=for-the-badge&logo=homeassistantcommunitystore&logoColor=white)](https://hacs.xyz/docs/faq/custom_repositories/)
+[![Marketplace: eigenes Repository](https://img.shields.io/badge/Marketplace-Custom-41BDF5?style=for-the-badge&logo=homeassistant&logoColor=white)](https://www.home-assistant.io/integrations/marketplace/#custom-repositories)
 [![Release](https://img.shields.io/github/v/release/skornehl/ha-house-alarm?style=for-the-badge&color=6366F1)](https://github.com/skornehl/ha-house-alarm/releases)
 [![Home Assistant 2026.1+](https://img.shields.io/badge/Home%20Assistant-2026.1%2B-18BCF2?style=for-the-badge&logo=homeassistant&logoColor=white)](https://www.home-assistant.io/)
 [![Checks](https://img.shields.io/github/actions/workflow/status/skornehl/ha-house-alarm/validate.yml?branch=main&style=for-the-badge&label=checks)](https://github.com/skornehl/ha-house-alarm/actions/workflows/validate.yml)
@@ -228,9 +228,16 @@ Alles, was Home Assistant als eines davon zeigt:
 
 ## Installation
 
-1. In HACS `https://github.com/skornehl/ha-house-alarm` als benutzerdefiniertes
-   Repository hinzufügen (Kategorie *Integration*).
-2. **House Alarm** installieren und Home Assistant neu starten.
+1. Das Repository hinzufügen und **House Alarm** installieren:
+   - **Ab Home Assistant 2026.11 (Marketplace):** **Einstellungen →
+     Marketplace → Über Link hinzufügen**, `skornehl/ha-house-alarm` eingeben,
+     **Hinzufügen** wählen, dann das Repository öffnen und **Installieren**
+     wählen. Über einen Link hinzugefügte Repositorys brauchen eine Verbindung
+     zu GitHub, auch um Updates zu finden.
+   - **Vor 2026.11 (HACS):** `https://github.com/skornehl/ha-house-alarm` als
+     benutzerdefiniertes Repository hinzufügen (Kategorie *Integration*) und
+     installieren.
+2. Home Assistant neu starten, wenn es dazu auffordert (bei HACS immer).
 3. **Einstellungen → Geräte & Dienste → Integration hinzufügen → House Alarm.**
 
 Home Assistant 2026.1 oder neuer. Ein House Alarm je Home Assistant.
@@ -834,8 +841,9 @@ nicht mehr unscharf.
 ## Entfernen
 
 **Einstellungen → Geräte & Dienste → House Alarm → ⋮ → Löschen.** Der
-gespeicherte Zustand wird mitgelöscht. Entferne es danach in HACS. Skripte und
-Automationen, die seine Entitäten oder Events nutzen, musst du von Hand ändern.
+gespeicherte Zustand wird mitgelöscht. Deinstalliere es danach im Marketplace
+(oder in HACS). Skripte und Automationen, die seine Entitäten oder Events
+nutzen, musst du von Hand ändern.
 
 ## Entwicklung
 

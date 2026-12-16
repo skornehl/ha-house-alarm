@@ -88,6 +88,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: HouseAlarmConfigEntry) -
     entry.async_on_unload(alarm.async_stop)
     entry.async_on_unload(entry.add_update_listener(_async_entry_changed))
     await _async_show_page(hass, entry)
+    if alarm.settings_changed:
+        # Stored while it was starting, when nobody was listening yet.
+        await _async_entry_changed(hass, entry)
     return True
 
 

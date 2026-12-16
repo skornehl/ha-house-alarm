@@ -4,7 +4,7 @@ Nothing here is real: entity IDs, names and rooms are invented for the tests.
 """
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -19,7 +19,9 @@ from pytest_homeassistant_custom_component.common import (
     async_fire_time_changed,
     async_mock_service,
 )
+from pytest_homeassistant_custom_component.typing import WebSocketGenerator
 
+from custom_components.house_alarm import settings_page
 from custom_components.house_alarm.code import hash_code
 from custom_components.house_alarm.const import (
     CONF_CODE_FORMAT,
@@ -287,6 +289,68 @@ def alarm_time(entry: MockConfigEntry, partition: str = MAIN) -> str:
 async def alarm_entry(hass: HomeAssistant, house: dict[str, str]) -> MockConfigEntry:
     """The House Alarm entry, set up with every made-up entity."""
     return await setup_alarm(hass, make_options(house))
+
+
+class Page:
+    """The settings page as the websocket sees it."""
+
+    def __init__(self, client: Any) -> None:
+        self.client = client
+        self.seen: dict[str, Any] = {}
+
+    async def ask(self, command: str, **data: Any) -> dict[str, Any]:
+        await self.client.send_json_auto_id({"type": f"{DOMAIN}/settings/{command}", **data})
+        answer: dict[str, Any] = await self.client.receive_json()
+        return answer
+
+    async def open(self) -> dict[str, Any]:
+        """Read the settings, as opening the page does."""
+        answer = await self.ask("get")
+        assert answer["success"], answer
+        self.seen = answer["result"]
+        return self.seen
+
+    def item(self, kind: str, key: str) -> dict[str, Any]:
+        """Return a partition or a user as it was read last."""
+        found: dict[str, Any] = next(i for i in self.seen[f"{kind}s"] if i["id"] == key)
+        return found
+
+    async def save(self, changes: Mapping[str, Any]) -> dict[str, Any]:
+        """Store changes to what was read last."""
+        answer = await self.ask("save", revision=self.seen["revision"], changes=dict(changes))
+        assert answer["success"], answer
+        result: dict[str, Any] = answer["result"]
+        if result["saved"]:
+            self.seen = result
+        return result
+
+
+@pytest.fixture
+async def page(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> Page:
+    """The page of an administrator."""
+    return Page(await hass_ws_client(hass))
+
+
+@pytest.fixture(params=["integration page", "settings page"])
+def delete(hass: HomeAssistant, request: pytest.FixtureRequest) -> Callable[..., None]:
+    """Delete a partition or a user, there or here: it has to be the same."""
+
+    def remove(entry: MockConfigEntry, key: str) -> None:
+        subentry = entry.subentries[key]
+        if request.param == "integration page":
+            hass.config_entries.async_remove_subentry(entry, key)
+            return
+        connection = MagicMock()
+        settings_page.websocket_get_settings(hass, connection, {"id": 1})
+        kind = subentry.subentry_type
+        (shown,) = [i for i in connection.send_result.call_args.args[1][f"{kind}s"] if i["id"] == key]
+        command = {"user": settings_page.websocket_delete_user}.get(
+            kind, settings_page.websocket_delete_partition
+        )
+        command(hass, connection, {"id": 2, kind: key, "revision": shown["revision"]})
+        assert connection.send_result.call_args.args[1]["saved"] is True
+
+    return remove
 
 
 SIREN = "siren.test_siren"

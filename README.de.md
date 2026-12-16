@@ -861,9 +861,10 @@ Ihre Tests in `tests/card` laufen in Chromium oder Chrome ohne Fenster und
 werden ohne Browser übersprungen. Jede Änderung an ihr braucht eine neue
 `CARD_VERSION`, ein Test prüft das. Dasselbe gilt für die Einstellungsseite:
 `www/house-alarm-settings.js`, `tests/page` und `PAGE_VERSION`. Was sich einstellen
-lässt und wie es geprüft wird, steht in `settings.py`, für die Seite und den
-Dialog. Änderungen an dieser Anleitung gehören in beide Sprachen, `README.md` und
-`README.de.md`; ein Test vergleicht sie.
+lässt und wie es geprüft wird, steht in `settings.py` und für Alarmbereiche und
+Benutzer in `subentries.py`, für die Seite und den Dialog. Änderungen an dieser
+Anleitung gehören in beide Sprachen, `README.md` und `README.de.md`; ein Test
+vergleicht sie.
 
 ## Lizenz
 

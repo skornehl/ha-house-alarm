@@ -6,6 +6,10 @@ here: the page gets the settings that are on it and nothing else.
 
 The page sends what was changed, and which state it has seen. If somebody else
 changed something in the meantime, nothing is stored and the page has to say so.
+Every further partition and every user is stored on its own, as in its dialog.
+
+A code only comes in, with a POST request as from the dialog: what comes over the
+websocket is in the log of Home Assistant when its debug logging is on.
 
 The gear of the integration opens it. Home Assistant links to the dialog nowhere
 else then, so "Reconfigure" has a switch that gives the gear back to the dialog:
@@ -15,55 +19,78 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 import hashlib
+from http import HTTPStatus
 import json
 import logging
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
+from aiohttp import web
 import voluptuous as vol
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.frontend import async_remove_panel
 from homeassistant.components.http import StaticPathConfig
+from homeassistant.components.http.decorators import require_admin as view_for_admins
 from homeassistant.components.panel_custom import async_register_panel
 from homeassistant.components.websocket_api import async_register_command
 from homeassistant.components.websocket_api.connection import ActiveConnection
-from homeassistant.components.websocket_api.const import ERR_NOT_FOUND
+from homeassistant.components.websocket_api.const import ERR_INVALID_FORMAT, ERR_NOT_FOUND
 from homeassistant.components.websocket_api.decorators import (
     async_response,
     require_admin,
     websocket_command,
 )
-from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigSubentry
+from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.http import KEY_HASS, HomeAssistantView
 from homeassistant.helpers.selector import Selector
 from homeassistant.util.hass_dict import HassKey
 
+from .code import MIN_LENGTH
 from .const import (
     ACKNOWLEDGERS,
-    ARMED_BY_MAIN,
     CONF_ARMED_BY,
+    CONF_CONFIRM_GROUPS,
+    CONF_SENSOR_MODES,
     CONF_SETTINGS_PAGE,
     DOMAIN,
     MAX_CONFIRM_GROUPS,
+    PARTITION_DEFAULTS,
     RECIPIENTS,
     ROLE_OPTIONS,
     SUBENTRY_PARTITION,
+    SUBENTRY_USER,
 )
 from .engine import ROLE_MODES, Kind, Mode, Role
-from .helpers import describe, house_name, option, resolve, stored_id
+from .helpers import describe, house_name, resolve, stored_id
 from .push import MOBILE_APP, phones
 from .settings import (
     GROUP_FIELDS,
+    Setting,
+    SettingsError,
     page_settings,
     shown_settings,
     stored_references,
     text_options,
     with_changes,
 )
+from .subentries import (
+    CONF_CODE,
+    USER_DEFAULTS,
+    async_hash_code,
+    partition_changes,
+    partition_settings,
+    shown_partition,
+    shown_user,
+    user_changes,
+    user_settings,
+)
 from .texts import read_page_texts, text
-from .users import users
+from .users import async_copy_code
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -92,6 +119,11 @@ CONTROLS: Mapping[str, tuple[str, str]] = {
     "siren_home": ("switch", "siren_home"),
     "siren_away": ("switch", "siren_away"),
 }
+# The same for a further partition, which only has alarms of break-ins.
+PARTITION_CONTROLS: Mapping[str, tuple[str, str]] = {
+    "panel": CONTROLS["panel"],
+    "alarm": ("binary_sensor", "intrusion_alarm"),
+}
 
 # What a sensor is probably for, when it is not used yet.
 SUGGESTED_ROLES: Mapping[str, Role] = {
@@ -115,6 +147,9 @@ def async_setup_settings_page(hass: HomeAssistant) -> None:
     """Register the commands of the page, once per run."""
     async_register_command(hass, websocket_get_settings)
     async_register_command(hass, websocket_save_settings)
+    async_register_command(hass, websocket_save_partition)
+    async_register_command(hass, websocket_delete_partition)
+    async_register_command(hass, websocket_delete_user)
     async_register_command(hass, websocket_page_texts)
 
 
@@ -122,6 +157,7 @@ async def async_serve_page(hass: HomeAssistant) -> None:
     """Serve the file of the page, once per run."""
     if not await hass.async_add_executor_job(PAGE_FILE.is_file):
         raise FileNotFoundError(PAGE_FILE)
+    hass.http.register_view(SaveUserView)
     await hass.http.async_register_static_paths(
         [StaticPathConfig(PAGE_URL, str(PAGE_FILE), cache_headers=False)]
     )
@@ -177,8 +213,10 @@ def websocket_get_settings(
     hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Send the settings and what the page needs to show them."""
-    if (entry := _entry(hass, connection, msg)) is not None:
-        connection.send_result(msg["id"], _answer(hass, entry))
+    try:
+        connection.send_result(msg["id"], _answer(hass, _entry(hass)))
+    except _Refused as err:
+        connection.send_error(msg["id"], err.code, str(err))
 
 
 @require_admin
@@ -198,28 +236,16 @@ def websocket_save_settings(
     Nothing is awaited between the comparison and storing, so nobody can get in
     between.
     """
-    if (entry := _entry(hass, connection, msg)) is None:
-        return
-    if msg["revision"] != _revision(entry.options):
-        connection.send_error(msg["id"], ERR_CHANGED, "The settings were changed in the meantime")
+    try:
+        entry = _entry(hass)
+        if msg["revision"] != _revision(shown_settings(entry.options)):
+            raise _Refused(ERR_CHANGED, "The settings were changed in the meantime")
+    except _Refused as err:
+        connection.send_error(msg["id"], err.code, str(err))
         return
     options, errors = with_changes(hass, entry, msg["changes"])
     if errors:
-        connection.send_result(
-            msg["id"],
-            {
-                "saved": False,
-                "errors": [
-                    {
-                        "step": error.step,
-                        "setting": error.setting,
-                        "error": error.error,
-                        "placeholders": dict(error.placeholders or {}),
-                    }
-                    for error in errors
-                ],
-            },
-        )
+        connection.send_result(msg["id"], _not_saved(errors))
         return
     changed = sorted(
         key
@@ -233,70 +259,283 @@ def websocket_save_settings(
     connection.send_result(msg["id"], {"saved": True, "changed": changed, **_answer(hass, entry)})
 
 
-def _entry(
+@require_admin
+@websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/settings/save_partition",
+        # Without one it is a new partition.
+        vol.Optional("partition"): str,
+        vol.Optional("revision"): str,
+        vol.Required("changes"): {str: object},
+    }
+)
+@callback
+def websocket_save_partition(
     hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
-) -> ConfigEntry | None:
-    """Return the entry of House Alarm (there is one at most), or say that there is none."""
+) -> None:
+    """Add a partition or store changed settings of one."""
+    key = msg.get("partition")
+    try:
+        entry = _entry(hass)
+        _check_seen(entry, SUBENTRY_PARTITION, key, msg.get("revision"))
+    except _Refused as err:
+        connection.send_error(msg["id"], err.code, str(err))
+        return
+    title, data, errors = partition_changes(hass, entry, key, msg["changes"])
+    connection.send_result(
+        msg["id"],
+        _not_saved(errors)
+        if errors
+        else _store(hass, entry, SUBENTRY_PARTITION, key, title, data, msg["changes"]),
+    )
+
+
+@require_admin
+@websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/settings/delete_partition",
+        vol.Required("partition"): str,
+        vol.Required("revision"): str,
+    }
+)
+@callback
+def websocket_delete_partition(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Delete a partition; the update listener ends its alarm."""
+    _delete(hass, connection, msg, SUBENTRY_PARTITION)
+
+
+@require_admin
+@websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/settings/delete_user",
+        vol.Required("user"): str,
+        vol.Required("revision"): str,
+    }
+)
+@callback
+def websocket_delete_user(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Delete a user with the code."""
+    _delete(hass, connection, msg, SUBENTRY_USER)
+
+
+class SaveUserView(HomeAssistantView):
+    """Adds a user or stores a changed one, with or without another code."""
+
+    url = f"/api/{DOMAIN}/settings/user"
+    name = f"api:{DOMAIN}:settings:user"
+
+    @view_for_admins
+    async def post(self, request: web.Request) -> web.Response:
+        """Take ``{"user": ..., "revision": ..., "changes": {...}}``; a new one has no user."""
+        try:
+            data = await request.json()
+            key, revision, changes = data.get("user"), data.get("revision"), data["changes"]
+            if not isinstance(changes, dict) or not isinstance(key, str | None):
+                raise TypeError
+        except (AttributeError, KeyError, TypeError, ValueError):
+            # Without what was sent: there may be a code in it.
+            return self.json_message("Invalid request", HTTPStatus.BAD_REQUEST, ERR_INVALID_FORMAT)
+        try:
+            return self.json(await _save_user(request.app[KEY_HASS], key, revision, changes))
+        except _Refused as err:
+            status = HTTPStatus.CONFLICT if err.code == ERR_CHANGED else HTTPStatus.NOT_FOUND
+            return self.json_message(str(err), status, err.code)
+
+
+async def _save_user(
+    hass: HomeAssistant, key: str | None, revision: Any, changes: dict[str, Any]
+) -> dict[str, Any]:
+    """Check, calculate the hash of a new code, check again and store."""
+
+    def look() -> tuple[ConfigEntry, str, dict[str, Any], list[SettingsError]]:
+        entry = _entry(hass)
+        _check_seen(entry, SUBENTRY_USER, key, revision)
+        return entry, *user_changes(hass, entry, key, changes)
+
+    entry, title, data, errors = look()
+    if not errors and (code := changes.get(CONF_CODE)):
+        hashed = await async_hash_code(hass, entry, key, code)
+        # That took a moment, in which somebody else can have changed something.
+        entry, title, data, errors = look()
+        if hashed is None:
+            errors = [SettingsError("user", CONF_CODE, "code_taken")]
+        else:
+            data |= hashed
+    if errors:
+        return _not_saved(errors)
+    return _store(hass, entry, SUBENTRY_USER, key, title, data, changes)
+
+
+class _Refused(Exception):
+    """Nothing is stored, and the page has to read the settings again."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def _entry(hass: HomeAssistant) -> ConfigEntry:
+    """Return the entry of House Alarm; there is one at most."""
     entries = hass.config_entries.async_entries(DOMAIN, include_ignore=False)
     if not entries:
-        connection.send_error(msg["id"], ERR_NOT_FOUND, "House Alarm is not set up")
-        return None
+        raise _Refused(ERR_NOT_FOUND, "House Alarm is not set up")
     return entries[0]
 
 
-def _revision(options: Mapping[str, Any]) -> str:
-    """Return what tells two states of the settings apart.
+def _check_seen(entry: ConfigEntry, kind: str, key: str | None, revision: Any) -> None:
+    """Whoever changes a partition or a user has to know what it is like now."""
+    if key is None:
+        return
+    subentry = entry.subentries.get(key)
+    if subentry is None or subentry.subentry_type != kind:
+        raise _Refused(ERR_NOT_FOUND, f"There is no such {kind}")
+    if revision != _revision(_shown(entry, subentry)):
+        raise _Refused(ERR_CHANGED, f"The {kind} was changed in the meantime")
 
-    Only of what the page shows: another code is no reason to start over.
-    """
-    stored = json.dumps(shown_settings(options), sort_keys=True)
-    return hashlib.sha256(stored.encode()).hexdigest()
+
+def _shown(entry: ConfigEntry, subentry: ConfigSubentry) -> dict[str, Any]:
+    if subentry.subentry_type == SUBENTRY_USER:
+        return shown_user(entry, subentry)
+    return shown_partition(subentry)
 
 
-def _answer(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
-    settings = shown_settings(entry.options)
+def _not_saved(errors: Iterable[SettingsError]) -> dict[str, Any]:
     return {
-        "revision": _revision(entry.options),
-        "title": house_name(hass, entry),
-        "settings": settings,
-        "fields": _fields(),
-        "texts": {key: text(hass, key) for key in text_options(Kind)},
-        "entities": {
-            stored: _entity(hass, entry, stored) for stored in sorted(stored_references(settings))
-        },
-        "available": _available(hass, entry),
-        "controls": {
-            name: er.async_get(hass).async_get_entity_id(domain, DOMAIN, f"{entry.entry_id}_{key}")
-            for name, (domain, key) in CONTROLS.items()
-        },
-        "phones": _phones(hass, settings),
-        "partitions": [
+        "saved": False,
+        "errors": [
             {
-                "id": key,
-                "name": subentry.title,
-                "armed_by": subentry.data.get(CONF_ARMED_BY, ARMED_BY_MAIN),
-                "sensors": sum(len(option(subentry.data, role)) for role in ROLE_OPTIONS.values()),
+                "step": error.step,
+                "setting": error.setting,
+                "error": error.error,
+                "placeholders": dict(error.placeholders or {}),
             }
-            for key, subentry in entry.subentries.items()
-            if subentry.subentry_type == SUBENTRY_PARTITION
-        ],
-        "users": [
-            {
-                "id": user.key,
-                "name": user.name,
-                "enabled": user.enabled,
-                "rights": sorted(user.rights),
-                "partitions": sorted(user.partitions),
-            }
-            for user in users(entry)
+            for error in errors
         ],
     }
 
 
-def _fields() -> dict[str, dict[str, Any]]:
+@callback
+def _store(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    kind: str,
+    key: str | None,
+    title: str,
+    data: dict[str, Any],
+    changes: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Store a partition or a user as its dialog does; the update listener does the rest."""
+    if key is None:
+        subentry = ConfigSubentry(
+            data=MappingProxyType(data), subentry_type=kind, title=title, unique_id=None
+        )
+        key = subentry.subentry_id
+        hass.config_entries.async_add_subentry(entry, subentry)
+    else:
+        hass.config_entries.async_update_subentry(
+            entry, entry.subentries[key], title=title, data=data
+        )
+    if kind == SUBENTRY_USER:
+        # At once, also while House Alarm is not loaded.
+        async_copy_code(hass, entry)
+    # What it is called and the values say too much.
+    _LOGGER.info("Changed on the settings page, %s %s: %s", kind, key, ", ".join(sorted(changes)))
+    return {"saved": True, "id": key, **_answer(hass, entry)}
+
+
+@callback
+def _delete(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any], kind: str
+) -> None:
+    key = msg[kind]
+    try:
+        entry = _entry(hass)
+        _check_seen(entry, kind, key, msg["revision"])
+    except _Refused as err:
+        connection.send_error(msg["id"], err.code, str(err))
+        return
+    hass.config_entries.async_remove_subentry(entry, key)
+    if kind == SUBENTRY_USER:
+        async_copy_code(hass, entry)
+    _LOGGER.info("Deleted on the settings page: %s %s", kind, key)
+    connection.send_result(msg["id"], {"saved": True, **_answer(hass, entry)})
+
+
+def _revision(shown: Mapping[str, Any]) -> str:
+    """Return what tells two states apart.
+
+    Only of what the page shows: another code is no reason to start over.
+    """
+    return hashlib.sha256(json.dumps(shown, sort_keys=True).encode()).hexdigest()
+
+
+def _answer(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
+    settings = shown_settings(entry.options)
+    partitions = {
+        key: shown_partition(subentry)
+        for key, subentry in entry.subentries.items()
+        if subentry.subentry_type == SUBENTRY_PARTITION
+    }
+    known = {
+        key: shown_user(entry, subentry)
+        for key, subentry in entry.subentries.items()
+        if subentry.subentry_type == SUBENTRY_USER
+    }
+    everywhere = [settings, *partitions.values()]
+    references = {stored for shown in everywhere for stored in stored_references(shown)}
+    return {
+        "revision": _revision(settings),
+        "title": house_name(hass, entry),
+        "settings": settings,
+        "fields": _fields(page_settings()),
+        "texts": {key: text(hass, key) for key in text_options(Kind)},
+        "entities": {stored: _entity(hass, entry, stored) for stored in sorted(references)},
+        "available": _available(hass, entry),
+        "controls": _controls(hass, entry.entry_id, CONTROLS),
+        "phones": _phones(hass, everywhere),
+        "partitions": [
+            {
+                "id": key,
+                "revision": _revision(shown),
+                "settings": shown,
+                "controls": _controls(hass, key, PARTITION_CONTROLS),
+                # What the page shows today.
+                "name": shown[CONF_NAME],
+                "armed_by": shown[CONF_ARMED_BY],
+                "sensors": sum(len(shown.get(role, ())) for role in ROLE_OPTIONS.values()),
+            }
+            for key, shown in partitions.items()
+        ],
+        "partition_fields": _fields(partition_settings()),
+        "users": [
+            {"id": key, "revision": _revision(shown), "settings": shown, **shown}
+            for key, shown in known.items()
+        ],
+        "user_fields": {**_fields(user_settings()), CONF_CODE: {"min_length": MIN_LENGTH}},
+        # What a new one starts with.
+        "new_partition": shown_settings(PARTITION_DEFAULTS, partition_settings()),
+        "new_user": shown_settings(USER_DEFAULTS, user_settings()),
+    }
+
+
+def _controls(
+    hass: HomeAssistant, owner: str, controls: Mapping[str, tuple[str, str]]
+) -> dict[str, str | None]:
+    registry = er.async_get(hass)
+    return {
+        name: registry.async_get_entity_id(domain, DOMAIN, f"{owner}_{key}")
+        for name, (domain, key) in controls.items()
+    }
+
+
+def _fields(settings: Mapping[str, Setting]) -> dict[str, dict[str, Any]]:
     """Return what can be entered where, from the same rules that check it."""
-    fields = {}
-    for key, setting in page_settings().items():
+    fields: dict[str, dict[str, Any]] = {}
+    for key, setting in settings.items():
         if isinstance(setting.validator, Selector):
             fields[key] = {
                 "step": setting.step,
@@ -305,12 +544,14 @@ def _fields() -> dict[str, dict[str, Any]]:
             }
         else:
             fields[key] = {"step": setting.step, "optional": setting.optional}
-    fields["sensor_modes"]["modes"] = {
+    if CONF_SENSOR_MODES not in fields:
+        return fields
+    fields[CONF_SENSOR_MODES]["modes"] = {
         # What counts without an entry of its own.
         ROLE_OPTIONS[role]: [mode.value for mode in Mode if mode in modes]
         for role, modes in ROLE_MODES.items()
     }
-    fields["confirm_groups"] |= {
+    fields[CONF_CONFIRM_GROUPS] |= {
         "groups": MAX_CONFIRM_GROUPS,
         **{
             str(marker): validator.serialize()["selector"]
@@ -390,14 +631,17 @@ def _available(hass: HomeAssistant, entry: ConfigEntry) -> list[dict[str, Any]]:
     return sorted(found, key=lambda item: (item["name"].casefold(), item["entity_id"]))
 
 
-def _phones(hass: HomeAssistant, settings: Mapping[str, Any]) -> list[dict[str, Any]]:
+def _phones(
+    hass: HomeAssistant, everywhere: Iterable[Mapping[str, Any]]
+) -> list[dict[str, Any]]:
     """Return the phones with the companion app, and picked ones that are gone."""
     devices = dr.async_get(hass)
     picked = {
         device_id
+        for settings in everywhere
         for keys in (RECIPIENTS, ACKNOWLEDGERS)
         for key in keys.values()
-        for device_id in settings[key]
+        for device_id in settings.get(key, ())
     }
     apps: Iterable[ConfigEntry] = hass.config_entries.async_entries(MOBILE_APP)
     ids = {

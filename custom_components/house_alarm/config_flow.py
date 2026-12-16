@@ -39,27 +39,16 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 
-from .code import MIN_LENGTH, hash_new_code
+from .code import MIN_LENGTH
 from .const import (
     ALL_PARTITIONS,
-    ARMED_BY_HAND,
-    ARMED_BY_MAIN,
-    CONF_ARMED_BY,
-    CONF_AWAY_ENTRY_DELAY,
-    CONF_AWAY_EXIT_DELAY,
-    CONF_CODE_FORMAT,
-    CONF_CODE_HASH,
     CONF_CONFIRM_GROUPS,
     CONF_COUNT,
     CONF_ENABLED,
     CONF_ENTRY_SENSORS,
-    CONF_HOME_ENTRY_DELAY,
-    CONF_HOME_EXIT_DELAY,
-    CONF_INTERIOR_SENSORS,
     CONF_LOCK,
     CONF_MQTT_NAME,
     CONF_MQTT_TOPIC,
-    CONF_OUTAGE_ALARM,
     CONF_PARTITIONS,
     CONF_PERIMETER_SENSORS,
     CONF_PERSONS,
@@ -73,14 +62,12 @@ from .const import (
     DOMAIN,
     MAX_CONFIRM_GROUPS,
     NOT_ARMED,
-    PARTITION_DEFAULTS,
     SUBENTRY_PARTITION,
     SUBENTRY_USER,
     TITLE,
 )
 from .engine import MAIN, ROLE_MODES, Kind
 from .helpers import kinds, option, resolve, sensor_modes, stored_ids
-from .mqtt_link import unique_name
 from .settings import (
     CODE_SCHEMA,
     CONTACTS,
@@ -96,13 +83,10 @@ from .settings import (
     check_push,
     check_sensors,
     check_siren,
-    check_topic,
     entities_field,
     intrusion_sensors,
-    number_field,
     own_modes,
     own_texts,
-    phone_fields,
     pick_from,
     push_schema,
     sensors_elsewhere,
@@ -114,10 +98,25 @@ from .settings import (
     to_options,
     without_removed_sensors,
 )
+from .subentries import (
+    CONF_CODE,
+    PARTITION_MQTT_SCHEMA,
+    PARTITION_PUSH_SCHEMA,
+    PARTITION_SCHEMA,
+    RIGHTS,
+    USER_DEFAULTS,
+    async_hash_code,
+    check_partition,
+    check_topic_level,
+    check_user,
+    delays_schema,
+    new_partition,
+    stored_user,
+    user_partitions,
+)
 from .texts import PLACEHOLDERS, text
-from .users import Right, async_copy_code, users
+from .users import async_copy_code
 
-CONF_CODE = "code"
 GROUP_KEYS = tuple(f"group_{number}" for number in range(1, MAX_CONFIRM_GROUPS + 1))
 
 
@@ -134,35 +133,6 @@ USER_SCHEMA = vol.Schema(
 RECONFIGURE_SCHEMA = USER_SCHEMA.extend({vol.Optional(CONF_SETTINGS_PAGE): BooleanSelector()})
 
 
-PARTITION_SCHEMA = vol.Schema(
-    {
-        vol.Required(CONF_NAME): TextSelector(),
-        vol.Required(CONF_ARMED_BY, default=ARMED_BY_MAIN): SelectSelector(
-            SelectSelectorConfig(
-                options=[ARMED_BY_MAIN, ARMED_BY_HAND],
-                mode=SelectSelectorMode.LIST,
-                translation_key="armed_by",
-            )
-        ),
-        vol.Optional(CONF_ENTRY_SENSORS, default=[]): CONTACTS,
-        vol.Optional(CONF_PERIMETER_SENSORS, default=[]): CONTACTS,
-        vol.Optional(CONF_INTERIOR_SENSORS, default=[]): CONTACTS,
-    }
-)
-
-
-def _delays_schema(intrusion: list[str]) -> vol.Schema:
-    return vol.Schema(
-        {
-            vol.Required(CONF_HOME_EXIT_DELAY): number_field(600, "s"),
-            vol.Required(CONF_HOME_ENTRY_DELAY): number_field(600, "s"),
-            vol.Required(CONF_AWAY_EXIT_DELAY): number_field(600, "s"),
-            vol.Required(CONF_AWAY_ENTRY_DELAY): number_field(600, "s"),
-            vol.Optional(CONF_OUTAGE_ALARM, default=[]): pick_from(intrusion),
-        }
-    )
-
-
 def _confirm_schema(intrusion: list[str]) -> vol.Schema:
     group = vol.Schema(
         {
@@ -171,9 +141,6 @@ def _confirm_schema(intrusion: list[str]) -> vol.Schema:
         }
     )
     return vol.Schema({vol.Required(key): section(group) for key in GROUP_KEYS})
-
-
-PARTITION_MQTT_SCHEMA = vol.Schema({vol.Required(CONF_MQTT_NAME): TextSelector()})
 
 
 def _user_schema(hass: HomeAssistant, entry: ConfigEntry, *, new: bool) -> vol.Schema:
@@ -192,14 +159,7 @@ def _user_schema(hass: HomeAssistant, entry: ConfigEntry, *, new: bool) -> vol.S
             vol.Required(CONF_NAME): TextSelector(),
             code: TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
             vol.Required(CONF_ENABLED, default=True): BooleanSelector(),
-            vol.Optional(CONF_RIGHTS, default=[]): SelectSelector(
-                SelectSelectorConfig(
-                    options=[right.value for right in Right],
-                    multiple=True,
-                    mode=SelectSelectorMode.LIST,
-                    translation_key="rights",
-                )
-            ),
+            vol.Optional(CONF_RIGHTS, default=[]): RIGHTS,
             vol.Optional(CONF_PARTITIONS, default=[]): SelectSelector(
                 SelectSelectorConfig(
                     options=partitions, multiple=True, mode=SelectSelectorMode.LIST
@@ -550,10 +510,7 @@ class PartitionFlow(
         """Name, how it is armed and its sensors; the rest has defaults."""
         errors = self._check(user_input)
         if user_input is not None and not errors:
-            data = {**PARTITION_DEFAULTS, **to_options(self.hass, user_input)}
-            title = data.pop(CONF_NAME).strip()
-            taken = {s.data.get(CONF_MQTT_NAME) for s in self._get_entry().subentries.values()}
-            data[CONF_MQTT_NAME] = unique_name(title, {name for name in taken if name})
+            title, data = new_partition(self._get_entry(), to_options(self.hass, user_input))
             return self.async_create_entry(title=title, data=data)
         return self._form("user", user_input or {}, user_input, errors)
 
@@ -584,7 +541,7 @@ class PartitionFlow(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """Exit and entry delays and what happens when a sensor stops answering."""
-        return self._step("delays", _delays_schema(self._intrusion_entities()), user_input)
+        return self._step("delays", delays_schema(self._intrusion_entities()), user_input)
 
     async def async_step_broker(
         self, user_input: dict[str, Any] | None = None
@@ -593,16 +550,8 @@ class PartitionFlow(
         errors: dict[str, str] = {}
         if user_input is not None:
             name = user_input[CONF_MQTT_NAME].strip()
-            taken = {
-                subentry.data.get(CONF_MQTT_NAME)
-                for key, subentry in self._get_entry().subentries.items()
-                if key != self._own_key
-            }
-            if not check_topic(name, level=True):
-                errors = {CONF_MQTT_NAME: "invalid_topic"}
-            elif name in taken:
-                errors = {CONF_MQTT_NAME: "mqtt_name_taken"}
-            else:
+            errors = check_topic_level(self._get_entry(), self._own_key, name)
+            if not errors:
                 return self._save(PARTITION_MQTT_SCHEMA, {CONF_MQTT_NAME: name})
         base = option(self._get_entry().options, CONF_MQTT_TOPIC)
         return self.async_show_form(
@@ -618,8 +567,7 @@ class PartitionFlow(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """Phones of its own."""
-        schema = vol.Schema(phone_fields([Kind.INTRUSION]))
-        return self._step("push", schema, user_input, check_push)
+        return self._step("push", PARTITION_PUSH_SCHEMA, user_input, check_push)
 
     @property
     def _own_key(self) -> str | None:
@@ -628,26 +576,10 @@ class PartitionFlow(
     def _check(self, user_input: Mapping[str, Any] | None) -> dict[str, str]:
         if user_input is None:
             return {}
-        entry = self._get_entry()
-        name = user_input[CONF_NAME].strip()
-        names = {
-            entry.title.casefold(),
-            *(
-                subentry.title.casefold()
-                for key, subentry in entry.subentries.items()
-                if key != self._own_key and subentry.subentry_type == SUBENTRY_PARTITION
-            ),
-        }
-        if not name:
-            return {CONF_NAME: "name_missing"}
-        if name.casefold() in names:
-            return {CONF_NAME: "name_taken"}
-        if not intrusion_sensors(user_input):
-            return {"base": "no_sensors"}
-        return check_sensors(self.hass, user_input, self._elsewhere())
+        return check_partition(self.hass, self._get_entry(), self._own_key, user_input)
 
     def _elsewhere(self) -> set[str]:
-        return sensors_elsewhere(self.hass, self._get_entry(), self._own_key or "")
+        return sensors_elsewhere(self.hass, self._get_entry(), self._own_key)
 
     def _form(
         self,
@@ -676,10 +608,9 @@ class UserFlow(ConfigSubentryFlow):
             if (code := await self._hash(user_input[CONF_CODE])) is None:
                 errors = {CONF_CODE: "code_taken"}
             else:
-                name, data = self._stored(user_input)
+                name, data = stored_user(user_input)
                 return self.async_create_entry(title=name, data={**code, **data})
-        shown = {CONF_RIGHTS: list(Right), CONF_PARTITIONS: [ALL_PARTITIONS]}
-        return self._form("user", user_input or shown, errors)
+        return self._form("user", user_input or USER_DEFAULTS, errors)
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
@@ -695,7 +626,7 @@ class UserFlow(ConfigSubentryFlow):
             if code is None:
                 errors = {CONF_CODE: "code_taken"}
             else:
-                name, data = self._stored(user_input)
+                name, data = stored_user(user_input)
                 result = self.async_update_and_abort(
                     entry, subentry, title=name, data={**subentry.data, **code, **data}
                 )
@@ -713,49 +644,16 @@ class UserFlow(ConfigSubentryFlow):
     def _check(self, user_input: Mapping[str, Any] | None) -> dict[str, str]:
         if user_input is None:
             return {}
-        name = user_input[CONF_NAME].strip()
-        others = {
-            user.name.casefold() for user in users(self._get_entry()) if user.key != self._own_key
-        }
-        if not name:
-            return {CONF_NAME: "name_missing"}
-        if name.casefold() in others:
-            return {CONF_NAME: "name_taken"}
-        if (code := user_input.get(CONF_CODE)) and len(code) < MIN_LENGTH:
-            return {CONF_CODE: "code_too_short"}
-        if not user_input[CONF_RIGHTS]:
-            return {CONF_RIGHTS: "no_rights"}
-        if not user_input[CONF_PARTITIONS]:
-            return {CONF_PARTITIONS: "no_partition"}
-        return {}
+        return check_user(self._get_entry(), self._own_key, user_input)
 
     async def _hash(self, code: str) -> dict[str, Any] | None:
-        """Return what to store for a new code, or None if somebody else has it."""
-
-        def others() -> list[str]:
-            return [u.code_hash for u in users(self._get_entry()) if u.key != self._own_key]
-
-        code_hash = await self.hass.async_add_executor_job(hash_new_code, code, others())
-        # Added in another window meanwhile: the same salt, so the same hash.
-        if code_hash is None or code_hash in others():
-            return None
-        return {CONF_CODE_HASH: code_hash, CONF_CODE_FORMAT: "number" if code.isdigit() else "text"}
-
-    @staticmethod
-    def _stored(user_input: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
-        """Return the name and what is stored besides the code."""
-        partitions = user_input[CONF_PARTITIONS]
-        return user_input[CONF_NAME].strip(), {
-            CONF_ENABLED: user_input[CONF_ENABLED],
-            CONF_RIGHTS: user_input[CONF_RIGHTS],
-            CONF_PARTITIONS: [ALL_PARTITIONS] if ALL_PARTITIONS in partitions else partitions,
-        }
+        return await async_hash_code(self.hass, self._get_entry(), self._own_key, code)
 
     def _form(
         self, step_id: str, shown: Mapping[str, Any], errors: dict[str, str]
     ) -> SubentryFlowResult:
         entry = self._get_entry()
-        existing = {ALL_PARTITIONS, MAIN, *entry.subentries}
+        existing = user_partitions(entry)
         shown = {
             **{key: value for key, value in shown.items() if key != CONF_CODE},
             CONF_PARTITIONS: [key for key in shown[CONF_PARTITIONS] if key in existing],

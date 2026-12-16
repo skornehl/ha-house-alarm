@@ -12,7 +12,7 @@
  * Every name that comes from Home Assistant is set as text, never as HTML.
  */
 (() => {
-  const PAGE_VERSION = "3";
+  const PAGE_VERSION = "4";
   const DOMAIN = "house_alarm";
   const INTEGRATION = `/config/integrations/integration/${DOMAIN}`;
   const MODES = ["home", "night", "away", "vacation"];
@@ -337,7 +337,24 @@
       }
       form.saving = false;
       this._render();
-      this._bars.get(form)?.querySelector(".message.bad")?.focus();
+      this._lookAt(form);
+    }
+
+    /**
+     * Go to the first thing that is wrong, or that somebody else changed as well:
+     * a form can be longer than the window, with its message at the other end.
+     */
+    _lookAt(form) {
+      if (!form.message?.bad) return;
+      const bar = this._bars.get(form);
+      const within = form.house ? this.shadowRoot.querySelector("main") : bar?.closest(".item");
+      const reason = [...(within?.querySelectorAll(".wrong, .card.error, .card.warn") || [])].find((node) => !form.house || !node.closest(".item"));
+      const control = (reason?.querySelector(".control") || reason)?.querySelector("input, select, textarea, button");
+      const target = reason?.matches(".card") ? reason : control || bar?.querySelector(".message.bad");
+      if (!target) return;
+      if (target === reason) target.setAttribute("tabindex", "-1");
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: "center" });
     }
 
     /** Store the changes of a form. */
@@ -730,11 +747,12 @@
       const first = [control].flat(Infinity).find((node) => node instanceof Element);
       if (first && !first.hasAttribute("aria-label")) first.setAttribute("aria-labelledby", id);
       if (error) first?.setAttribute("aria-invalid", "true");
+      if (error) first?.setAttribute("aria-describedby", `e-${unfold}`);
       return h("div", { class: `field${error ? " wrong" : ""}`, "data-setting": key ? form.at(key) : null },
         h("div", { class: "label" }, h("span", { id }, label),
           text && h("button", { class: "help", "aria-label": this._t("help", { name: label }), "aria-expanded": String(shown), "data-focus": `help:${unfold}`, onclick: () => this._change(() => this._toggle(`help:${unfold}`)) }, "?")),
         h("div", { class: "control" }, control,
-          error && h("div", { class: "error" }, this._errorText(error, form)),
+          error && h("div", { class: "error", id: `e-${unfold}` }, this._errorText(error, form)),
           text && shown && h("div", { class: "explain" }, text)));
     }
 
@@ -1443,7 +1461,7 @@
     /** A new code: hidden, readable for a moment, and nothing a browser fills in or keeps. */
     _code(form) {
       const input = h("input", {
-        type: "password", autocomplete: "new-password", autocapitalize: "off", spellcheck: "false",
+        type: "password", class: "code", autocomplete: "new-password", autocapitalize: "off", spellcheck: "false",
         "data-1p-ignore": true, "data-lpignore": "true", "data-bwignore": true, "data-form-type": "other",
         value: form.code, "data-focus": form.at("code"),
         oninput: (event) => {
@@ -1451,12 +1469,14 @@
           this._renderBar(form);
         },
       });
-      const show = h("button", { class: "btn", "data-focus": form.at("show"), onclick: () => read(input.type === "password") });
+      // Both labels are there, so the button is as wide with one as with the other.
+      const labels = ["show", "hide"].map((name) => h("span", null, this._t(name)));
+      const show = h("button", { class: "btn swap", "data-focus": form.at("show"), onclick: () => read(input.type === "password") }, labels);
       let hiding;
       const read = (readable) => {
         clearTimeout(hiding);
         input.type = readable ? "text" : "password";
-        show.textContent = this._t(readable ? "hide" : "show");
+        labels.forEach((label, i) => label.classList.toggle("away", readable !== Boolean(i)));
         if (readable) hiding = setTimeout(() => read(false), READABLE);
       };
       read(false);
@@ -1519,7 +1539,7 @@
       form.saving = false;
       form.asking = false;
       this._render();
-      this._bars.get(form)?.querySelector(".message.bad")?.focus();
+      this._lookAt(form);
     }
 
     // More
@@ -1622,6 +1642,7 @@
         input, select, textarea { font: inherit; color: var(--text); background: var(--soft); border: 1px solid transparent; border-radius: 8px; padding: 8px 11px; min-height: 38px; max-width: 100%; }
         .sub input, .sub select { background: var(--card); } option { background: var(--card); color: var(--text); }
         input[type="number"] { width: 92px; } textarea { width: 100%; resize: vertical; } .field input[type="text"], .field input:not([type]) { width: min(420px, 100%); }
+        .field input.code { width: min(220px, 100%); } .swap { display: inline-grid; } .swap > span { grid-area: 1 / 1; } .away { visibility: hidden; }
         .seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--card); }
         .seg label { cursor: pointer; position: relative; } .seg input { position: absolute; opacity: 0; inset: 0; min-height: 0; margin: 0; width: 100%; }
         .seg span { display: block; padding: 8px 11px; font-size: 13px; color: var(--dim); }

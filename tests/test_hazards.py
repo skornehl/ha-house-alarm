@@ -139,13 +139,13 @@ async def test_every_kind_on_its_whole_way(
 
     # Swiped away: it comes back. The button ends it, siren off.
     hass.bus.async_fire(
-        EVENT_CLEARED, {"tag": push["data"]["tag"], "device_id": phone.device_id}, EventOrigin.remote
+        EVENT_CLEARED, {"tag": push["data"]["tag"], "device_id": phone.app_id}, EventOrigin.remote
     )
     await hass.async_block_till_done()
     assert phone.calls[-1].data == push
     hass.bus.async_fire(
         EVENT_ACTION,
-        {"action": push["data"]["actions"][0]["action"], "device_id": phone.device_id},
+        {"action": push["data"]["actions"][0]["action"], "device_id": phone.app_id},
         EventOrigin.remote,
     )
     await hass.async_block_till_done()
@@ -250,7 +250,7 @@ async def test_phones_of_smoke_and_then_of_break_ins(
     await set_state(hass, SENSORS[Kind.GAS], "on")
     action = b.calls[-1].data["data"]["actions"][0]["action"]
     assert action.startswith(ACK_PREFIX)
-    for device_id, active in ((a.device_id, True), (b.device_id, False)):
+    for device_id, active in ((a.app_id, True), (b.app_id, False)):
         hass.bus.async_fire(
             EVENT_ACTION, {"action": action, "device_id": device_id}, EventOrigin.remote
         )

@@ -306,6 +306,9 @@ class TestPhone:
     user_id: str
     service: str
     calls: list[ServiceCall]
+    # What the Android app calls the phone in its events; device_id is the one of
+    # the device registry.
+    app_id: str = ""
 
 
 @pytest.fixture
@@ -319,7 +322,12 @@ async def phones(hass: HomeAssistant) -> dict[str, TestPhone]:
         entry = MockConfigEntry(
             domain="mobile_app",
             title=name,
-            data={"device_name": name, "user_id": user.id, "webhook_id": f"hook_{key}"},
+            data={
+                "device_id": f"phone_{key}",
+                "device_name": name,
+                "user_id": user.id,
+                "webhook_id": f"hook_{key}",
+            },
         )
         entry.add_to_hass(hass)
         device = devices.async_get_or_create(
@@ -329,7 +337,11 @@ async def phones(hass: HomeAssistant) -> dict[str, TestPhone]:
         )
         service = f"mobile_app_test_phone_{key}"
         result[key] = TestPhone(
-            device.id, user.id, service, async_mock_service(hass, "notify", service)
+            device.id,
+            user.id,
+            service,
+            async_mock_service(hass, "notify", service),
+            f"phone_{key}",
         )
     return result
 

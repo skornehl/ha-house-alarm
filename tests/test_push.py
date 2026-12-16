@@ -123,7 +123,7 @@ async def test_alarm_push_and_button(
 
     hass.bus.async_fire(
         EVENT_ACTION,
-        {"action": push["data"]["actions"][0]["action"], "device_id": b.device_id},
+        {"action": push["data"]["actions"][0]["action"], "device_id": b.app_id},
         EventOrigin.remote,
     )
     await hass.async_block_till_done()
@@ -185,10 +185,10 @@ async def test_the_button_is_checked(
         hass.bus.async_fire(EVENT_ACTION, data, origin, context=Context(user_id=user_id))
 
     # Not ours, a wrong token, not from a phone, a phone that may not.
-    press({"action": "SOMETHING_ELSE", "device_id": a.device_id}, EventOrigin.remote)
-    press({"action": f"{ACK_PREFIX}wrong", "device_id": a.device_id}, EventOrigin.remote)
-    press({"action": action, "device_id": a.device_id}, EventOrigin.local)
-    press({"action": action, "device_id": b.device_id}, EventOrigin.remote)
+    press({"action": "SOMETHING_ELSE", "device_id": a.app_id}, EventOrigin.remote)
+    press({"action": f"{ACK_PREFIX}wrong", "device_id": a.app_id}, EventOrigin.remote)
+    press({"action": action, "device_id": a.app_id}, EventOrigin.local)
+    press({"action": action, "device_id": b.app_id}, EventOrigin.remote)
     press({"action": action}, EventOrigin.remote, user_id=b.user_id)
     press({"action": action}, EventOrigin.remote)
     await hass.async_block_till_done()
@@ -201,7 +201,7 @@ async def test_the_button_is_checked(
 
     # The same button again does nothing.
     calls = len(a.calls)
-    press({"action": action, "device_id": a.device_id}, EventOrigin.remote)
+    press({"action": action, "device_id": a.app_id}, EventOrigin.remote)
     await hass.async_block_till_done()
     assert len(a.calls) == calls
 
@@ -220,15 +220,48 @@ async def test_a_phone_cannot_claim_to_be_another_one(
     )
     await arm_away(hass, freezer)
     await set_state(hass, WINDOW_B, "on")
-    _press(hass, b.calls[0], device_id=a.device_id, user_id=b.user_id)
+    _press(hass, b.calls[0], device_id=a.app_id, user_id=b.user_id)
     await hass.async_block_till_done()
     assert entry.runtime_data.engine.status is Status.TRIGGERED
     assert "claims to be Test Phone A, but another user sent it" in caplog.text
     assert b.user_id not in caplog.text
 
-    _press(hass, a.calls[0], device_id=a.device_id, user_id=a.user_id)
+    _press(hass, a.calls[0], device_id=a.app_id, user_id=a.user_id)
     await hass.async_block_till_done()
     assert entry.runtime_data.engine.display_status == "acknowledged"
+
+
+@pytest.mark.parametrize(
+    ("device_id", "works"),
+    [("app", True), ("registry", True), ("unknown", True), (None, True), ("second", False), (["odd"], True)],
+)
+async def test_which_phone_pressed_the_button(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    freezer: FrozenDateTimeFactory,
+    device_id: Any,
+    works: bool,
+) -> None:
+    """Android names the phone by its own ID, and it must not fail for an odd one.
+
+    Somebody's second phone gets the push as well, but may not acknowledge.
+    """
+    a, b = phones["a"], phones["b"]
+    (app,) = [e for e in hass.config_entries.async_entries("mobile_app") if e.title == "Test Phone B"]
+    hass.config_entries.async_update_entry(app, data={**app.data, "user_id": a.user_id})
+    entry = await setup_alarm(
+        hass, _options(house, phones, **{CONF_INTRUSION_ACKNOWLEDGERS: [a.device_id]})
+    )
+    await arm_away(hass, freezer)
+    await set_state(hass, WINDOW_B, "on")
+    sent = {"app": a.app_id, "registry": a.device_id, "second": b.app_id}
+    if not isinstance(device_id, list):
+        device_id = sent.get(device_id, device_id)
+    data = {} if device_id is None else {"device_id": device_id}
+    _press(hass, a.calls[0], user_id=a.user_id, **data)
+    await hass.async_block_till_done()
+    assert (entry.runtime_data.engine.display_status == "acknowledged") is works
 
 
 @pytest.mark.parametrize("case", ["no user", "changed user", "own phone"])
@@ -257,7 +290,7 @@ async def test_the_button_works_for_every_honest_phone(
     if case == "changed user":
         # Signed in as somebody else while the alarm is on.
         hass.config_entries.async_update_entry(app, data={**app.data, "user_id": b.user_id})
-    _press(hass, a.calls[0], device_id=a.device_id, user_id=b.user_id)
+    _press(hass, a.calls[0], device_id=a.app_id, user_id=b.user_id)
     await hass.async_block_till_done()
     assert entry.runtime_data.engine.display_status == "acknowledged"
     assert ("Nobody knows whose phone Test Phone A is" in caplog.text) is (case == "no user")
@@ -372,28 +405,28 @@ async def test_swiped_away_comes_back(
     def cleared(data: dict[str, Any]) -> None:
         hass.bus.async_fire(EVENT_CLEARED, data, EventOrigin.remote)
 
-    cleared({"tag": tag, "device_id": a.device_id})
+    cleared({"tag": tag, "device_id": a.app_id})
     await hass.async_block_till_done()
     assert len(a.calls) == 2
     assert a.calls[1].data == a.calls[0].data
     # Not again within 2 seconds, but once they are over: it comes back.
-    cleared({"tag": tag, "device_id": a.device_id})
-    cleared({"tag": tag, "device_id": a.device_id})
+    cleared({"tag": tag, "device_id": a.app_id})
+    cleared({"tag": tag, "device_id": a.app_id})
     await hass.async_block_till_done()
     assert len(a.calls) == 2
     await later(hass, freezer, 3)
     assert len(a.calls) == 3
     assert a.calls[2].data == a.calls[0].data
     await later(hass, freezer, 3)
-    cleared({"tag": tag, "device_id": a.device_id})
+    cleared({"tag": tag, "device_id": a.app_id})
     await hass.async_block_till_done()
     assert len(a.calls) == 4
 
     # Other tags, phones that do not get water alarms, no tag at all.
-    cleared({"tag": "house_alarm_unknown", "device_id": a.device_id})
-    cleared({"tag": "something_else", "device_id": a.device_id})
-    cleared({"tag": tag, "device_id": b.device_id})
-    cleared({"device_id": a.device_id})
+    cleared({"tag": "house_alarm_unknown", "device_id": a.app_id})
+    cleared({"tag": "something_else", "device_id": a.app_id})
+    cleared({"tag": tag, "device_id": b.app_id})
+    cleared({"device_id": a.app_id})
     await hass.async_block_till_done()
     await later(hass, freezer, 3)
     assert len(a.calls) == 4
@@ -412,7 +445,7 @@ async def test_no_push_comes_back_after_the_alarm(
     await set_state(hass, WATER, "on")
     tag = a.calls[0].data["data"]["tag"]
     for _ in range(2):
-        hass.bus.async_fire(EVENT_CLEARED, {"tag": tag, "device_id": a.device_id}, EventOrigin.remote)
+        hass.bus.async_fire(EVENT_CLEARED, {"tag": tag, "device_id": a.app_id}, EventOrigin.remote)
     await hass.async_block_till_done()
     entry.runtime_data.acknowledge(None, None)
     await hass.async_block_till_done()
@@ -433,7 +466,7 @@ async def test_two_alarms_swiped_away_both_come_back(
 
     for value in tags:
         hass.bus.async_fire(
-            EVENT_CLEARED, {"tag": value, "device_id": a.device_id}, EventOrigin.remote
+            EVENT_CLEARED, {"tag": value, "device_id": a.app_id}, EventOrigin.remote
         )
     await hass.async_block_till_done()
     assert [call.data["data"]["tag"] for call in a.calls[2:]] == tags
@@ -491,7 +524,7 @@ async def test_receipts(
 
     # Phone B confirms, phone A does not.
     hass.bus.async_fire(
-        EVENT_RECEIVED, {"tag": push["data"]["tag"], "device_id": b.device_id}, EventOrigin.remote
+        EVENT_RECEIVED, {"tag": push["data"]["tag"], "device_id": b.app_id}, EventOrigin.remote
     )
     hass.bus.async_fire(EVENT_RECEIVED, {"tag": push["data"]["tag"]}, EventOrigin.remote)
     await later(hass, freezer, 61)
@@ -506,15 +539,15 @@ async def test_receipts(
 
     # Swiped away while waiting for a receipt: the wait starts again.
     hass.bus.async_fire(
-        EVENT_CLEARED, {"tag": push["data"]["tag"], "device_id": b.device_id}, EventOrigin.remote
+        EVENT_CLEARED, {"tag": push["data"]["tag"], "device_id": b.app_id}, EventOrigin.remote
     )
     await hass.async_block_till_done()
     hass.bus.async_fire(
-        EVENT_CLEARED, {"tag": push["data"]["tag"], "device_id": b.device_id}, EventOrigin.remote
+        EVENT_CLEARED, {"tag": push["data"]["tag"], "device_id": b.app_id}, EventOrigin.remote
     )
     await later(hass, freezer, 3)
     hass.bus.async_fire(
-        EVENT_CLEARED, {"tag": push["data"]["tag"], "device_id": b.device_id}, EventOrigin.remote
+        EVENT_CLEARED, {"tag": push["data"]["tag"], "device_id": b.app_id}, EventOrigin.remote
     )
     await hass.async_block_till_done()
     assert len(b.calls) == 3
@@ -976,7 +1009,7 @@ async def test_test_mode_pushes_are_quiet(
     # Sent again without a receipt and after swiping it away: still quiet.
     await later(hass, freezer, 61)
     hass.bus.async_fire(
-        EVENT_CLEARED, {"tag": push.data["data"]["tag"], "device_id": a.device_id}, EventOrigin.remote
+        EVENT_CLEARED, {"tag": push.data["data"]["tag"], "device_id": a.app_id}, EventOrigin.remote
     )
     await hass.async_block_till_done()
     resent = [call for call in a.calls if call.data.get("data", {}).get("actions")]
@@ -1011,7 +1044,7 @@ async def test_real_alarms_stay_loud_in_test_mode(
     # Test mode switched on during a real alarm: it stays loud.
     alarm.set_test_mode(True)
     hass.bus.async_fire(
-        EVENT_CLEARED, {"tag": push.data["data"]["tag"], "device_id": a.device_id}, EventOrigin.remote
+        EVENT_CLEARED, {"tag": push.data["data"]["tag"], "device_id": a.app_id}, EventOrigin.remote
     )
     await hass.async_block_till_done()
     assert a.calls[-1].data == push.data

@@ -114,6 +114,15 @@ class Phone:
     service: str
     # Whose phone it is, for every app on it; empty when that is not known.
     user_ids: frozenset[str]
+    # The IDs the apps on it call themselves. The Android app puts this one into
+    # its events, not the one of the device registry.
+    app_ids: frozenset[str]
+
+    def is_called(self, device_id: object) -> bool:
+        """Return whether an ID from an event stands for this phone."""
+        return isinstance(device_id, str) and (
+            device_id == self.device_id or device_id in self.app_ids
+        )
 
 
 def _config_entry_ids(device: dr.DeviceEntry) -> set[str]:
@@ -198,6 +207,9 @@ def phones(hass: HomeAssistant, device_ids: Iterable[str]) -> list[Phone]:
                 name=device.name_by_user or device.name or device_name,
                 service=slugify(f"{MOBILE_APP}_{device_name}"),
                 user_ids=frozenset(user for app in apps if (user := app.data.get("user_id"))),
+                app_ids=frozenset(
+                    app_id for app in apps if (app_id := app.data.get(ATTR_DEVICE_ID))
+                ),
             )
         )
     return result
@@ -647,27 +659,38 @@ class Pusher:
             return None
         return self._alarm.house.incidents.get(value.removeprefix(TAG_PREFIX))
 
-    @staticmethod
-    def _phone(event: Event, allowed: list[Phone]) -> Phone | None:
+    def _phone(self, event: Event, allowed: list[Phone]) -> Phone | None:
         """Return the phone an event came from, if it is one of ``allowed``.
 
-        The Android app adds the device ID to its events; otherwise the user
+        The Android app adds its own device ID to its events; otherwise the user
         the app registered with decides. Home Assistant adds the user itself, so
         a phone cannot claim to be the one of somebody else. If either user is
-        not known, the device ID is enough: "Alarm off" has to work.
+        not known, the device ID is enough: "Alarm off" has to work. For the
+        same reason an ID that no phone has does not count against it.
         """
         user_id = event.context.user_id
         if (device_id := event.data.get(ATTR_DEVICE_ID)) is not None:
-            claimed = next((phone for phone in allowed if phone.device_id == device_id), None)
-            if claimed is None or user_id in claimed.user_ids:
-                return claimed
-            if not user_id or not claimed.user_ids:
-                _LOGGER.info("Nobody knows whose phone %s is, its ID is enough", claimed.name)
-                return claimed
-            _LOGGER.warning(
-                "A phone claims to be %s, but another user sent it", claimed.name
-            )
+            claimed = next((phone for phone in allowed if phone.is_called(device_id)), None)
+            if claimed is not None:
+                if user_id in claimed.user_ids:
+                    return claimed
+                if not user_id or not claimed.user_ids:
+                    _LOGGER.info("Nobody knows whose phone %s is, its ID is enough", claimed.name)
+                    return claimed
+                _LOGGER.warning(
+                    "A phone claims to be %s, but another user sent it", claimed.name
+                )
+            elif self._is_phone(device_id):
+                # Another phone, maybe of the same user: it got the push, too.
+                return None
         return next((phone for phone in allowed if user_id in phone.user_ids), None)
+
+    def _is_phone(self, device_id: object) -> bool:
+        """Return whether Home Assistant knows a phone by this ID."""
+        return any(
+            entry.data.get(ATTR_DEVICE_ID) == device_id
+            for entry in self.hass.config_entries.async_entries(MOBILE_APP)
+        ) or (isinstance(device_id, str) and dr.async_get(self.hass).async_get(device_id) is not None)
 
     @callback
     def _on_action(self, event: Event) -> None:
@@ -726,6 +749,7 @@ class Pusher:
         device_id = event.data.get(ATTR_DEVICE_ID)
         if not isinstance(value, str) or not isinstance(device_id, str):
             return
-        key = (value.removeprefix(TAG_PREFIX), device_id)
-        if (cancel := self._receipts.pop(key, None)) is not None:
-            cancel()
+        incident_id = value.removeprefix(TAG_PREFIX)
+        for key in [key for key in self._receipts if key[0] == incident_id]:
+            if any(phone.is_called(device_id) for phone in phones(self.hass, [key[1]])):
+                self._receipts.pop(key)()

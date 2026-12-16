@@ -184,6 +184,12 @@ class Page {
     await this.settle();
   }
   go(tab) { return this.press(`tab:${tab}`); }
+  /** Whether something can be seen: between the tabs and the bar, which stay where they are. */
+  inView(node) {
+    const { top, bottom } = node.getBoundingClientRect();
+    const bar = this.root.querySelector(".bar:not(.empty)");
+    return top >= this.root.querySelector("nav").getBoundingClientRect().bottom && bottom <= (bar ? bar.getBoundingClientRect().top : innerHeight);
+  }
   async save() {
     await this.press("save");
     return this.server.saved.at(-1);
@@ -450,7 +456,8 @@ const TESTS = {
     check("goes there", page.at("tab:more").getAttribute("aria-selected") === "true");
     const field = page.root.querySelector('[data-setting="fault_delay"]');
     check("says the limits", field.textContent.includes("Enter a number from 1 to 60."), field.textContent);
-    check("for screen readers, too", page.at("number:fault_delay").getAttribute("aria-invalid") === "true" && page.root.activeElement?.classList.contains("message"));
+    const input = page.at("number:fault_delay");
+    check("for screen readers, too", input.getAttribute("aria-invalid") === "true" && page.root.activeElement === input && page.root.getElementById(input.getAttribute("aria-describedby")).textContent.includes("from 1 to 60"));
     check("the change is still there", page.at("number:fault_delay").value === "500" && page.bar.includes("Not saved."));
     await page.type("number:fault_delay", "50");
     await page.go("more");
@@ -788,13 +795,52 @@ const TESTS = {
     await page.press(`${card}/save`);
     for (const text of ["This name is already used.", "Enter a number from 0 to 600.", "Already in another partition: Gate.", "Doors and windows: This cannot be saved.", "Only phones that get an alarm can acknowledge it.", "Another partition already uses it."])
       check(`says: ${text}`, page.text.includes(text), [...page.root.querySelectorAll(".error")].map((n) => n.textContent));
-    is("read out", page.root.activeElement?.textContent, "Not saved.");
+    is("goes to the first one", page.root.activeElement?.dataset.focus, `${card}/name`);
+    check("where it can be seen", page.inView(page.at(`${card}/name`)), page.at(`${card}/name`).getBoundingClientRect());
+    const described = page.root.getElementById(page.at(`${card}/name`).getAttribute("aria-describedby"));
+    is("read out with it", described?.textContent, "This name is already used.");
     check("marks the tab", page.at("tab:people").classList.contains("wrong"));
     is("still there", page.at(`${card}/name`).value, "x");
     await page.type(`${card}/name`, "y");
     page.server.errors = null;
     await page.press(`${card}/save`);
     check("gone with the next one", !page.root.querySelector(".error") && !page.at("tab:people").classList.contains("wrong"));
+    page.close();
+  },
+
+  async "what is wrong is in view, wherever it is"() {
+    const page = await Page.open();
+    const card = "partition:garage_key";
+    await page.go("people");
+    await page.press(card, `${card}/sensor:${ID.gate}`);
+    const save = async (setting, error, step = "sensors") => {
+      page.server.errors = [{ step, setting, error, placeholders: { taken: "Gate" } }];
+      await page.type(`${card}/mqtt_name`, `${setting}-${error}`);
+      window.scrollTo(0, 1e6);
+      await page.press(`${card}/save`);
+      return page.root.activeElement;
+    };
+    is("a delay", (await save("away_entry_delay", "invalid_value", "delays"))?.dataset.focus, `${card}/number:away_entry_delay`);
+    const alert = await save(null, "sensor_elsewhere");
+    check("something without a field", alert?.textContent.includes("Already in another partition: Gate.") && page.inView(alert), alert?.outerHTML.slice(0, 200));
+    is("a field without an input: what can be pressed", (await save("intrusion_recipients", "invalid_value", "push"))?.closest("[data-setting]")?.dataset.setting, `${card}/intrusion_recipients`);
+    is("nothing to go to: the message", (await save("unknown", "unknown_setting", ""))?.textContent, "Not saved.");
+    await page.press(`${card}/discard`);
+    page.server.errors = null;
+    // The same for the house, on its own tab and not at the card.
+    page.server.errors = [{ step: "sensors", setting: "name", error: "name_taken", placeholders: {} }];
+    await page.type(`${card}/name`, "x");
+    await page.press(`${card}/save`);
+    await page.go("more");
+    await page.type("number:fault_delay", "500");
+    page.server.errors = [{ step: "alarms", setting: "fault_delay", error: "invalid_value", placeholders: {} }];
+    await page.go("people");
+    await page.press("save");
+    is("the house", page.root.activeElement?.dataset.focus, "number:fault_delay");
+    page.server.errors = [{ step: "", setting: null, error: "unknown", placeholders: {} }];
+    await page.go("people");
+    await page.press("save");
+    is("not what is wrong at a card", page.root.activeElement?.textContent, "Not saved.");
     page.close();
   },
 
@@ -810,6 +856,7 @@ const TESTS = {
     is("nothing stored", page.server.saved, []);
     const form = page.root.querySelector(".item").textContent;
     check("says so", form.includes("Somebody else has saved in the meantime") && form.includes("Theirs") && form.includes("Mine"), form);
+    check("goes to what both changed", page.root.activeElement?.getAttribute("role") === "region" && page.inView(page.root.activeElement), page.root.activeElement?.outerHTML.slice(0, 200));
     is("theirs where I did nothing", page.at(`${card}/number:home_exit_delay`).value, "3");
     await page.press(`${card}/theirs:name`);
     await page.press(`${card}/save`);
@@ -857,6 +904,7 @@ const TESTS = {
     const page = await Page.open();
     const card = "user:anna";
     const code = () => page.at(`${card}/code`);
+    const button = () => [...page.at(`${card}/show`).children].filter((label) => getComputedStyle(label).visibility === "visible").map((label) => label.textContent).join();
     await page.go("people");
     await page.press(card);
     is("hidden, and not filled in", [code().type, code().value, code().autocomplete], ["password", "", "new-password"]);
@@ -865,9 +913,17 @@ const TESTS = {
     check("empty keeps it", page.text.includes("Empty keeps the code there is. A new one has at least 4 characters."));
     await page.type(`${card}/code`, "975310");
     check("a change", page.root.querySelector(".foot").textContent.includes("1 change"));
-    is("shown for a moment", (await page.press(`${card}/show`), [code().type, page.at(`${card}/show`).textContent]), ["text", "Hide"]);
-    await new Promise((resolve) => setTimeout(resolve, 5100));
-    is("then hidden again", [code().type, page.at(`${card}/show`).textContent, code().value], ["password", "Show", "975310"]);
+    const places = () => [`${card}/code`, `${card}/show`, `${card}/save`].map((name) => Object.values(page.at(name).getBoundingClientRect().toJSON()));
+    is("one line", page.at(`${card}/show`).offsetHeight, page.at(`${card}/delete`).offsetHeight);
+    for (const width of ["", "300px"]) {
+      page.node.style.width = width;
+      const before = places();
+      is("shown for a moment", (await page.press(`${card}/show`), [code().type, button()]), ["text", "Hide"]);
+      is(`nothing moves (${width || "wide"})`, places(), before);
+      await new Promise((resolve) => setTimeout(resolve, 5100));
+      is("then hidden again", [code().type, button(), code().value], ["password", "Show", "975310"]);
+    }
+    page.node.style.width = "";
     await page.press(`${card}/show`, `${card}/show`);
     is("or at once", code().type, "password");
     // Each field on its own.

@@ -58,6 +58,7 @@ VERSIONS = {
     "1": "4d4ffe9749e43169b574b90176ca8f56888a5eeefc8e58096268ea83b7d5d3f5",
     "2": "c427d5947923d1d87b31ca7aeb937d5f66890793dfcd69d4a04374e83f51b5cc",
     "3": "74908ec8b493d65e165b5c2fbc0d9840dd95b22df2cc96b50a0375b21dd91e3b",
+    "4": "e406e43f8bd12f043de60c72a248b429bb326a2a9be1d6e3762d1ad47e54730c",
 }
 TEST_PAGE = Path(__file__).parent / "page" / "page.test.html"
 SCRIPT = PAGE_FILE.read_text("utf-8")

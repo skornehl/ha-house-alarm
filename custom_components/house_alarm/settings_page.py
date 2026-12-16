@@ -98,7 +98,7 @@ ERR_CHANGED = "changed"
 
 # Change it with every change of the page, see CARD_VERSION in frontend.py. A test
 # compares it with the file.
-PAGE_VERSION = "3"
+PAGE_VERSION = "4"
 PAGE_URL = f"/{DOMAIN}_static/house-alarm-settings.js"
 PAGE_FILE = Path(__file__).parent / "www" / "house-alarm-settings.js"
 # Not "house-alarm": that may well be a dashboard of the user.

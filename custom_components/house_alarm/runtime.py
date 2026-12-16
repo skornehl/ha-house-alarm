@@ -161,6 +161,8 @@ class HouseAlarm:
         }
         self.house = House(*self._configs())
         self._store = _store(hass, entry.entry_id)
+        # About to be loaded again with other settings.
+        self.replaced = False
         # Unloaded: what ends later, like the check of a code, changes nothing.
         self._closed = False
         # Last entity ID and name seen per stored reference, to name missing ones.

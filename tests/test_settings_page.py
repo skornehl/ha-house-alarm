@@ -225,9 +225,9 @@ async def test_what_the_page_gets(
         }
     ]
     (garage,), (anna,) = seen["partitions"], seen["users"]
-    assert garage.items() >= {"id": GARAGE, "name": "Garage", "armed_by": "hand", "sensors": 1}.items()
+    assert (garage["id"], garage["settings"]["name"]) == (GARAGE, "Garage")
     shown = {"name": "Anna", "enabled": True, "rights": ["disarm"], "partitions": [GARAGE]}
-    assert anna == {"id": "anna", "revision": anna["revision"], "settings": shown, **shown}
+    assert anna == {"id": "anna", "revision": anna["revision"], "settings": shown}
     assert seen["title"] == "House Alarm"
     assert seen["texts"]["water_title"] == "🌊 Water detected: {room}"
     assert seen["controls"] == {

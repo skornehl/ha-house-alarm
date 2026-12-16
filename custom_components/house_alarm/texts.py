@@ -16,7 +16,7 @@ read every file.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 import json
 import logging
 from pathlib import Path
@@ -35,6 +35,12 @@ TRANSLATIONS = Path(__file__).parent / "translations"
 SECTION = "common"
 CARD = "card_"
 PAGE = "page_"
+# The forms of the page besides the one of the house: the sub-entry and its steps.
+PAGE_FORMS: Mapping[str, tuple[str, tuple[str, ...]]] = {
+    "partition": ("partition", ()),
+    "user": ("user", ("reconfigure",)),
+    "new_user": ("user", ("user",)),
+}
 
 # Pushes follow the language of Home Assistant: its texts, always complete.
 _CURRENT: HassKey[Mapping[str, str]] = HassKey(f"{DOMAIN}_texts")
@@ -152,20 +158,22 @@ def read_texts(language: str) -> dict[str, str]:
     return texts
 
 
-def read_page_texts(language: str) -> dict[str, dict[str, str]]:
+def read_page_texts(language: str) -> dict[str, dict[str, Any]]:
     """Return the texts of the settings page.
 
     What a setting is called, what it does and what can be wrong with it is the
-    same as in the dialog. Reads files, and never raises either.
+    same as in the dialog. Those of partitions and users are on their own: some
+    settings have the name of one of the house, but another text. Reads files,
+    and never raises either.
     """
-    texts: dict[str, dict[str, str]] = {"label": {}, "help": {}, "error": {}, "kind": {}}
+    texts: dict[str, dict[str, Any]] = {"label": {}, "help": {}, "error": {}, "kind": {}}
+    texts |= {name: {"label": {}, "help": {}, "error": {}} for name in PAGE_FORMS}
     for path in _files(language):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            for step in data["options"]["step"].values():
-                texts["label"] |= step.get("data", {})
-                texts["help"] |= step.get("data_description", {})
-            texts["error"] |= data["options"]["error"]
+            _add_form(texts, data["options"])
+            for name, (kind, steps) in PAGE_FORMS.items():
+                _add_form(texts[name], data["config_subentries"][kind], steps)
             texts["kind"] |= data["selector"]["alarm_kind"]["options"]
         except Exception as err:
             _LOGGER.error("Cannot use %s for the settings page: %r", path.name, err)
@@ -176,6 +184,17 @@ def read_page_texts(language: str) -> dict[str, dict[str, str]]:
             {key.removeprefix(prefix): text for key, text in known.items() if key.startswith(prefix)}
         )
     return texts
+
+
+def _add_form(
+    texts: dict[str, Any], dialog: Mapping[str, Any], steps: Collection[str] = ()
+) -> None:
+    """Add what a dialog says about its fields, in some steps or in all of them."""
+    for name, step in dialog["step"].items():
+        if not steps or name in steps:
+            texts["label"] |= step.get("data", {})
+            texts["help"] |= step.get("data_description", {})
+    texts["error"] |= dialog["error"]
 
 
 def _read_file(path: Path, english: Mapping[str, str]) -> dict[str, str]:

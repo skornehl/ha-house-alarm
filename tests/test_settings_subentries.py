@@ -25,6 +25,8 @@ from custom_components.house_alarm.const import (
     SUBENTRY_USER,
 )
 from custom_components.house_alarm.engine import Mode, Status
+from custom_components.house_alarm.helpers import house_name
+from custom_components.house_alarm.runtime import HouseAlarm
 from custom_components.house_alarm.settings_page import SaveUserView
 from custom_components.house_alarm.users import users
 from homeassistant.config_entries import ConfigEntryState
@@ -39,6 +41,9 @@ from .conftest import (
     GATE,
     LOCK,
     SALT,
+    WATER,
+    WINDOW_A,
+    WINDOW_B,
     Page,
     TestPhone,
     arm_away,
@@ -92,11 +97,11 @@ class Writer(Page):
     http: Any
 
     async def partition(
-        self, changes: Mapping[str, Any], key: str | None = None
+        self, changes: Mapping[str, Any], key: str | None = None, **more: Any
     ) -> dict[str, Any]:
         """Add a partition, or change one as it was read last."""
         known = {"partition": key, "revision": self.item("partition", key)["revision"]} if key else {}
-        answer = await self.ask("save_partition", changes=dict(changes), **known)
+        answer = await self.ask("save_partition", changes=dict(changes), **known, **more)
         assert answer["success"], answer
         return self._seen(answer["result"])
 
@@ -319,6 +324,49 @@ async def test_what_a_new_partition_must_not_be(
         assert result["errors"][0]["placeholders"]["taken"]
 
 
+async def _in_german(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    """Show the house as "Alarmanlage"."""
+    hass.config.language = "de"
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert house_name(hass, entry) == "Alarmanlage"
+
+
+@pytest.mark.parametrize("name", ["alarmanlage", "HOUSE ALARM"])
+async def test_no_partition_has_the_name_of_the_house(
+    hass: HomeAssistant, entry: MockConfigEntry, writer: Writer, name: str
+) -> None:
+    """Neither the one it is stored with, nor the one it is shown with."""
+    await _in_german(hass, entry)
+    before = stored(entry)
+    new = {CONF_NAME: name, "perimeter_sensors": [SHED]}
+    assert errors(await writer.partition(new)) == {CONF_NAME: "name_taken"}
+    assert errors(await writer.partition({CONF_NAME: name}, GARAGE)) == {CONF_NAME: "name_taken"}
+    # In the dialog, too.
+    flows = hass.config_entries.subentries
+    form = await flows.async_init((entry.entry_id, SUBENTRY_PARTITION), context={"source": "user"})
+    result = await flows.async_configure(form["flow_id"], {**new, "armed_by": "main"})
+    assert result["errors"] == {CONF_NAME: "name_taken"}
+    assert stored(entry) == before
+
+
+async def test_an_old_name_is_not_in_the_way(
+    hass: HomeAssistant, entry: MockConfigEntry, writer: Writer
+) -> None:
+    """Version 1.0 took it. Its sensors can still be changed, here and in the dialog."""
+    await _in_german(hass, entry)
+    hass.config_entries.async_update_subentry(entry, entry.subentries[CELLAR], title="Alarmanlage")
+    await hass.async_block_till_done()
+    await writer.open()
+    sensors = {"perimeter_sensors": [CELLAR_WINDOW, SHED]}
+    assert (await writer.partition(sensors, CELLAR))["saved"] is True
+    await hass.async_block_till_done()
+    await in_dialog(
+        hass, entry, SUBENTRY_PARTITION, CELLAR, "sensors", {"perimeter_sensors": [CELLAR_WINDOW]}
+    )
+    assert entry.subentries[CELLAR].data["perimeter_sensors"] == [CELLAR_WINDOW]
+
+
 DIALOG = {
     "name": ("sensors", {CONF_NAME: "Workshop"}, None),
     "armed_by": ("sensors", {"armed_by": "hand"}, None),
@@ -413,6 +461,185 @@ async def test_change_a_partition_while_its_alarm_runs(
     assert list(entry.runtime_data.house.incidents) == [incident]
     assert entry.runtime_data.house.partitions[GARAGE].status is Status.TRIGGERED
     assert entry.runtime_data.engine.status is Status.ARMED_AWAY
+
+
+# A sensor moves from one partition to another
+
+
+async def test_a_new_partition_takes_a_window_of_the_house(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    entry: MockConfigEntry,
+    writer: Writer,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """In one step, so it is watched all the time. What was set for it stays behind."""
+    window, other = house[WINDOW_B], WINDOW_A
+    settings = {
+        "sensor_modes": {window: ["away"], other: ["away"]},
+        "outage_alarm_sensors": [window, other],
+        "confirm_groups": [{"sensors": [window, other], "count": 2, "window": 60}],
+    }
+    answer = await writer.ask("save", revision=writer.seen["revision"], changes=settings)
+    assert answer["result"]["saved"]
+    await hass.async_block_till_done()
+    await set_state(hass, WINDOW_B, "on")
+    await arm_away(hass, freezer)
+    # The page picks by entity ID; the house has the ID of the registry.
+    new = {CONF_NAME: "Test Shed", "perimeter_sensors": [WINDOW_B], "armed_by": "main"}
+    assert errors(await writer.partition(new)) == {None: "sensor_elsewhere"}
+    result = await writer.partition(new, take={WINDOW_B: "main"})
+    assert result["saved"] is True
+    await hass.async_block_till_done()
+    assert entry.subentries[result["id"]].data["perimeter_sensors"] == [window]
+    assert entry.options["perimeter_sensors"] == [other]
+    assert entry.options["sensor_modes"] == {other: ["away"]}
+    assert entry.options["outage_alarm_sensors"] == [other]
+    assert entry.options["confirm_groups"] == []
+    assert entry.runtime_data.house.incidents == {}
+    assert entry.runtime_data.engine.status is Status.ARMED_AWAY
+    await later(hass, freezer, 31)
+    await set_state(hass, WINDOW_B, "off")
+    await set_state(hass, WINDOW_B, "on")
+    partitions = entry.runtime_data.house.partitions
+    assert partitions[result["id"]].status is Status.TRIGGERED
+    assert entry.runtime_data.engine.status is Status.ARMED_AWAY
+
+
+@pytest.mark.parametrize("armed_by", ["main", "hand"])
+async def test_one_push_about_an_open_window_that_moves_while_armed(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    entry: MockConfigEntry,
+    writer: Writer,
+    freezer: FrozenDateTimeFactory,
+    armed_by: str,
+) -> None:
+    """As in two steps of the dialog: nothing is said twice, and everything stays armed."""
+    changes = {"intrusion_recipients": [phones["a"].device_id]}
+    answer = await writer.ask("save", revision=writer.seen["revision"], changes=changes)
+    writer.seen = answer["result"]
+    await writer.partition({"armed_by": armed_by}, GARAGE)
+    await hass.async_block_till_done()
+    await set_state(hass, WINDOW_B, "on")
+    if armed_by == "hand":
+        entry.runtime_data.arm(Mode.AWAY, GARAGE)
+    await arm_away(hass, freezer)
+    phones["a"].calls.clear()
+    starts = []
+    with patch(
+        "custom_components.house_alarm.HouseAlarm",
+        side_effect=lambda *args: starts.append(1) or HouseAlarm(*args),
+    ):
+        sensors = [house[GATE], GONE, WINDOW_B]
+        result = await writer.partition({"perimeter_sensors": sensors}, GARAGE, take={WINDOW_B: "main"})
+        await hass.async_block_till_done()
+    assert result["saved"] is True
+    assert [call.data["message"] for call in phones["a"].calls] == [
+        "Test Garage: Left out until closed: Kitchen window."
+    ]
+    partitions = entry.runtime_data.house.partitions
+    assert {partitions[key].status for key in (CELLAR, GARAGE)} == {Status.ARMED_AWAY}
+    assert entry.runtime_data.engine.status is Status.ARMED_AWAY
+    assert entry.runtime_data.house.incidents == {}
+    assert len(starts) == 1
+
+
+async def test_from_one_partition_to_another_and_back_to_the_house(
+    hass: HomeAssistant, house: dict[str, str], entry: MockConfigEntry, writer: Writer
+) -> None:
+    gate = house[GATE]
+    await writer.partition({"perimeter_sensors": [gate, SHED, GONE]}, GARAGE)
+    sensors = [CELLAR_WINDOW, gate]
+    result = await writer.partition({"perimeter_sensors": sensors}, CELLAR, take={gate: GARAGE})
+    assert result["saved"] is True
+    assert entry.subentries[CELLAR].data["perimeter_sensors"] == sensors
+    # The one that is missing in Home Assistant stays.
+    assert entry.subentries[GARAGE].data["perimeter_sensors"] == [SHED, GONE]
+    await hass.async_block_till_done()
+    changes = {"entry_sensors": [*entry.options["entry_sensors"], gate]}
+    answer = await writer.ask(
+        "save", revision=result["revision"], changes=changes, take={gate: CELLAR}
+    )
+    assert answer["result"]["saved"] is True
+    assert entry.options["entry_sensors"] == changes["entry_sensors"]
+    assert entry.subentries[CELLAR].data["perimeter_sensors"] == [CELLAR_WINDOW]
+
+
+@pytest.mark.parametrize(
+    ("sensor", "owner", "expected"),
+    [
+        # Nobody may take the last one: a partition without sensors watches nothing.
+        (CELLAR_WINDOW, CELLAR, "last_sensor"),
+        # It is not there (any more), or that is no partition.
+        (WINDOW_B, CELLAR, "sensor_elsewhere"),
+        (WINDOW_B, GARAGE, "sensor_elsewhere"),
+        (WINDOW_B, "anna", "sensor_elsewhere"),
+        (WINDOW_B, "gone", "sensor_elsewhere"),
+        # Water and smoke are for the house only.
+        (WATER, "main", "sensor_elsewhere"),
+    ],
+)
+async def test_what_does_not_move(
+    entry: MockConfigEntry, writer: Writer, sensor: str, owner: str, expected: str
+) -> None:
+    before = stored(entry)
+    new = {CONF_NAME: "Test Shed", "perimeter_sensors": [SHED, sensor]}
+    result = await writer.partition(new, take={sensor: owner})
+    assert errors(result) == {None: expected}
+    if expected == "last_sensor":
+        assert result["errors"][0]["placeholders"] == {"partition": "Test Cellar"}
+    assert stored(entry) == before
+
+
+async def test_every_sensor_moves_from_where_it_was_seen(
+    house: dict[str, str], entry: MockConfigEntry, writer: Writer
+) -> None:
+    before = stored(entry)
+    new = {CONF_NAME: "Test Shed", "perimeter_sensors": [WINDOW_A, WINDOW_B]}
+    result = await writer.partition(new, take={WINDOW_A: "main", WINDOW_B: GARAGE})
+    assert errors(result) == {None: "sensor_elsewhere"}
+    assert "Kitchen window" in result["errors"][0]["placeholders"]["taken"]
+    assert stored(entry) == before
+
+
+async def test_a_sensor_that_is_stored_by_its_old_name_moves_too(
+    hass: HomeAssistant, house: dict[str, str], entry: MockConfigEntry, writer: Writer
+) -> None:
+    """It had no registry ID when it was picked."""
+    old = {**entry.options, "perimeter_sensors": [WINDOW_A, WINDOW_B]}
+    hass.config_entries.async_update_entry(entry, options=old)
+    await hass.async_block_till_done()
+    new = {CONF_NAME: "Test Shed", "perimeter_sensors": [WINDOW_B]}
+    result = await writer.partition(new, take={WINDOW_B: "main"})
+    assert entry.subentries[result["id"]].data["perimeter_sensors"] == [house[WINDOW_B]]
+    assert entry.options["perimeter_sensors"] == [WINDOW_A]
+
+
+async def test_the_house_does_not_take_the_last_sensor_either(
+    entry: MockConfigEntry, writer: Writer
+) -> None:
+    before = stored(entry)
+    answer = await writer.ask(
+        "save",
+        revision=writer.seen["revision"],
+        changes={"entry_sensors": [*entry.options["entry_sensors"], CELLAR_WINDOW]},
+        take={CELLAR_WINDOW: CELLAR},
+    )
+    assert errors(answer["result"]) == {None: "last_sensor"}
+    assert stored(entry) == before
+
+
+async def test_only_what_is_picked_is_taken(
+    house: dict[str, str], entry: MockConfigEntry, writer: Writer
+) -> None:
+    before = entry.options["perimeter_sensors"]
+    take = {WINDOW_B: "main", SHED: GARAGE, house[GATE]: GARAGE}
+    sensors = [house[GATE], GONE, SHED]
+    assert (await writer.partition({"perimeter_sensors": sensors}, GARAGE, take=take))["saved"]
+    assert entry.options["perimeter_sensors"] == before
+    assert entry.subentries[GARAGE].data["perimeter_sensors"] == sensors
 
 
 # Somebody else was faster
@@ -752,3 +979,16 @@ async def test_one_change_right_after_the_other(
         await hass.async_block_till_done()
     partition = entry.runtime_data.house.partitions[GARAGE]
     assert partition.config.mode_settings(Mode.AWAY).exit_delay == timedelta(seconds=50)
+
+
+async def test_changed_and_removed_at_once(
+    hass: HomeAssistant, entry: MockConfigEntry, writer: Writer, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Nothing starts House Alarm again that is being removed."""
+    changed = {**entry.options, "fault_delay": 9}
+    hass.config_entries.async_update_entry(entry, options=changed)
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.config_entries.async_entries(DOMAIN) == []
+    assert entry.state is ConfigEntryState.NOT_LOADED
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]

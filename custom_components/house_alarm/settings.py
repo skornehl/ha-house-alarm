@@ -90,6 +90,7 @@ from .const import (
     SCRIPTS,
     SIRENS,
     SIREN_DURATIONS,
+    SUBENTRY_PARTITION,
     TEXT_KEYS,
 )
 from .engine import MAIN, ROLE_KIND, ROLE_MODES, EndPolicy, Kind, Mode, Role
@@ -392,10 +393,20 @@ def _picked_sensors(hass: HomeAssistant, options: Mapping[str, Any]) -> list[str
 
 
 def sensors_elsewhere(
-    hass: HomeAssistant, entry: ConfigEntry, partition: str | None
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    partition: str | None,
+    moved: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> set[str]:
-    """Return the sensors in all other partitions (None: one that is not stored yet)."""
-    settings = {MAIN: entry.options, **{key: s.data for key, s in entry.subentries.items()}}
+    """Return the sensors in all other partitions (None: one that is not stored yet).
+
+    ``moved`` has the settings of those that are about to give up sensors.
+    """
+    settings = {
+        MAIN: entry.options,
+        **{key: s.data for key, s in entry.subentries.items()},
+        **(moved or {}),
+    }
     return {
         stored
         for key, options in settings.items()
@@ -702,15 +713,69 @@ def failed_checks(
     ]
 
 
+# The settings of the partitions that give up sensors, by partition.
+type Moved = dict[str, dict[str, Any]]
+
+
+def give_up(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    partition: str | None,
+    options: Mapping[str, Any],
+    take: Mapping[str, str],
+) -> tuple[Moved, list[SettingsError]]:
+    """Take sensors out of other partitions that are picked in this one now.
+
+    ``take`` says where each of them is, as the page has seen it. Only doors,
+    windows and motion sensors can move. Whatever does not fit stays where it is,
+    and the check of the sensors says so.
+    """
+    registry = er.async_get(hass)
+    picked = set(_picked_sensors(hass, options))
+    partitions = {
+        key: subentry
+        for key, subentry in entry.subentries.items()
+        if subentry.subentry_type == SUBENTRY_PARTITION
+    }
+    moved: Moved = {}
+    errors = []
+    for owner in sorted(set(take.values()) - {partition}):
+        if owner != MAIN and owner not in partitions:
+            continue
+        before = entry.options if owner == MAIN else partitions[owner].data
+        leaving = picked & {
+            stored_id(registry, stored) for stored, where in take.items() if where == owner
+        }
+        going = {s for s in intrusion_sensors(before) if stored_id(registry, s) in leaving}
+        if not going:
+            continue
+        after = dict(before)
+        for role, key in ROLE_OPTIONS.items():
+            if ROLE_KIND[role] is Kind.INTRUSION and key in after:
+                after[key] = [stored for stored in after[key] if stored not in going]
+        if owner != MAIN and not intrusion_sensors(after):
+            names = {"partition": partitions[owner].title}
+            errors.append(SettingsError("sensors", None, "last_sensor", names))
+        moved[owner] = without_removed_sensors(after)
+    return moved, errors
+
+
 def with_changes(
-    hass: HomeAssistant, entry: ConfigEntry, changes: Mapping[str, Any]
-) -> tuple[dict[str, Any], list[SettingsError]]:
-    """Return the options of the house with some settings changed, or what is wrong."""
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    changes: Mapping[str, Any],
+    take: Mapping[str, str] | None = None,
+) -> tuple[dict[str, Any], Moved, list[SettingsError]]:
+    """Return the options of the house with some settings changed, or what is wrong.
+
+    And what the partitions have left that give up a sensor for it.
+    """
     changed = changed_options(hass, entry.options, changes, page_settings())
     options = changed.options
     if not changed.steps:
-        return options, changed.errors
-    elsewhere = sensors_elsewhere(hass, entry, MAIN)
+        return options, {}, changed.errors
+    moved, last = give_up(hass, entry, MAIN, options, take or {})
+    elsewhere = sensors_elsewhere(hass, entry, MAIN, moved)
     errors = failed_checks(
         {
             "general": lambda: check_general(options),
@@ -724,7 +789,7 @@ def with_changes(
         changed.steps,
         lambda: taken_names(hass, options, elsewhere),
     )
-    return without_removed_sensors(options), [*changed.errors, *errors]
+    return without_removed_sensors(options), moved, [*changed.errors, *last, *errors]
 
 
 def _wrong_sensors(

@@ -28,8 +28,9 @@ rules:
       The options and the sub-entries of partitions and users included. Every
       field has a description, checked by a test. The push texts share the one
       of their step: the same placeholders and the same meaning of an empty
-      field for all of them. The settings page stores the same options by the
-      same rules; a test sends every kind of change through both.
+      field for all of them. The settings page stores the same options,
+      partitions and users by the same rules; tests send every kind of change
+      through both.
   config-flow-test-coverage:
     status: done
     comment: >-

@@ -57,6 +57,7 @@ from .test_config_flow import suggested
 VERSIONS = {
     "1": "4d4ffe9749e43169b574b90176ca8f56888a5eeefc8e58096268ea83b7d5d3f5",
     "2": "c427d5947923d1d87b31ca7aeb937d5f66890793dfcd69d4a04374e83f51b5cc",
+    "3": "74908ec8b493d65e165b5c2fbc0d9840dd95b22df2cc96b50a0375b21dd91e3b",
 }
 TEST_PAGE = Path(__file__).parent / "page" / "page.test.html"
 SCRIPT = PAGE_FILE.read_text("utf-8")
@@ -221,6 +222,7 @@ def test_every_text_of_the_page_is_used() -> None:
     assert tabs is not None
     named |= {f"tab_{tab}" for tab in json.loads(tabs[1])}
     named |= {f"right_{right}" for right in ("arm", "disarm", "acknowledge")}
+    named |= {f"{kind}_{what}" for kind in ("partition", "user") for what in ("add", "new", "delete")}
     named |= {f"{key}_one" for key in named}
     assert keys <= named, sorted(keys - named)
 
@@ -236,6 +238,11 @@ def test_texts_in_the_language_of_the_user() -> None:
     assert english["text"]["tab_sensors"] == "Sensors"
     # What the page says itself comes before a text of the card with the same name.
     assert english["text"]["missing"] == "missing in Home Assistant"
+    # Some settings of a partition or a user have another text than in the house or in a new one.
+    assert german["user"]["label"]["code"] == "Neuer Code"
+    assert german["new_user"]["label"]["code"] == "Code"
+    assert german["partition"]["help"]["name"].startswith("So heißen sein Gerät und sein Panel")
+    assert german["user"]["error"]["code_taken"].startswith("Diesen Code gibt es schon")
     for part, texts in english.items():
         assert texts.keys() == german[part].keys()
 
@@ -291,6 +298,12 @@ async def _data(
         "tones": TONES,
         "ids": {
             "window": WINDOW_A,
+            "window_b": house[WINDOW_B],
+            "window_b_entity": WINDOW_B,
+            "water_entity": WATER,
+            "gate": house[GATE],
+            "gate_entity": GATE,
+            "plain": "binary_sensor.test_plain",
             "motion": MOTION,
             "door": house[DOOR],
             "water": house[WATER],
@@ -318,5 +331,5 @@ async def test_the_page_in_a_browser(
         results = await hass.async_add_executor_job(run, file)
     failed = [f"{r['name']}: {r['detail'][:1500]}" for r in results if not r["ok"]]
     assert not failed, "\n\n".join(failed)
-    assert len(results) >= 130
+    assert len(results) >= 220
     assert DOMAIN in SCRIPT

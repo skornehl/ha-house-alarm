@@ -1,14 +1,18 @@
 /*
  * House Alarm settings: the page behind the integration, for administrators.
  *
- * It reads all settings at once and stores only what was changed, with one
- * button. What can be entered comes from House Alarm (the rules of its dialog),
- * the texts from translations/<language>.json.
+ * It reads all settings at once and stores only what was changed: those of the
+ * house with one button, every further partition and every user with their own.
+ * What can be entered comes from House Alarm (the rules of its dialogs), the
+ * texts from translations/<language>.json.
+ *
+ * A code is never read, only sent. What was typed in is forgotten as soon as its
+ * card is folded, the tab is left or it was stored.
  *
  * Every name that comes from Home Assistant is set as text, never as HTML.
  */
 (() => {
-  const PAGE_VERSION = "2";
+  const PAGE_VERSION = "3";
   const DOMAIN = "house_alarm";
   const INTEGRATION = `/config/integrations/integration/${DOMAIN}`;
   const MODES = ["home", "night", "away", "vacation"];
@@ -21,6 +25,12 @@
     perimeter_sensors: "role_perimeter",
     interior_sensors: "role_interior",
   };
+  // What a sensor that was searched for is probably for.
+  const SUGGESTED_ROLES = {
+    smoke: "smoke_sensors", moisture: "water_sensors", gas: "gas_sensors", carbon_monoxide: "carbon_monoxide_sensors", heat: "heat_sensors",
+    motion: "interior_sensors", occupancy: "interior_sensors", presence: "interior_sensors",
+  };
+  const RIGHTS = ["arm", "disarm", "acknowledge"];
   const HAZARD_ROLES = HAZARDS.map((kind) => `${kind}_sensors`);
   const ROLES = [...Object.keys(INTRUSION_ROLES), ...HAZARD_ROLES];
   const TABS = ["overview", "sensors", "alarms", "arming", "people", "more"];
@@ -36,6 +46,8 @@
   const SHOWN = 8;
   // Hits of a search.
   const HITS = 20;
+  // So long a code can be read after "Show".
+  const READABLE = 5000;
 
   // Changes that were not stored when the page was left. Home Assistant takes a
   // page away when nobody looks at it for a while.
@@ -80,6 +92,125 @@
     return result;
   }
 
+  /**
+   * The settings of the house, of a partition or of a user: what is stored, and
+   * what was changed on the page. Each of them is stored on its own.
+   */
+  class Form {
+    constructor(kind, id, stored) {
+      this.kind = kind;
+      // None for the house, nor for what does not exist yet.
+      this.id = id;
+      this.stored = stored;
+      this.draft = new Map();
+      // A new code. It is not in the draft, which is kept when the page is left.
+      this.code = "";
+      this.errors = [];
+      // Settings that somebody else changed as well.
+      this.clashes = [];
+      this.message = null;
+      this.saving = false;
+      // Whether it is asked if this is to be deleted.
+      this.asking = false;
+    }
+
+    get house() {
+      return this.kind === "house";
+    }
+
+    get isNew() {
+      return !this.house && this.id === null;
+    }
+
+    get changes() {
+      return this.draft.size + (this.code ? 1 : 0);
+    }
+
+    /** A name of something on the page: those of the house are as they are. */
+    at(name) {
+      return this.house ? name : `${this.kind}:${this.id ?? "new"}/${name}`;
+    }
+
+    /** The value of a setting as it is on the page now. */
+    get(key) {
+      return this.draft.has(key) ? this.draft.get(key) : this.stored.settings[key];
+    }
+
+    isList(key) {
+      return Array.isArray(this.stored.settings[key]) && key !== "confirm_groups";
+    }
+
+    set(key, value) {
+      const stored = this.stored.settings[key];
+      if (Array.isArray(value) && this.isList(key)) {
+        // Taken out and put back in is no change.
+        value = [...stored.filter((item) => value.includes(item)), ...value.filter((item) => !stored.includes(item))];
+      }
+      if (same(value, stored)) this.draft.delete(key);
+      else this.draft.set(key, value);
+      this.touched(key);
+    }
+
+    setCode(code) {
+      this.code = code;
+      this.touched("code");
+    }
+
+    /** What was wrong with it is not known any more. */
+    touched(key) {
+      this.errors = this.errors.filter((error) => error.setting !== key && error.setting !== null);
+      this.clashes = this.clashes.filter((other) => other !== key || this.draft.has(key));
+      this.message = null;
+    }
+
+    discard() {
+      this.draft.clear();
+      this.code = "";
+      this.errors = [];
+      this.clashes = [];
+      this.message = null;
+    }
+
+    /** Go on from what is stored now, and keep what was entered. */
+    rebase(stored) {
+      const clashes = new Set(this.clashes);
+      for (const [key, mine] of [...this.draft]) {
+        const before = this.stored.settings[key];
+        const theirs = stored.settings[key];
+        let value = mine;
+        if (!same(before, theirs)) {
+          // Both changed it. Lists go together, for the rest somebody has to look.
+          if (key === "sensor_modes") value = mergeModes(before, mine, theirs);
+          else if (this.isList(key)) value = mergeLists(before, mine, theirs);
+          if (!same(value, theirs)) clashes.add(key);
+        }
+        if (same(value, theirs)) this.draft.delete(key);
+        else this.draft.set(key, value);
+      }
+      this.stored = stored;
+      this._withoutGoneSensors();
+      this.clashes = [...clashes].filter((key) => this.draft.has(key));
+    }
+
+    /** A sensor can be in another partition now. What was changed for it here goes as well. */
+    _withoutGoneSensors() {
+      if (this.kind === "user") return;
+      const here = new Set(Object.keys(INTRUSION_ROLES).flatMap((role) => this.get(role)));
+      const only = (list) => list.filter((id) => here.has(id));
+      const rest = {
+        sensor_modes: (modes) => Object.fromEntries(only(Object.keys(modes)).map((id) => [id, modes[id]])),
+        outage_alarm_sensors: only,
+        confirm_groups: (groups) => groups.map((group) => ({ ...group, sensors: only(group.sensors) })).filter((group) => group.sensors.length),
+      };
+      for (const [key, left] of Object.entries(rest)) {
+        if (!this.draft.has(key)) continue;
+        const value = left(this.draft.get(key));
+        if (same(value, this.stored.settings[key])) this.draft.delete(key);
+        else this.draft.set(key, value);
+      }
+    }
+  }
+
   class HouseAlarmSettings extends HTMLElement {
     constructor() {
       super();
@@ -87,16 +218,18 @@
       this._tab = "overview";
       // Rows and cards that are unfolded, and texts that explain a setting.
       this._open = new Set();
-      this._draft = new Map();
+      this._house = new Form("house", null, null);
+      // Partitions and users that were unfolded, by the name of their card.
+      this._forms = new Map();
       // Entities that were picked here and that House Alarm has not named yet.
       this._picked = new Map();
-      this._errors = [];
-      // Settings that somebody else changed as well.
-      this._clashes = [];
-      this._message = null;
       this._warnBeforeLeaving = (event) => {
-        if (this._draft.size) event.preventDefault();
+        if (this._everyForm().some((form) => form.changes)) event.preventDefault();
       };
+    }
+
+    _everyForm() {
+      return [this._house, ...this._forms.values()];
     }
 
     connectedCallback() {
@@ -106,8 +239,9 @@
 
     disconnectedCallback() {
       window.removeEventListener("beforeunload", this._warnBeforeLeaving);
-      kept = this._draft.size
-        ? { data: this._data, draft: this._draft, picked: this._picked, tab: this._tab }
+      this._forgetCodes();
+      kept = this._everyForm().some((form) => form.changes)
+        ? { house: this._house, forms: this._forms, picked: this._picked, tab: this._tab, open: this._open }
         : null;
       this._data = null;
     }
@@ -139,14 +273,13 @@
         ]);
         this._texts = texts;
         if (left) {
-          this._data = left.data;
-          this._draft = left.draft;
+          this._house = left.house;
+          this._forms = left.forms;
           this._picked = left.picked;
           this._tab = left.tab;
-          this._rebase(data);
-        } else {
-          this._data = data;
+          this._open = left.open;
         }
+        this._accept(data);
       } catch (err) {
         // Maybe without any text: House Alarm did not answer.
         this._broken = err?.message || String(err);
@@ -154,99 +287,122 @@
       this._render();
     }
 
-    async _save() {
-      if (this._saving || !this._draft.size) return;
-      this._saving = true;
-      this._message = null;
-      this._renderBar();
+    /** Take over what is stored now, and keep what was entered. */
+    _accept(data) {
+      this._data = data;
+      this._house.rebase(data);
+      for (const [card, form] of this._forms) {
+        const stored = this._stored(form);
+        if (stored) form.rebase(stored);
+        else this._forms.delete(card);
+      }
+    }
+
+    /** What is stored of a partition or a user; a new one starts with the defaults. */
+    _stored({ kind, id }) {
+      if (id === null) return { settings: this._data[`new_${kind}`] };
+      return this._data[`${kind}s`].find((item) => item.id === id);
+    }
+
+    /** The form of a partition or a user, or of a new one. */
+    _form(kind, id) {
+      const card = `${kind}:${id ?? "new"}`;
+      if (!this._forms.has(card)) this._forms.set(card, new Form(kind, id, this._stored({ kind, id })));
+      return this._forms.get(card);
+    }
+
+    async _save(form = this._house) {
+      if (form.saving || !form.changes) return;
+      form.saving = true;
+      form.message = null;
+      this._renderBar(form);
       try {
-        const result = await this._hass.callWS({
-          type: `${DOMAIN}/settings/save`,
-          revision: this._data.revision,
-          changes: Object.fromEntries(this._draft),
-        });
+        const result = await this._send(form);
         if (result.saved) {
-          this._data = result;
-          this._draft.clear();
-          this._picked.clear();
-          this._errors = [];
-          this._clashes = [];
-          this._message = { text: this._t("saved") };
+          form.discard();
+          if (form.isNew) {
+            this._forget(form);
+            this._open.add(`${form.kind}:${result.id}`);
+          }
+          this._accept(result);
+          if (form.isNew) form = this._form(form.kind, result.id);
+          form.message = { text: this._t("saved") };
         } else {
-          this._errors = result.errors;
-          this._message = { text: this._t("not_saved"), bad: true };
-          this._show(result.errors[0]);
+          form.errors = result.errors;
+          form.message = { text: this._t("not_saved"), bad: true };
+          if (form.house) this._show(result.errors[0]);
         }
       } catch (err) {
-        const failed = (error) => {
-          this._message = { text: `${this._t("not_saved")} ${error?.message || error}`, bad: true };
-        };
+        await this._failed(form, err);
+      }
+      form.saving = false;
+      this._render();
+      this._bars.get(form)?.querySelector(".message.bad")?.focus();
+    }
+
+    /** Store the changes of a form. */
+    _send(form) {
+      const changes = Object.fromEntries(form.draft);
+      const { revision } = form.stored;
+      const known = form.isNew ? {} : { [form.kind]: form.id, revision };
+      if (form.kind === "user") {
+        // As the dialog does it: what is sent with callWS can end up in a log.
+        if (form.code) changes.code = form.code;
+        return this._hass.callApi("POST", `${DOMAIN}/settings/user`, { ...known, changes });
+      }
+      const take = this._taken(form);
+      const command = form.house ? { type: `${DOMAIN}/settings/save`, revision } : { type: `${DOMAIN}/settings/save_partition`, ...known };
+      return this._hass.callWS({ ...command, changes, ...(Object.keys(take).length ? { take } : {}) });
+    }
+
+    /** Nothing was stored. Maybe somebody else was faster: then go on from there. */
+    async _failed(form, err) {
+      const failed = (error) => {
+        form.message = { text: `${this._t("not_saved")} ${error?.message || error?.body?.message || error?.error || error}`, bad: true };
+      };
+      const code = err?.code || err?.body?.code;
+      if (code !== "changed" && code !== "not_found") return failed(err);
+      const name = form.house ? "" : form.stored.settings.name;
+      try {
         // Reading what is stored now can fail as well.
-        if (err?.code === "changed") await this._conflict().catch(failed);
-        else failed(err);
+        this._accept(await this._hass.callWS({ type: `${DOMAIN}/settings/get` }));
+      } catch (error) {
+        return failed(error);
       }
-      this._saving = false;
-      this._render();
-      this.shadowRoot.querySelector(".message.bad")?.focus();
-    }
-
-    /** Somebody else stored something: go on from there, and keep what was entered. */
-    async _conflict() {
-      const data = await this._hass.callWS({ type: `${DOMAIN}/settings/get` });
-      this._rebase(data);
-      this._message = { text: this._t(this._draft.size ? "conflict" : "conflict_same"), bad: true };
-    }
-
-    _rebase(data) {
-      const base = this._data.settings;
-      this._clashes = [];
-      for (const [key, mine] of [...this._draft]) {
-        const before = base[key];
-        const theirs = data.settings[key];
-        let value = mine;
-        if (!same(before, theirs)) {
-          // Both changed it. Lists go together, for the rest somebody has to look.
-          if (key === "sensor_modes") value = mergeModes(before, mine, theirs);
-          else if (this._isList(key)) value = mergeLists(before, mine, theirs);
-          if (!same(value, theirs)) this._clashes.push(key);
-        }
-        if (same(value, theirs)) this._draft.delete(key);
-        else this._draft.set(key, value);
+      form.errors = [];
+      if (!form.house && !form.isNew && !this._stored(form)) {
+        this._house.message = { text: this._t("gone", { name }), bad: true };
+      } else if (code === "changed") {
+        form.message = { text: this._t(form.changes ? "conflict" : "conflict_same"), bad: true };
+      } else {
+        failed(err);
       }
-      this._data = data;
-      this._errors = [];
     }
 
-    _isList(key) {
-      const value = this._data.settings[key];
-      return Array.isArray(value) && key !== "confirm_groups";
-    }
-
-    _discard() {
-      this._draft.clear();
-      this._picked.clear();
-      this._errors = [];
-      this._clashes = [];
-      this._message = null;
+    _discard(form = this._house) {
+      form.discard();
+      if (form.isNew) this._forget(form);
       this._render();
     }
 
-    /** The value of a setting as it is on the page now. */
+    /** Close the form of something new. */
+    _forget({ kind }) {
+      this._forms.delete(`${kind}:new`);
+      this._open.delete(`${kind}:new`);
+    }
+
+    /** A code stays only as long as somebody looks at its card. The same goes for a question. */
+    _forgetCodes() {
+      for (const form of this._forms.values()) Object.assign(form, { code: "", asking: false });
+    }
+
+    /** A setting of the house as it is on the page now. */
     _get(key) {
-      return this._draft.has(key) ? this._draft.get(key) : this._data.settings[key];
+      return this._house.get(key);
     }
 
     _set(key, value) {
-      const stored = this._data.settings[key];
-      if (Array.isArray(value) && this._isList(key)) {
-        // Taken out and put back in is no change.
-        value = [...stored.filter((item) => value.includes(item)), ...value.filter((item) => !stored.includes(item))];
-      }
-      if (same(value, stored)) this._draft.delete(key);
-      else this._draft.set(key, value);
-      this._errors = this._errors.filter((error) => error.setting !== key && error.setting !== null);
-      this._clashes = this._clashes.filter((other) => other !== key || this._draft.has(key));
-      this._message = null;
+      this._house.set(key, value);
     }
 
     /** Something that changes more than its own field. */
@@ -270,8 +426,13 @@
       return this._texts.kind[kind];
     }
 
-    _label(key) {
-      return { sensor_modes: this._t("modes"), confirm_groups: this._t("groups") }[key] || this._texts.label[key] || key;
+    /** What the dialog of the house, a partition or a user says about its settings. */
+    _textsOf(form) {
+      return form.house ? this._texts : this._texts[form.kind === "user" && form.isNew ? "new_user" : form.kind];
+    }
+
+    _label(key, form = this._house) {
+      return { sensor_modes: this._t("modes"), confirm_groups: this._t("groups") }[key] || this._textsOf(form).label[key] || key;
     }
 
     _duration(seconds) {
@@ -281,23 +442,31 @@
     }
 
     /** A value in words, to compare mine with the one of somebody else. */
-    _words(key, value) {
+    _words(key, value, form = this._house) {
       if (value === null || value === undefined || value === "") return this._t("nothing");
       if (typeof value === "boolean") return this._t(value ? "on" : "off");
       if (key === "confirm_groups") return this._n("groups_n", value.length);
+      if (key === "rights") return value.map((right) => this._t(`right_${right}`)).join(", ") || this._t("nothing");
+      if (key === "partitions") return this._where(value) || this._t("nothing");
+      if (key === "armed_by") return this._t(value === "hand" ? "by_hand" : "with_house");
       if (Array.isArray(value)) return value.map((item) => this._name(item)).join(", ") || this._t("nothing");
       if (key.endsWith("_end")) return this._t(value === "auto" ? "ends_auto_too" : "ends_button_only");
-      const number = this._data.fields[key]?.number;
+      const number = this._fields(form)[key]?.number;
       if (number) return `${value} ${number.unit_of_measurement || ""}`.trim();
       return typeof value === "string" ? this._name(value) : this._t("changed");
     }
 
-    _errorText(error) {
-      const number = this._data.fields[error.setting]?.number;
+    /** What can be entered where. */
+    _fields(form) {
+      return this._data[{ house: "fields", partition: "partition_fields", user: "user_fields" }[form.kind]];
+    }
+
+    _errorText(error, form = this._house) {
+      const number = this._fields(form)[error.setting]?.number;
       if (error.error === "invalid_value" && number) {
         return this._t("error_range", { min: number.min, max: number.max });
       }
-      const text = this._texts.error[error.error] || this._t("error_value");
+      const text = this._textsOf(form).error[error.error] || this._t(error.error === "last_sensor" ? "error_last_sensor" : "error_value");
       return Object.entries(error.placeholders || {}).reduce((t, [key, value]) => t.replace(`{${key}}`, value), text);
     }
 
@@ -339,14 +508,40 @@
     }
 
     /** Every sensor and its role, as on the page now. */
-    _sensors(roles = ROLES) {
-      return roles.flatMap((role) => this._get(role).map((id) => ({ id, role })));
+    _sensors(roles = ROLES, form = this._house) {
+      return roles.flatMap((role) => form.get(role).map((id) => ({ id, role })));
     }
 
     /** The same for a list: what is missing in Home Assistant comes first. */
-    _sorted(roles) {
+    _sorted(roles, form = this._house) {
       const missing = ({ id }) => Number(Boolean(this._entity(id).missing));
-      return this._sensors(roles).sort((a, b) => missing(b) - missing(a));
+      return this._sensors(roles, form).sort((a, b) => missing(b) - missing(a));
+    }
+
+    /** Where a sensor is stored now: in the house, in a partition, or nowhere. */
+    _owner(entityId) {
+      const places = [
+        { id: "main", name: this._data.title, settings: this._data.settings },
+        ...this._data.partitions.map(({ id, settings }) => ({ id, name: settings.name, settings })),
+      ];
+      for (const place of entityId ? places : []) {
+        for (const role of ROLES) {
+          const stored = (place.settings[role] || []).find((item) => this._entity(item).entity_id === entityId);
+          if (stored) return { ...place, role, stored };
+        }
+      }
+      return null;
+    }
+
+    /** The other partition a sensor of a form is in now. Storing the form moves it. */
+    _movesFrom(id, form) {
+      const owner = this._owner(this._entity(id).entity_id);
+      return owner && owner.id !== (form.house ? "main" : form.id) ? owner : null;
+    }
+
+    _taken(form) {
+      const moving = this._sensors(form.house ? ROLES : Object.keys(INTRUSION_ROLES), form).map(({ id }) => [id, this._movesFrom(id, form)?.id]);
+      return Object.fromEntries(moving.filter(([, owner]) => owner));
     }
 
     /** The kinds of alarm that have a card: the later ones only with a sensor. */
@@ -403,7 +598,10 @@
       const active = root.activeElement;
       const focus = active?.dataset?.focus;
       const selection = active && "selectionStart" in active && active.type !== "number" ? [active.selectionStart, active.selectionEnd] : null;
+      const scrolled = root.querySelector("nav")?.scrollLeft;
       root.replaceChildren(this._style(), ...(this._data && this._texts ? this._page() : [this._waiting()]));
+      // On a phone not every tab fits.
+      if (scrolled) root.querySelector("nav").scrollLeft = scrolled;
       if (!focus) return;
       const again = root.querySelector(`[data-focus="${CSS.escape(focus)}"]`);
       if (!again) return;
@@ -425,12 +623,12 @@
         h("button", {
           role: "tab", id: `tab-${tab}`, "data-focus": `tab:${tab}`, "aria-selected": String(tab === this._tab),
           "aria-controls": "panel", tabindex: tab === this._tab ? "0" : "-1",
-          class: this._errors.some((e) => (e.setting ? this._tabOf(e.setting) : STEP_TABS[e.step]) === tab) ? "wrong" : "",
+          class: this._wrongTabs().includes(tab) ? "wrong" : "",
           onclick: () => this._go(tab),
         }, this._t(`tab_${tab}`))
       );
       const nav = h("nav", { role: "tablist", "aria-label": this._data.title, onkeydown: (event) => this._arrow(event) }, tabs);
-      this._bar = h("div", { class: "bar" });
+      this._bars = new Map([[this._house, h("div", { class: "bar" })]]);
       this._renderBar();
       return [
         h("header", null,
@@ -440,14 +638,20 @@
         ),
         nav,
         h("main", { id: "panel", role: "tabpanel", "aria-labelledby": `tab-${this._tab}` }, this._collisions(), this[`_tab_${this._tab}`]()),
-        this._bar,
+        this._bars.get(this._house),
       ];
+    }
+
+    _wrongTabs() {
+      const tabs = this._house.errors.map((error) => (error.setting ? this._tabOf(error.setting) : STEP_TABS[error.step]));
+      return [...this._forms.values()].some((form) => form.errors.length) ? [...tabs, "people"] : tabs;
     }
 
     _go(tab, open) {
       this._tab = tab;
+      this._forgetCodes();
       if (open) this._open.add(open);
-      this._message = this._message?.bad ? this._message : null;
+      for (const form of this._everyForm()) form.message = form.message?.bad ? form.message : null;
       this._render();
       this.shadowRoot.querySelector(`#tab-${tab}`)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
       window.scrollTo?.(0, 0);
@@ -462,41 +666,47 @@
       this.shadowRoot.querySelector(`#tab-${tab}`).focus();
     }
 
-    /** The bar with the buttons. Redrawn while somebody types, the rest is not. */
-    _renderBar() {
-      if (!this._bar) return;
-      const n = this._draft.size;
-      this._bar.replaceChildren(
-        ...(this._message ? [h("div", { class: `message${this._message.bad ? " bad" : ""}`, role: this._message.bad ? "alert" : "status", tabindex: "-1" }, this._message.text)] : []),
-        ...(n
+    /** The bar with the buttons of a form. Redrawn while somebody types, the rest is not. */
+    _renderBar(form = this._house) {
+      const bar = this._bars?.get(form);
+      if (!bar) return;
+      const { changes: n, message, saving } = form;
+      const focus = (name) => ({ "data-focus": form.at(name), disabled: saving });
+      const changes = this._n("changes", n);
+      bar.replaceChildren(
+        ...(message ? [h("div", { class: `message${message.bad ? " bad" : ""}`, role: message.bad ? "alert" : "status", tabindex: "-1" }, message.text)] : []),
+        ...(form.house || form.isNew ? [] : [h("button", { class: "btn red", ...focus("delete"), onclick: () => this._ask(form) }, this._t(`${form.kind}_delete`))]),
+        ...(n || form.isNew
           ? [
-              h("span", { class: "count" }, this._n("changes", n)),
-              h("button", { class: "btn", "data-focus": "discard", disabled: this._saving, onclick: () => this._discard() }, this._t("discard")),
-              h("button", { class: "btn full", "data-focus": "save", disabled: this._saving, onclick: () => this._save() }, this._t(this._saving ? "saving" : "save")),
+              // Next to the button of a card, it has to be clear which changes these are.
+              n ? h("span", { class: "count" }, form.house && this._tab === "people" ? this._t("changes_elsewhere", { changes }) : changes) : "",
+              h("button", { class: "btn", ...focus("discard"), onclick: () => this._discard(form) }, this._t(form.isNew ? "cancel" : "discard")),
+              h("button", { class: "btn full", ...focus("save"), disabled: saving || !n, onclick: () => this._save(form) }, this._t(saving ? "saving" : form.isNew ? "create" : "save")),
             ]
           : [])
       );
-      this._bar.classList.toggle("empty", !n && !this._message);
+      bar.classList.toggle("empty", form.house && !n && !message);
     }
 
     /** What somebody else changed as well: both values, until it is decided. */
-    _collisions() {
-      if (!this._clashes.length) return null;
+    _collisions(form = this._house) {
+      if (!form.clashes.length) return null;
+      const stored = form.stored.settings;
       return h("div", { class: "card warn", role: "region", "aria-label": this._t("clash_title") },
         h("h2", null, this._t("clash_title")),
         h("p", null, this._t("clash_text")),
-        this._clashes.map((key) => {
-          const listed = this._isList(key) || key === "sensor_modes";
+        form.clashes.map((key) => {
+          const listed = form.isList(key) || key === "sensor_modes";
           return h("div", { class: "row" },
             h("div", { class: "n" },
-              h("b", null, this._label(key)),
+              h("b", null, this._label(key, form)),
               listed
                 ? h("span", null, this._t("clash_merged"))
                 : [
-                    h("span", null, this._t("clash_theirs", { value: this._words(key, this._data.settings[key]) })),
-                    h("span", null, this._t("clash_mine", { value: this._words(key, this._get(key)) })),
+                    h("span", null, this._t("clash_theirs", { value: this._words(key, stored[key], form) })),
+                    h("span", null, this._t("clash_mine", { value: this._words(key, form.get(key), form) })),
                   ]),
-            h("button", { class: "btn", "data-focus": `theirs:${key}`, onclick: () => this._change(() => this._set(key, this._data.settings[key])) }, this._t("clash_take")));
+            h("button", { class: "btn", "data-focus": form.at(`theirs:${key}`), onclick: () => this._change(() => form.set(key, stored[key])) }, this._t("clash_take")));
         }));
     }
 
@@ -511,19 +721,20 @@
     }
 
     /** A setting with its label, what it does, and what is wrong with it. */
-    _field(key, label, control, { help = key, unfold = key } = {}) {
+    _field(key, label, control, { help = key, unfold = key, form = this._house } = {}) {
+      unfold = form.at(unfold);
       const id = `f-${unfold}`;
-      const error = this._errors.find((other) => other.setting === key);
-      const text = this._texts.help[help];
+      const error = form.errors.find((other) => other.setting === key);
+      const text = this._textsOf(form).help[help]?.replace("{min_length}", this._data.user_fields.code.min_length);
       const shown = this._open.has(`help:${unfold}`);
       const first = [control].flat(Infinity).find((node) => node instanceof Element);
       if (first && !first.hasAttribute("aria-label")) first.setAttribute("aria-labelledby", id);
       if (error) first?.setAttribute("aria-invalid", "true");
-      return h("div", { class: `field${error ? " wrong" : ""}`, "data-setting": key || null },
+      return h("div", { class: `field${error ? " wrong" : ""}`, "data-setting": key ? form.at(key) : null },
         h("div", { class: "label" }, h("span", { id }, label),
           text && h("button", { class: "help", "aria-label": this._t("help", { name: label }), "aria-expanded": String(shown), "data-focus": `help:${unfold}`, onclick: () => this._change(() => this._toggle(`help:${unfold}`)) }, "?")),
         h("div", { class: "control" }, control,
-          error && h("div", { class: "error" }, this._errorText(error)),
+          error && h("div", { class: "error" }, this._errorText(error, form)),
           text && shown && h("div", { class: "explain" }, text)));
     }
 
@@ -532,9 +743,19 @@
     }
 
     /** Errors of several settings that do not go together. */
-    _wrong(step) {
-      return this._errors.filter((error) => error.setting === null && error.step === step)
-        .map((error) => h("div", { class: "card wrong error", role: "alert" }, this._errorText(error)));
+    _wrong(step, form = this._house) {
+      return form.errors.filter((error) => error.setting === null && error.step === step)
+        .map((error) => h("div", { class: "card wrong error", role: "alert" }, this._errorText(error, form)));
+    }
+
+    /** Errors of settings that have no field of their own: which sensors there are, and what is set for them. */
+    _wrongSensors(form = this._house) {
+      return [
+        this._wrong("sensors", form),
+        this._wrong("confirm", form),
+        form.errors.filter((error) => error.setting && this._tabOf(error.setting) === "sensors").map((error) =>
+          h("div", { class: "card error", role: "alert" }, `${this._label(error.setting, form)}: ${this._errorText(error, form)}`)),
+      ];
     }
 
     _switch(key, value, change, label) {
@@ -546,23 +767,22 @@
       return this._switch(key, value, () => this._set(key, invert ? value : !value));
     }
 
-    _number(key, onchange) {
-      const { min, max, unit_of_measurement: unit } = this._data.fields[key].number;
+    _number(key, form = this._house) {
+      const { min, max, unit_of_measurement: unit } = this._fields(form)[key].number;
       const hint = h("span", { class: "unit" });
       const describe = (value) => {
         hint.textContent = unit === "s" && value >= 60 ? `s = ${this._duration(value)}` : unit || "";
       };
-      const value = this._get(key);
+      const value = form.get(key);
       describe(value);
       return [
         h("input", {
-          type: "number", inputmode: "numeric", min, max, step: 1, value: value ?? "", "data-focus": `number:${key}`,
+          type: "number", inputmode: "numeric", min, max, step: 1, value: value ?? "", "data-focus": form.at(`number:${key}`),
           oninput: (event) => {
             const entered = event.target.value === "" ? null : Number(event.target.value);
-            this._set(key, entered);
+            form.set(key, entered);
             describe(entered);
-            onchange?.(entered);
-            this._renderBar();
+            this._renderBar(form);
           },
         }),
         hint,
@@ -621,8 +841,8 @@
       ];
     }
 
-    /** A button that unfolds a search for entities. */
-    _search(key, label, domains, used, pick) {
+    /** A button that unfolds a search for entities. Hits can have a note, and some come first. */
+    _search(key, label, domains, used, pick, { note = () => null, rank = () => 0 } = {}) {
       const open = `search:${key}`;
       if (!this._open.has(open)) {
         return h("button", { class: "btn", "data-focus": open, onclick: () => { this._open.add(open); this._render(); this.shadowRoot.querySelector(`[data-focus="${CSS.escape(`find:${key}`)}"]`)?.focus(); } }, `+ ${label}`);
@@ -631,13 +851,13 @@
       const all = Object.values(this._hass.states)
         .filter(({ entity_id: id }) => domains.includes(id.split(".")[0]) && !used.includes(id) && this._hass.entities?.[id]?.platform !== DOMAIN)
         .map((state) => [state.entity_id, state.attributes.friendly_name || state.entity_id])
-        .sort((a, b) => a[1].localeCompare(b[1]));
+        .sort((a, b) => rank(a[0]) - rank(b[0]) || a[1].localeCompare(b[1]));
       const find = (words) => {
         const wanted = words.toLowerCase().split(/\s+/).filter(Boolean);
         const found = all.filter(([id, name]) => wanted.every((word) => `${name} ${id}`.toLowerCase().includes(word)));
         hits.replaceChildren(
           ...found.slice(0, HITS).map(([id, name]) =>
-            h("button", { class: "hit", onclick: () => this._change(() => { this._open.delete(open); pick(id); }) }, h("b", null, name), h("span", null, id))),
+            h("button", { class: "hit", onclick: () => this._change(() => { this._open.delete(open); pick(id); }) }, h("b", null, name), h("span", null, id), note(id) && h("span", null, ` · ${note(id)}`))),
           ...(found.length > HITS ? [h("div", { class: "more" }, this._t("more_hits", { n: found.length - HITS }))] : []),
           ...(found.length ? [] : [h("div", { class: "more" }, this._t("no_hits"))]));
       };
@@ -686,7 +906,7 @@
           h("p", null, this._t(on ? "test_on_text" : "test_off_text")),
           status && this._row("🏠", this._t("status"), this._hass.formatEntityState ? this._hass.formatEntityState(status) : status.state),
           rows,
-          this._draft.size ? h("p", { class: "note" }, this._t("as_saved")) : null,
+          this._house.changes ? h("p", { class: "note" }, this._t("as_saved")) : null,
           this._ending ? this._confirmEnd(detecting) : h("div", { class: "row end" },
             h("button", { class: "btn", "data-focus": "test-alarm", "aria-expanded": String(this._open.has("test")), onclick: () => this._change(() => this._toggle("test")) }, this._t("test_alarm")),
             test && h("button", { class: "btn full", "data-focus": "test-mode", onclick: () => (on ? this._change(() => { this._ending = true; }) : this._call("switch", "turn_on", { entity_id: this._data.controls.test_mode }, "test_started")) }, this._t(on ? "test_end" : "test_start"))),
@@ -720,16 +940,16 @@
       return h("div", { class: "test" },
         options.length > 1 && this._field("", this._t("test_which"), this._select(`test:${id}`, options, kind, (picked) => { this._testKind[id] = picked; }), { help: "", unfold: `test-${id}` }),
         this._data.settings.siren !== null && this._field("", this._t("test_siren"), this._switch(`test-siren:${id}`, this._open.has(`siren:${id}`), () => this._toggle(`siren:${id}`)), { help: "", unfold: `test-siren-${id}` }),
-        h("p", null, this._t("test_alarm_text"), this._draft.size ? ` ${this._t("as_saved")}` : ""),
+        h("p", null, this._t("test_alarm_text"), this._house.changes ? ` ${this._t("as_saved")}` : ""),
         h("button", { class: "btn full", "data-focus": `test:${id}`, onclick: () => this._call(DOMAIN, "test_alarm", { kind, siren: this._open.has(`siren:${id}`) }, "test_sent") }, this._t("test_send")));
     }
 
     async _call(domain, service, data, done) {
       try {
         await this._hass.callService(domain, service, data, undefined, false);
-        this._message = { text: this._t(done) };
+        this._house.message = { text: this._t(done) };
       } catch (err) {
-        this._message = { text: `${this._t("failed")} ${err?.message || err}`, bad: true };
+        this._house.message = { text: `${this._t("failed")} ${err?.message || err}`, bad: true };
       }
       this._render();
     }
@@ -741,87 +961,121 @@
       const hazards = this._sorted(HAZARD_ROLES);
       const rows = (list) => list.map(({ id, role }) => this._sensorRow(id, role));
       return [
-        this._wrong("sensors"),
-        this._wrong("confirm"),
-        this._errors.filter((error) => error.setting && this._tabOf(error.setting) === "sensors").map((error) =>
-          h("div", { class: "card error", role: "alert" }, `${this._label(error.setting)}: ${this._errorText(error)}`)),
+        this._wrongSensors(),
         this._card(this._t("intrusion_sensors"), this._t(intrusion.length ? "intrusion_sensors_text" : "none_yet"), rows(intrusion)),
         this._card(this._t("hazard_sensors"), this._t(hazards.length ? "hazard_sensors_text" : "none_yet"), rows(hazards)),
         this._available(),
       ];
     }
 
-    _modesOf(id, role) {
-      return this._get("sensor_modes")[id] || this._data.fields.sensor_modes.modes[role];
+    _modesOf(id, role, form) {
+      return form.get("sensor_modes")[id] || this._data.fields.sensor_modes.modes[role];
     }
 
-    _removeSensor(id) {
-      for (const role of ROLES) {
-        if (this._get(role).includes(id)) this._set(role, without(this._get(role), id));
+    _removeSensor(id, form) {
+      const roles = form.house ? ROLES : Object.keys(INTRUSION_ROLES);
+      for (const role of roles) {
+        if (form.get(role).includes(id)) form.set(role, without(form.get(role), id));
       }
       // What was set for it goes as well, or storing would be refused.
-      const { [id]: _gone, ...modes } = this._get("sensor_modes");
-      this._set("sensor_modes", modes);
-      this._set("outage_alarm_sensors", without(this._get("outage_alarm_sensors"), id));
-      this._setGroup(id, null);
+      const { [id]: _gone, ...modes } = form.get("sensor_modes");
+      form.set("sensor_modes", modes);
+      form.set("outage_alarm_sensors", without(form.get("outage_alarm_sensors"), id));
+      this._setGroup(id, null, form);
+    }
+
+    /** Add a sensor that was searched for, with what is set for it where it is now. */
+    _addSensor(id, form) {
+      this._pick(id);
+      const owner = this._movesFrom(id, form);
+      if (owner) this._picked.set(id, { ...this._entity(owner.stored), id });
+      const suggested = SUGGESTED_ROLES[this._picked.get(id).device_class];
+      const fits = (role) => role && (form.house || role in INTRUSION_ROLES);
+      const role = [owner?.role, suggested].find(fits) || "perimeter_sensors";
+      form.set(role, [...form.get(role), id]);
+      if (owner) {
+        const modes = owner.settings.sensor_modes[owner.stored];
+        if (modes) form.set("sensor_modes", { ...form.get("sensor_modes"), [id]: modes });
+        if (owner.settings.outage_alarm_sensors.includes(owner.stored)) form.set("outage_alarm_sensors", [...form.get("outage_alarm_sensors"), id]);
+      }
+      this._open.add(form.at(`sensor:${id}`));
+    }
+
+    /** The search for a sensor. One of another partition moves, but not a detector of water, smoke and so on. */
+    _searchSensor(form, label) {
+      const key = form.at("sensor");
+      if (!this._open.has(`search:${key}`)) return this._search(key, label);
+      const owners = new Map(Object.keys(this._hass.states).filter((id) => id.startsWith("binary_sensor.")).map((id) => [id, this._owner(id)]));
+      const here = form.house ? "main" : form.id;
+      const elsewhere = (id) => owners.get(id) && owners.get(id).id !== here && owners.get(id);
+      const used = new Set(this._sensors(form.house ? ROLES : Object.keys(INTRUSION_ROLES), form).map(({ id }) => this._entity(id).entity_id));
+      const stays = [...owners.keys()].filter((id) => elsewhere(id) && !(elsewhere(id).role in INTRUSION_ROLES));
+      const free = new Set(this._data.available.filter((item) => form.house || item.role in INTRUSION_ROLES).map((item) => item.entity_id));
+      return this._search(key, label, ["binary_sensor"], [...used, ...stays], (id) => this._addSensor(id, form), {
+        note: (id) => elsewhere(id) && this._t("now_in", { name: elsewhere(id).name }),
+        rank: (id) => (free.has(id) ? 0 : elsewhere(id) ? 1 : 2),
+      });
     }
 
     /** Put a sensor into a confirmation group (a number, "new") or none. */
-    _setGroup(id, index) {
-      const groups = this._get("confirm_groups").map((group) => ({ ...group, sensors: without(group.sensors, id) }));
+    _setGroup(id, index, form) {
+      const groups = form.get("confirm_groups").map((group) => ({ ...group, sensors: without(group.sensors, id) }));
       if (index === "new") {
         const { count, window } = this._data.fields.confirm_groups;
         groups.push({ sensors: [id], count: Math.max(2, count.number.min), window: Math.min(60, window.number.max) });
       } else if (index !== null) {
         groups[index].sensors.push(id);
       }
-      this._set("confirm_groups", groups.filter((group) => group.sensors.length));
+      form.set("confirm_groups", groups.filter((group) => group.sensors.length));
     }
 
-    _setRole(id, role) {
-      for (const other of ROLES) {
-        if (this._get(other).includes(id)) this._set(other, without(this._get(other), id));
+    _setRole(id, role, form) {
+      for (const other of form.house ? ROLES : Object.keys(INTRUSION_ROLES)) {
+        if (form.get(other).includes(id)) form.set(other, without(form.get(other), id));
       }
-      this._set(role, [...this._get(role), id]);
+      form.set(role, [...form.get(role), id]);
     }
 
-    _sensorRow(id, role) {
+    _sensorRow(id, role, form = this._house) {
       const entity = this._entity(id);
       const intrusion = role in INTRUSION_ROLES;
-      const modes = intrusion ? this._modesOf(id, role) : MODES;
-      const unfold = `sensor:${id}`;
+      const modes = intrusion ? this._modesOf(id, role, form) : MODES;
+      const unfold = form.at(`sensor:${id}`);
       const open = this._open.has(unfold);
       const kind = intrusion ? null : role.replace("_sensors", "");
       const what = intrusion ? this._t(modes.length ? INTRUSION_ROLES[role] : "never") : null;
       const text = [entity.room, what].filter(Boolean).join(" · ");
+      const moves = this._movesFrom(id, form);
       const toggleMode = (mode) => {
         const next = MODES.filter((other) => (other === mode) !== modes.includes(other));
-        const all = { ...this._get("sensor_modes") };
+        const all = { ...form.get("sensor_modes") };
         if (same(next, this._data.fields.sensor_modes.modes[role])) delete all[id];
         else all[id] = next;
-        this._set("sensor_modes", all);
+        form.set("sensor_modes", all);
       };
+      const remove = () => h("button", { class: "btn red", "data-focus": form.at(`remove:${id}`), onclick: () => this._change(() => this._removeSensor(id, form)) }, this._t("remove"));
       return [
         h("div", { class: `row${entity.missing ? " gone" : ""}` },
           h("button", { class: "head", "aria-expanded": String(open), "data-focus": unfold, onclick: () => this._change(() => this._toggle(unfold)) },
             h("div", { class: "ic", "aria-hidden": "true" }, ICONS[entity.device_class] || ICONS[role] || ICONS[kind]),
             h("div", { class: "n" }, h("b", null, entity.name), text && h("span", null, text),
+              moves && h("span", { class: "attention" }, this._t("moves", { name: moves.name })),
               entity.missing && h("span", { class: "badge bad" }, this._t("missing")))),
           entity.missing
-            ? h("button", { class: "btn red", "data-focus": `remove:${id}`, onclick: () => this._change(() => this._removeSensor(id)) }, this._t("remove"))
+            ? remove()
             : intrusion
-              ? h("div", { class: "modes", role: "group", "aria-label": `${entity.name}: ${this._t("modes")}`, "data-setting": "sensor_modes" }, MODES.map((mode) =>
-                  h("button", { class: "mode", "aria-pressed": String(modes.includes(mode)), "data-focus": `mode:${id}:${mode}`, onclick: () => this._change(() => toggleMode(mode)) }, this._t(`arm_${mode}`))))
+              ? h("div", { class: "modes", role: "group", "aria-label": `${entity.name}: ${this._t("modes")}`, "data-setting": form.at("sensor_modes") }, MODES.map((mode) =>
+                  h("button", { class: "mode", "aria-pressed": String(modes.includes(mode)), "data-focus": form.at(`mode:${id}:${mode}`), onclick: () => this._change(() => toggleMode(mode)) }, this._t(`arm_${mode}`))))
               : h("span", { class: "badge" }, this._kind(kind))),
-        open && h("div", { class: "sub" }, intrusion ? this._intrusionDetails(id, role) : this._hazardDetails(id, role),
+        open && h("div", { class: "sub" }, intrusion ? this._intrusionDetails(id, role, form) : this._hazardDetails(id, role),
           entity.entity_id && h("div", { class: "id" }, entity.entity_id),
-          !entity.missing && h("button", { class: "btn red", "data-focus": `remove:${id}`, onclick: () => this._change(() => this._removeSensor(id)) }, this._t("remove"))),
+          !entity.missing && remove()),
       ];
     }
 
-    _intrusionDetails(id, role) {
-      const outage = this._get("outage_alarm_sensors");
-      const groups = this._get("confirm_groups");
+    _intrusionDetails(id, role, form) {
+      const outage = form.get("outage_alarm_sensors");
+      const groups = form.get("confirm_groups");
       const index = groups.findIndex((group) => group.sensors.includes(id));
       const choices = [
         ["none", this._t("no")],
@@ -830,23 +1084,23 @@
         ...(groups.length < this._data.fields.confirm_groups.groups && groups[index]?.sensors.length !== 1 ? [["new", this._t("group_new")]] : []),
       ];
       return [
-        this._field(role, this._t("when_open"), this._choice(`role:${id}`, [["entry_sensors", this._t("role_entry_short")], ["perimeter_sensors", this._t("role_perimeter_short")], ["interior_sensors", this._t("role_interior_short")]], role, (picked) => this._setRole(id, picked)), { unfold: `role-${id}` }),
-        this._field("outage_alarm_sensors", this._t("when_silent"), this._choice(`outage:${id}`, [["fault", this._t("silent_fault")], ["alarm", this._t("silent_alarm")]], outage.includes(id) ? "alarm" : "fault", (picked) => this._set("outage_alarm_sensors", picked === "alarm" ? [...outage, id] : without(outage, id))), { unfold: `outage-${id}` }),
-        this._field("confirm_groups", this._t("together"), this._choice(`group:${id}`, choices, index < 0 ? "none" : String(index), (picked) => this._setGroup(id, picked === "none" ? null : picked === "new" ? "new" : Number(picked))), { help: "", unfold: `group-${id}` }),
-        index >= 0 && this._group(index, id),
+        this._field(role, this._t("when_open"), this._choice(form.at(`role:${id}`), [["entry_sensors", this._t("role_entry_short")], ["perimeter_sensors", this._t("role_perimeter_short")], ["interior_sensors", this._t("role_interior_short")]], role, (picked) => this._setRole(id, picked, form)), { unfold: `role-${id}`, form }),
+        this._field("outage_alarm_sensors", this._t("when_silent"), this._choice(form.at(`outage:${id}`), [["fault", this._t("silent_fault")], ["alarm", this._t("silent_alarm")]], outage.includes(id) ? "alarm" : "fault", (picked) => form.set("outage_alarm_sensors", picked === "alarm" ? [...outage, id] : without(outage, id))), { unfold: `outage-${id}`, form }),
+        this._field("confirm_groups", this._t("together"), this._choice(form.at(`group:${id}`), choices, index < 0 ? "none" : String(index), (picked) => this._setGroup(id, picked === "none" ? null : picked === "new" ? "new" : Number(picked), form)), { help: "", unfold: `group-${id}`, form }),
+        index >= 0 && this._group(index, id, form),
       ];
     }
 
     /** How many sensors of a group have to detect, and who else is in it. */
-    _group(index, id) {
-      const group = this._get("confirm_groups")[index];
+    _group(index, id, form) {
+      const group = form.get("confirm_groups")[index];
       const { count, window } = this._data.fields.confirm_groups;
       const input = (name, { number }, label) => h("input", {
-        type: "number", inputmode: "numeric", min: number.min, max: number.max, step: 1, value: group[name], "aria-label": label, "data-focus": `group:${id}:${name}`,
+        type: "number", inputmode: "numeric", min: number.min, max: number.max, step: 1, value: group[name], "aria-label": label, "data-focus": form.at(`group:${id}:${name}`),
         oninput: (event) => {
-          const groups = this._get("confirm_groups").map((other, i) => (i === index ? { ...other, [name]: Number(event.target.value) } : other));
-          this._set("confirm_groups", groups);
-          this._renderBar();
+          const groups = form.get("confirm_groups").map((other, i) => (i === index ? { ...other, [name]: Number(event.target.value) } : other));
+          form.set("confirm_groups", groups);
+          this._renderBar(form);
         },
       });
       const others = without(group.sensors, id).map((other) => this._entity(other).name).join(", ");
@@ -857,7 +1111,7 @@
     }
 
     _hazardDetails(id, role) {
-      return this._field(role, this._t("detects"), this._select(`kind:${id}`, HAZARDS.map((kind) => [`${kind}_sensors`, this._kind(kind)]), role, (picked) => this._setRole(id, picked)), { unfold: `kind-${id}` });
+      return this._field(role, this._t("detects"), this._select(`kind:${id}`, HAZARDS.map((kind) => [`${kind}_sensors`, this._kind(kind)]), role, (picked) => this._setRole(id, picked, this._house)), { unfold: `kind-${id}` });
     }
 
     _available() {
@@ -873,12 +1127,7 @@
         shown.map((item) => this._row(ICONS[item.device_class] || ICONS[item.role] || "•", item.name, [item.room, item.role in INTRUSION_ROLES ? null : this._kind(item.role.replace("_sensors", ""))].filter(Boolean).join(" · "),
           h("button", { class: "btn", "aria-label": this._t("add_name", { name: item.name }), "data-focus": `add:${item.id}`, onclick: () => add(item.id, item.role) }, this._t("add")))),
         list.length > shown.length && h("div", { class: "row end" }, h("button", { class: "btn", "data-focus": "available", onclick: () => this._change(() => this._open.add("available")) }, this._t("show_all", { n: list.length }))),
-        h("div", { class: "row" }, this._search("sensor", this._t("other_sensor"), ["binary_sensor"], [...used], (id) => {
-          this._pick(id);
-          const role = { smoke: "smoke_sensors", moisture: "water_sensors", gas: "gas_sensors", carbon_monoxide: "carbon_monoxide_sensors", heat: "heat_sensors", motion: "interior_sensors", occupancy: "interior_sensors", presence: "interior_sensors" }[this._picked.get(id).device_class] || "perimeter_sensors";
-          this._set(role, [...this._get(role), id]);
-          this._open.add(`sensor:${id}`);
-        })));
+        h("div", { class: "row" }, this._searchSensor(this._house, this._t("other_sensor"))));
     }
 
     // Alarms
@@ -922,31 +1171,42 @@
       ];
     }
 
-    _phoneChips(kind) {
+    _phoneChips(kind, form = this._house) {
       const key = `${kind}_recipients`;
-      const picked = this._get(key);
+      const picked = form.get(key);
       const free = this._data.phones.filter((phone) => !phone.missing && !picked.includes(phone.id));
       const set = (phones) => {
-        this._set(key, phones);
-        const allowed = this._get(`${kind}_acknowledgers`);
-        this._set(`${kind}_acknowledgers`, allowed.filter((id) => phones.includes(id)));
+        form.set(key, phones);
+        const allowed = form.get(`${kind}_acknowledgers`);
+        form.set(`${kind}_acknowledgers`, allowed.filter((id) => phones.includes(id)));
+      };
+      const nobody = () => {
+        // A partition without phones of its own uses the ones of the house.
+        if (!form.house) return h("span", { class: "dim" }, this._t("as_house"));
+        const reaches = this._reaches(kind);
+        return h("span", { class: this._watched(kind) && !reaches ? "attention" : "" }, reaches ? this._t("phones_like", { kind: this._kind(reaches) }) : this._t("no_phones"));
       };
       return [
         h("div", { class: "chips" },
-          picked.map((id) => this._chip(this._name(id), () => set(without(picked, id)), { missing: this._data.phones.find((p) => p.id === id)?.missing, focus: `remove:${key}:${id}` })),
-          !picked.length && h("span", { class: this._watched(kind) && !this._reaches(kind) ? "attention" : "" }, this._reaches(kind) ? this._t("phones_like", { kind: this._kind(this._reaches(kind)) }) : this._t("no_phones")),
-          free.length ? this._select(key, [["", `+ ${this._t("phone")}`], ...free.map((phone) => [phone.id, phone.name])], "", (id) => id && set([...picked, id])) : null),
+          picked.map((id) => this._chip(this._name(id), () => set(without(picked, id)), { missing: this._data.phones.find((p) => p.id === id)?.missing, focus: form.at(`remove:${key}:${id}`) })),
+          !picked.length && nobody(),
+          free.length ? this._select(form.at(key), [["", `+ ${this._t("phone")}`], ...free.map((phone) => [phone.id, phone.name])], "", (id) => id && set([...picked, id])) : null),
         !this._data.phones.some((phone) => !phone.missing) && h("div", { class: "explain" }, this._t("no_app")),
       ];
     }
 
-    _acknowledgers(kind) {
+    /** Buttons that can be pressed at the same time. */
+    _pills(form, name, options, pressed, toggle) {
+      return h("div", { class: "modes", role: "group" }, options.map(([option, label]) =>
+        h("button", { class: "mode", "aria-pressed": String(pressed(option)), "data-focus": form.at(`${name}:${option}`), onclick: () => this._change(() => toggle(option)) }, label)));
+    }
+
+    _acknowledgers(kind, form = this._house) {
       const key = `${kind}_acknowledgers`;
-      const allowed = this._get(key);
-      return h("div", { class: "modes", role: "group" },
-        h("button", { class: "mode", "aria-pressed": String(!allowed.length), "data-focus": `ack:${kind}:all`, onclick: () => this._change(() => this._set(key, [])) }, this._t("everybody")),
-        this._get(`${kind}_recipients`).map((id) =>
-          h("button", { class: "mode", "aria-pressed": String(allowed.includes(id)), "data-focus": `ack:${kind}:${id}`, onclick: () => this._change(() => this._set(key, allowed.includes(id) ? without(allowed, id) : [...allowed, id])) }, this._name(id))));
+      const allowed = form.get(key);
+      const options = [["all", this._t("everybody")], ...form.get(`${kind}_recipients`).map((id) => [id, this._name(id)])];
+      return this._pills(form, `ack:${kind}`, options, (id) => (id === "all" ? !allowed.length : allowed.includes(id)),
+        (id) => form.set(key, id === "all" ? [] : allowed.includes(id) ? without(allowed, id) : [...allowed, id]));
     }
 
     _alarm(kind) {
@@ -1017,8 +1277,6 @@
           this._renderBar();
         },
       });
-      const delay = (key) => h("div", { class: `cell${this._errors.some((e) => e.setting === key) ? " wrong" : ""}`, "data-setting": key }, this._labelled(this._number(key), this._label(key)),
-        this._errors.filter((e) => e.setting === key).map((e) => h("div", { class: "error" }, this._errorText(e))));
       const names = this._get("home_ssids");
       const addName = (event) => {
         const input = event.target.closest(".add").querySelector("input");
@@ -1036,10 +1294,7 @@
             h("div", { class: "chips" }, names.map((name) => this._chip(name, () => this._set("home_ssids", without(names, name)), { focus: `remove:ssid:${name}` }))),
             h("div", { class: "add" }, h("input", { type: "text", "aria-label": this._t("ssids"), "data-focus": "ssid", onkeydown: (event) => { if (event.key === "Enter") addName(event); } }), h("button", { class: "btn", "data-focus": "ssid-add", onclick: addName }, this._t("add"))),
           ]))),
-        this._card(this._t("delays"), this._t("delays_text"), h("div", { class: "grid" },
-          h("b", null), h("b", null, this._t("someone_home")), h("b", null, this._t("nobody_home")),
-          h("span", null, this._t("after_locking")), delay("home_exit_delay"), delay("away_exit_delay"),
-          h("span", null, this._t("after_opening")), delay("home_entry_delay"), delay("away_entry_delay"))),
+        this._card(this._t("delays"), this._t("delays_text"), this._delays(this._house, this._t("after_locking"), this._t("after_opening"))),
         this._card(this._t("window_title"), this._t(start || end ? "window_on" : "window_off"), h("div", { class: "form" },
           this._field("home_window_start", this._t("window"), [
             this._switch("home-window", Boolean(start || end), () => {
@@ -1047,9 +1302,22 @@
               this._set("home_window_end", start || end ? null : "06:00:00");
             }, this._t("window_title")),
             (start || end) && h("span", { class: "times", "data-setting": "home_window_end" }, time("home_window_start"), " – ", time("home_window_end")),
-            this._errors.filter((e) => e.setting === "home_window_end").map((e) => h("div", { class: "error" }, this._errorText(e))),
+            this._house.errors.filter((e) => e.setting === "home_window_end").map((e) => h("div", { class: "error" }, this._errorText(e))),
           ]))),
       ];
+    }
+
+    /** The four delays: after arming, and after somebody came in. */
+    _delays(form, arming, opening) {
+      const delay = (key) => {
+        const wrong = form.errors.filter((error) => error.setting === key);
+        return h("div", { class: `cell${wrong.length ? " wrong" : ""}`, "data-setting": form.at(key) }, this._labelled(this._number(key, form), this._label(key, form)),
+          wrong.map((error) => h("div", { class: "error" }, this._errorText(error, form))));
+      };
+      return h("div", { class: "grid" },
+        h("b", null), h("b", null, this._t("someone_home")), h("b", null, this._t("nobody_home")),
+        h("span", null, arming), delay("home_exit_delay"), delay("away_exit_delay"),
+        h("span", null, opening), delay("home_entry_delay"), delay("away_entry_delay"));
     }
 
     _labelled(nodes, label) {
@@ -1061,17 +1329,197 @@
 
     _tab_people() {
       const { partitions, users } = this._data;
-      const link = h("a", { class: "btn", href: INTEGRATION }, this._t("manage"));
-      const where = (user) => (user.partitions.includes("all") ? this._t("everywhere") : partitions.filter((p) => user.partitions.includes(p.id)).map((p) => p.name).concat(user.partitions.includes("main") ? [this._data.title] : []).join(", "));
+      const house = this._sensors().length;
       return [
         this._card(this._t("partitions"), null,
-          this._row("🏠", this._data.title, this._n("sensors_n", this._sensors().length)),
-          partitions.map((partition) => this._row("🏘️", partition.name, `${this._n("sensors_n", partition.sensors)} · ${this._t(partition.armed_by === "hand" ? "by_hand" : "with_house")}`)),
-          h("div", { class: "row end" }, link)),
+          this._row("🏠", this._data.title, `${this._n("sensors_n", house)} · ${this._t("on_sensors")}`,
+            h("button", { class: "btn", "data-focus": "choose:sensors", onclick: () => this._go("sensors") }, this._t("change"))),
+          partitions.map(({ id, settings }) => {
+            const sensors = Object.keys(INTRUSION_ROLES).flatMap((role) => settings[role]).length;
+            return this._folded("partition", id, "🏘️", settings.name, `${this._n("sensors_n", sensors)} · ${this._t(settings.armed_by === "hand" ? "by_hand" : "with_house")}`);
+          }),
+          this._another("partition", "🏘️")),
         this._card(this._t("users"), users.length ? null : this._t("no_users"),
-          users.map((user) => this._row("👤", user.name, user.enabled ? [["arm", "disarm", "acknowledge"].filter((right) => user.rights.includes(right)).map((right) => this._t(`right_${right}`)).join(", "), where(user)].filter(Boolean).join(" · ") : this._t("disabled"))),
-          h("div", { class: "row end" }, link.cloneNode(true))),
+          users.map(({ id, settings }) => this._folded("user", id, "👤", settings.name, settings.enabled ? [this._words("rights", settings.rights), this._where(settings.partitions)].filter(Boolean).join(" · ") : this._t("disabled"))),
+          this._another("user", "👤")),
       ];
+    }
+
+    /** Where a code can be used, in words. */
+    _where(partitions) {
+      if (partitions.includes("all")) return this._t("everywhere");
+      const places = [["main", this._data.title], ...this._data.partitions.map(({ id, settings }) => [id, settings.name])];
+      return places.filter(([id]) => partitions.includes(id)).map(([, name]) => name).join(", ");
+    }
+
+    /** A partition or a user: a row, and a form when it is unfolded. */
+    _folded(kind, id, icon, name, text) {
+      const card = `${kind}:${id ?? "new"}`;
+      const open = this._open.has(card);
+      const known = this._forms.get(card);
+      const fold = () => {
+        this._toggle(card);
+        if (known) Object.assign(known, { code: "", asking: false });
+      };
+      return [
+        h("button", { class: "row head", "aria-expanded": String(open), "data-focus": card, onclick: () => this._change(fold) },
+          h("div", { class: "ic", "aria-hidden": "true" }, icon),
+          h("div", { class: "n" }, h("b", null, name), text && h("span", null, text),
+            !open && known?.changes > 0 && h("span", { class: "badge bad" }, this._t("unsaved"))),
+          h("span", { class: "badge", "aria-hidden": "true" }, open ? "▴" : "▾")),
+        open && this._item(this._form(kind, id)),
+      ];
+    }
+
+    /** The button for a new partition or user, or its form. */
+    _another(kind, icon) {
+      const card = `${kind}:new`;
+      if (this._open.has(card)) return this._folded(kind, null, icon, this._t(`${kind}_new`));
+      const add = () => {
+        this._change(() => this._open.add(card));
+        this.shadowRoot.querySelector(`[data-focus="${card}/name"]`)?.focus();
+      };
+      return h("div", { class: "row end" }, h("button", { class: "btn", "aria-expanded": "false", "data-focus": card, onclick: add }, `+ ${this._t(`${kind}_add`)}`));
+    }
+
+    _item(form) {
+      const bar = h("div", { class: "row end foot" });
+      this._bars.set(form, bar);
+      this._renderBar(form);
+      return h("div", { class: "form item" }, this._collisions(form),
+        form.kind === "partition" ? this._partition(form) : this._user(form),
+        form.asking ? this._confirmDelete(form) : bar);
+    }
+
+    /** A setting that is typed in. */
+    _input(form, key, attributes = {}) {
+      return h("input", {
+        type: "text", value: form.get(key) ?? "", autocomplete: "off", "data-focus": form.at(key), ...attributes,
+        oninput: (event) => {
+          // Empty in a new one is as it was: House Alarm says if something is needed.
+          form.set(key, event.target.value || (form.isNew ? null : ""));
+          this._renderBar(form);
+        },
+      });
+    }
+
+    _partition(form) {
+      const field = (key, control) => this._field(key, this._label(key, form), control, { form });
+      const sensors = this._sorted(Object.keys(INTRUSION_ROLES), form);
+      const phones = form.get("intrusion_recipients").length > 0;
+      return [
+        field("name", this._input(form, "name")),
+        field("armed_by", this._choice(form.at("armed_by"), [["main", this._t("armed_main")], ["hand", this._t("armed_hand")]], form.get("armed_by"), (picked) => form.set("armed_by", picked))),
+        h("div", { class: "label" }, this._t("sensors")),
+        this._wrongSensors(form),
+        h("div", { class: "box" },
+          sensors.map(({ id, role }) => this._sensorRow(id, role, form)),
+          h("div", { class: "row" }, this._searchSensor(form, this._t("sensor")))),
+        h("div", { class: "label" }, this._t("delays")),
+        this._delays(form, this._t("after_arming"), this._t("after_entrance")),
+        this._wrong("push", form),
+        field("intrusion_recipients", this._phoneChips("intrusion", form)),
+        phones && field("intrusion_acknowledgers", this._acknowledgers("intrusion", form)),
+        field("mqtt_name", [h("span", { class: "dim" }, `${this._data.settings.mqtt_topic}/`), this._input(form, "mqtt_name", { "aria-label": this._label("mqtt_name", form), placeholder: form.isNew ? this._t("from_name") : null })]),
+      ];
+    }
+
+    _user(form) {
+      const field = (key, control) => this._field(key, this._label(key, form), control, { form });
+      const rights = form.get("rights");
+      const where = form.get("partitions");
+      const places = [["all", this._t("everywhere")], ["main", this._data.title], ...this._data.partitions.map(({ id, settings }) => [id, settings.name])];
+      const toggle = (list, item) => (list.includes(item) ? without(list, item) : [...list, item]);
+      return [
+        field("name", this._input(form, "name")),
+        field("code", this._code(form)),
+        field("enabled", this._switch(form.at("enabled"), form.get("enabled"), () => form.set("enabled", !form.get("enabled")))),
+        field("rights", this._pills(form, "right", RIGHTS.map((right) => [right, this._t(`right_${right}`)]), (right) => rights.includes(right), (right) => form.set("rights", toggle(rights, right)))),
+        // "Everywhere" is everything else as well, so it is one or the other.
+        field("partitions", this._pills(form, "in", places, (id) => where.includes(id), (id) => form.set("partitions", id === "all" ? (where.includes(id) ? [] : [id]) : toggle(without(where, "all"), id)))),
+      ];
+    }
+
+    /** A new code: hidden, readable for a moment, and nothing a browser fills in or keeps. */
+    _code(form) {
+      const input = h("input", {
+        type: "password", autocomplete: "new-password", autocapitalize: "off", spellcheck: "false",
+        "data-1p-ignore": true, "data-lpignore": "true", "data-bwignore": true, "data-form-type": "other",
+        value: form.code, "data-focus": form.at("code"),
+        oninput: (event) => {
+          form.setCode(event.target.value);
+          this._renderBar(form);
+        },
+      });
+      const show = h("button", { class: "btn", "data-focus": form.at("show"), onclick: () => read(input.type === "password") });
+      let hiding;
+      const read = (readable) => {
+        clearTimeout(hiding);
+        input.type = readable ? "text" : "password";
+        show.textContent = this._t(readable ? "hide" : "show");
+        if (readable) hiding = setTimeout(() => read(false), READABLE);
+      };
+      read(false);
+      const least = this._data.user_fields.code.min_length;
+      return [input, show, h("div", { class: "explain" }, this._t(form.isNew ? "code_new" : "code_keeps", { n: least }))];
+    }
+
+    /** Ask before something is deleted. What goes with it can have changed, so look first. */
+    async _ask(form) {
+      const { name } = form.stored.settings;
+      try {
+        this._accept(await this._hass.callWS({ type: `${DOMAIN}/settings/get` }));
+      } catch (_err) {
+        // Then it is asked with what is known. Deleting says what is wrong.
+      }
+      if (this._stored(form)) form.asking = true;
+      else this._house.message = { text: this._t("gone", { name }), bad: true };
+      this._render();
+      this.shadowRoot.querySelector(`[data-focus="${form.at("delete-no")}"]`)?.focus();
+    }
+
+    _confirmDelete(form) {
+      const { name, ...settings } = form.stored.settings;
+      const texts = form.kind === "partition" ? this._goesWithPartition(form, settings) : this._goesWithUser();
+      return h("div", { class: "confirm danger", role: "alertdialog", "aria-label": this._t(`${form.kind}_delete`) },
+        h("p", null, h("b", null, this._t("delete_name", { name }))),
+        texts.filter(Boolean).map((text) => h("p", null, text)),
+        h("div", { class: "row end" },
+          h("button", { class: "btn", "data-focus": form.at("delete-no"), onclick: () => this._change(() => { form.asking = false; }) }, this._t("cancel")),
+          h("button", { class: "btn red", "data-focus": form.at("delete-yes"), disabled: form.saving, onclick: () => this._delete(form) }, this._t("delete"))));
+    }
+
+    _goesWithPartition(form, settings) {
+      const sensors = Object.keys(INTRUSION_ROLES).flatMap((role) => settings[role]).length;
+      const limited = this._data.users.filter(({ settings: { partitions } }) => same(partitions, [form.id])).map((user) => user.settings.name);
+      return [
+        this._hass.states[form.stored.controls.alarm]?.state === "on" && `⚠️ ${this._t("delete_alarm")}`,
+        this._t("delete_partition_text"),
+        sensors > 0 && this._n("delete_sensors", sensors),
+        limited.length > 0 && this._t("delete_limited", { names: limited.join(", ") }),
+      ];
+    }
+
+    _goesWithUser() {
+      return [this._data.users.length === 1 && `⚠️ ${this._t("delete_last")}`, this._t("delete_user_text")];
+    }
+
+    async _delete(form) {
+      if (form.saving) return;
+      form.saving = true;
+      this._render();
+      try {
+        const { id, kind, stored } = form;
+        this._accept(await this._hass.callWS({ type: `${DOMAIN}/settings/delete_${kind}`, [kind]: id, revision: stored.revision }));
+        this._open.delete(`${kind}:${id}`);
+        this._house.message = { text: this._t("deleted") };
+      } catch (err) {
+        await this._failed(form, err);
+      }
+      form.saving = false;
+      form.asking = false;
+      this._render();
+      this._bars.get(form)?.querySelector(".message.bad")?.focus();
     }
 
     // More
@@ -1186,6 +1634,10 @@
         .hits { flex-basis: 100%; max-height: 300px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
         .hit { all: unset; box-sizing: border-box; display: block; width: 100%; cursor: pointer; padding: 8px 12px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
         .hit b { font-weight: 500; display: block; } .hit span, .more { color: var(--dim); font-size: 12px; } .more { padding: 8px 12px; }
+        .head.row:not(.top) { border-top: 1px solid var(--line); } .item { background: color-mix(in srgb, var(--soft) 45%, var(--card)); padding-bottom: 8px; }
+        .item input { background: var(--card); border-color: var(--line); } .item > .label { margin-top: 6px; } .item > .grid { border-top: 0; padding: 0 0 12px; }
+        .box { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--card); margin: 4px 0 10px; } .box > .row:first-child { border-top: 0; }
+        .row.foot { padding: 10px 0 2px; } .foot > .btn.red { margin-inline-end: auto; padding-inline-start: 0; } .item > .confirm { border: 1px solid var(--bad); border-radius: 10px; margin: 8px 0; padding: 12px 16px; }
         .add { display: flex; gap: 6px; flex: 1 1 240px; max-width: 420px; } .add input { flex: 1; min-width: 0; } .group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 0 8px; }
         .grid { display: grid; grid-template-columns: 1fr 150px 150px; gap: 8px 14px; padding: 12px 16px; border-top: 1px solid var(--line); align-items: center; } .grid b { font-weight: 500; color: var(--dim); font-size: 12.5px; }
         .grid .unit { display: inline-block; margin-inline-start: 6px; } .times { white-space: nowrap; }

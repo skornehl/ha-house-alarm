@@ -262,8 +262,10 @@ page has the same options, some with shorter names.
   so, keeps your changes and shows what both of you changed.
 - A sensor that is missing in Home Assistant is marked, and stays until you
   remove it.
-- *Partitions & users* only shows them. They are added and changed on the page of
-  the integration.
+- *Partitions & users* adds, changes and deletes them. Each has a card with a
+  **Save** of its own. Deleting asks first and says what goes with it.
+- A code is hidden while you type it and is never shown again. What you typed is
+  forgotten when it is saved, the card is folded or you go somewhere else.
 - **⋮ → Reconfigure** has a switch, *The gear opens the settings page*. Switched
   off, the gear opens the dialog with its menu, as before. It also does when the
   page could not be set up.
@@ -353,8 +355,9 @@ leaves a siren alone that sounds for a real alarm.
 
 ### Partitions
 
-**Settings → Devices & services → House Alarm → Add partition**, then
-**⋮ → Change partition** for the rest. Renaming and deleting are there too.
+On the settings page under *Partitions & users*, or with **Settings → Devices &
+services → House Alarm → Add partition**, then **⋮ → Change partition** for the
+rest.
 
 | Section | Meaning |
 |---|---|
@@ -363,9 +366,13 @@ leaves a siren alone that sounds for a real alarm.
 | Sensors per mode, Confirmation by several sensors | As for the house, with the sensors of the partition |
 | Phones | Who gets its break-in alarms and may acknowledge them. Empty, or when none of them exists any more: the ones of the house |
 
-- To move a sensor, take it out of one partition first. Moving it raises no
-  alarm, armed or not; when it is open, it is left out until it closes and a
-  push names it. An entry delay it already started goes on: disarm first.
+- To move a sensor, pick it where it is to go: the settings page says where it
+  is now and moves it in one step, with its modes. The dialog cannot, so take it
+  out of the other partition there first.
+- Moving a sensor raises no alarm, armed or not; when it is open, it is left out
+  until it closes and a push names it. An entry delay it already started goes
+  on: disarm first. The last sensor of a partition cannot move: delete the
+  partition instead.
 - A new partition that follows arms at once when the house is armed.
 - Deleting a partition ends its alarm and removes its device, its entities and
   its state. The rest of the house goes on.
@@ -385,10 +392,10 @@ the device name, else the entity name.
 
 ### Users and codes
 
-Optional. Everybody can have a code of their own: **Settings → Devices &
-services → House Alarm → Add user.** With at least one user, disarming on a
-panel and the acknowledge action need a code. Locking and unlocking the door
-and the push button do not.
+Optional. Everybody can have a code of their own: on the settings page under
+*Partitions & users*, or with **Settings → Devices & services → House Alarm → Add
+user.** With at least one user, disarming on a panel and the acknowledge action
+need a code. Locking and unlocking the door and the push button do not.
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -722,7 +729,7 @@ lock, locking no longer arms and unlocking no longer disarms.
   exclude `call_service` under `event_types` in the settings of the recorder.
   *Activity* then no longer shows which action was behind a change.
 - The settings page and its commands are for administrators. They get neither the
-  codes nor their hashes.
+  codes nor their hashes; a new code is sent the way the dialog sends it.
 - A **default code** in the panel's entity settings would let anyone disarm
   without a code. House Alarm raises a repair issue when one is set.
 - **Test mode** and the siren switches need no code, also while armed: anybody
@@ -786,7 +793,7 @@ lock, locking no longer arms and unlocking no longer disarms.
 | Repair issue "House Alarm misses MQTT" | MQTT is switched on in the settings, but the MQTT integration is not set up |
 | A keypad gets `no_codes` | Disarming over MQTT needs a user with a code |
 | A command does nothing | Not retained, and on `<topic>/command` of the right partition; the answer is on `<topic>/command/result` |
-| "Already in another partition" | A sensor can be in one partition only: take it out of the other one first |
+| "Already in another partition" | A sensor can be in one partition only: take it out of the other one first, or move it on the settings page |
 | Anything else | Download the diagnostics (House Alarm → ⋮ → Download diagnostics). They leave out codes, the names of users and partitions, texts, Wi-Fi names, people and phones |
 
 ## Removal

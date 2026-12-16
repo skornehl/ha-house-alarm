@@ -98,7 +98,10 @@ ERR_CHANGED = "changed"
 
 # Change it with every change of the page, see CARD_VERSION in frontend.py. A test
 # compares it with the file.
-PAGE_VERSION = "4"
+PAGE_VERSION = "5"
+# A browser keeps a page under its name until it loads everything again: after an
+# update, only a new name brings the new page. The file takes the version from its address.
+PAGE_ELEMENT = f"house-alarm-settings-{PAGE_VERSION}"
 PAGE_URL = f"/{DOMAIN}_static/house-alarm-settings.js"
 PAGE_FILE = Path(__file__).parent / "www" / "house-alarm-settings.js"
 # Not "house-alarm": that may well be a dashboard of the user.
@@ -178,7 +181,7 @@ async def async_show_page(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await async_register_panel(
         hass,
         frontend_url_path=PAGE_PATH,
-        webcomponent_name="house-alarm-settings",
+        webcomponent_name=PAGE_ELEMENT,
         module_url=f"{PAGE_URL}?v={PAGE_VERSION}",
         require_admin=True,
         config_panel_domain=gear,
@@ -509,6 +512,8 @@ def _answer(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
     everywhere = [settings, *partitions.values()]
     references = {stored for shown in everywhere for stored in stored_references(shown)}
     return {
+        # A page of another version says that it is one.
+        "page_version": PAGE_VERSION,
         "revision": _revision(settings),
         "title": house_name(hass, entry),
         "settings": settings,

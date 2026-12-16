@@ -8,10 +8,16 @@
 <head><meta charset="utf-8"></head>
 <body>
 <pre id="result">running</pre>
-<script src="__SCRIPT__"></script>
+<!-- After an update without loading everything again: another version was there first. -->
+<script type="module" src="__OTHER__?v=other"></script>
+<script type="module" src="__SCRIPT__"></script>
+<!-- Home Assistant asks for a new version, and something in between still has the other one. -->
+<script type="module" src="__OTHER__?v=next"></script>
 <script id="data" type="application/json">__DATA__</script>
-<script>
+<script type="module">
 const DATA = JSON.parse(document.getElementById("data").textContent);
+// What House Alarm registers.
+const ELEMENT = "__ELEMENT__";
 const { answer: ANSWER, texts: TEXTS, states: STATES, ids: ID } = DATA;
 const results = [];
 function check(name, ok, detail) {
@@ -130,15 +136,18 @@ function makeHass(server, { language = "en", states = {}, fail = null } = {}) {
 
 /** The page, opened like Home Assistant does it. */
 class Page {
+  reloads = 0;
   static async open(options = {}) {
     const page = new Page();
+    page.element = options.element || ELEMENT;
     page.server = options.server || new Server(options.settings);
     page.hass = makeHass(page.server, options);
     await page.show();
     return page;
   }
   async show() {
-    this.node = document.createElement("house-alarm-settings");
+    this.node = document.createElement(this.element);
+    this.node._reload = () => { this.reloads += 1; };
     document.body.append(this.node);
     this.node.hass = this.hass;
     await this.settle();
@@ -1042,6 +1051,131 @@ const TESTS = {
     page.close();
   },
 
+  async "every version has its own name"() {
+    const versions = {};
+    for (const element of ["house-alarm-settings", "house-alarm-settings-other", "house-alarm-settings-next", ELEMENT]) {
+      const page = await Page.open({ element });
+      await page.go("more");
+      versions[element] = page.text.match(/settings page (\w+)/)[1];
+      is(`${element}: says when it is not the one of House Alarm`, Boolean(page.root.querySelector(".outdated")), element !== ELEMENT);
+      page.close();
+    }
+    is("the new one is there, whatever was there first", versions, { "house-alarm-settings": "other", "house-alarm-settings-other": "other", "house-alarm-settings-next": "other", [ELEMENT]: ANSWER.page_version });
+  },
+
+  async "what is not saved moves to another version"() {
+    const server = new Server({ from_before: 1 });
+    const page = await Page.open({ element: "house-alarm-settings", server });
+    await page.go("sensors");
+    await page.press(`mode:${ID.window}:home`);
+    await page.go("people");
+    await page.press("user:anna");
+    await page.type("user:anna/name", "Test Anna B");
+    await page.type("user:anna/code", "5823");
+    // A setting and a tab that this version does not have.
+    page.node._house.set("from_before", 2);
+    page.node._tab = "from_before";
+    page.leave();
+    delete server.answer.settings.from_before;
+    server.other({ fault_delay: 9 });
+    page.element = ELEMENT;
+    await page.show();
+    is("the house", page.draft, { sensor_modes: { ...ANSWER.settings.sensor_modes, [ID.window]: ["night", "away", "vacation"] } });
+    is("on a tab that is there", page.root.querySelector('nav [aria-selected="true"]').dataset.focus, "tab:overview");
+    await page.go("people");
+    is("the user, still unfolded", page.at("user:anna/name").value, "Test Anna B");
+    is("but not the code", [page.at("user:anna/code").value, page.node._form("user", "anna").code], ["", ""]);
+    await page.press("user:anna/save");
+    is("saved", server.item("user", "anna").settings.name, "Test Anna B");
+    await page.save();
+    is("and the house", server.answer.settings.sensor_modes[ID.window], ["night", "away", "vacation"]);
+    page.leave();
+    await page.show();
+    is("nothing is left", page.node._everyForm().map((form) => form.changes).filter(Boolean), []);
+    page.close();
+  },
+
+  async "left while it was being saved, and taken over by another version"() {
+    const page = await Page.open({ element: "house-alarm-settings" });
+    await page.go("more");
+    await page.type("number:fault_delay", "9");
+    page.node._house.saving = true;
+    page.leave();
+    page.element = ELEMENT;
+    await page.show();
+    is("can be saved", [page.draft, page.at("save").disabled], [{ fault_delay: 9 }, false]);
+    page.close();
+  },
+
+  async "taken away again before it was ready"() {
+    const page = await Page.open();
+    await page.go("more");
+    await page.type("number:fault_delay", "9");
+    page.leave();
+    const first = page.show();
+    page.leave();
+    await first;
+    await page.show();
+    is("the change is still there", page.draft, { fault_delay: 9 });
+    page.close();
+  },
+
+  async "House Alarm did not answer when the page came back"() {
+    const page = await Page.open();
+    await page.go("more");
+    await page.type("number:fault_delay", "9");
+    page.leave();
+    page.server.lost = true;
+    await page.show();
+    check("says so", page.text.includes("Connection lost"), page.text);
+    page.leave();
+    page.server.lost = false;
+    await page.show();
+    is("the change is still there", page.draft, { fault_delay: 9 });
+    page.close();
+  },
+
+  async "the page is not the one of House Alarm"() {
+    // Without a version: House Alarm was updated, but Home Assistant not restarted yet.
+    for (const version of ["next", undefined]) {
+      const server = new Server();
+      server.answer.page_version = version;
+      const page = await Page.open({ server });
+      const notice = () => page.root.querySelector(".outdated");
+      for (const tab of ["overview", "people"]) {
+        await page.go(tab);
+        check(`${version}/${tab}: says so above the tabs`, notice()?.textContent.includes("not the same version") && notice().nextElementSibling.matches("nav"), page.root.textContent.slice(-300));
+      }
+      await page.go("more");
+      await page.type("number:fault_delay", "9");
+      await page.go("overview");
+      check(`${version}: nothing to say about changes yet`, !notice().textContent.includes("first"), notice().textContent);
+      await page.press("reload");
+      is(`${version}: not with something unsaved`, page.reloads, 0);
+      check(`${version}: says why`, notice().querySelector('[role="alert"]')?.textContent === "Save or discard your changes first.", notice().textContent);
+      is(`${version}: the change is still there`, page.draft, { fault_delay: 9 });
+      await page.press("discard");
+      check(`${version}: no longer true`, !notice().textContent.includes("first"), notice().textContent);
+      await page.go("people");
+      await page.press("user:anna");
+      await page.type("user:anna/code", "5823");
+      await page.press("reload");
+      is(`${version}: nor with a code`, page.reloads, 0);
+      await page.press("user:anna/discard", "reload");
+      is(`${version}: loads again`, page.reloads, 1);
+      page.close();
+    }
+    const page = await Page.open();
+    check("the same version says nothing", !page.root.querySelector(".outdated"));
+    // Found out later: every answer says it.
+    page.server.answer.page_version = "next";
+    await page.go("more");
+    await page.type("number:fault_delay", "9");
+    await page.save();
+    check("also after saving", page.root.querySelector(".outdated") && page.bar.includes("Saved."), page.bar);
+    page.close();
+  },
+
   async "without an answer"() {
     const server = new Server();
     server.down = true;
@@ -1064,7 +1198,10 @@ const TESTS = {
     } catch (err) {
       check(`${name}: ran`, false, String(err?.stack || err?.message || JSON.stringify(err)));
     }
-    document.querySelectorAll("house-alarm-settings").forEach((node) => { for (const form of node._everyForm()) form.discard(); node.remove(); });
+    for (const node of [...document.body.children].filter((node) => node.localName.startsWith("house-alarm-settings"))) {
+      for (const form of node._everyForm()) form.discard();
+      node.remove();
+    }
   }
   document.getElementById("result").textContent = JSON.stringify(results);
 })();

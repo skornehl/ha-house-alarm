@@ -47,6 +47,7 @@ from .const import (
     SUBENTRY_PARTITION,
 )
 from .engine import MAIN, Kind
+from .helpers import house_name
 from .mqtt_link import unique_name
 from .settings import (
     CONTACTS,
@@ -145,10 +146,16 @@ def check_partition(
     options: Mapping[str, Any],
     elsewhere: AbstractSet[str],
 ) -> dict[str, str]:
-    """A partition has a name of its own, and sensors that are in no other one."""
-    taken = [entry.title, *(other.title for other in _others(entry, SUBENTRY_PARTITION, key))]
-    if errors := _check_name(options[CONF_NAME], taken):
-        return errors
+    """A partition has a name of its own, and sensors that are in no other one.
+
+    Not the name of the house either, as it is stored or as it is shown. One that
+    has such a name from an older version keeps it until it is renamed.
+    """
+    name = options[CONF_NAME]
+    others = (other.title for other in _others(entry, SUBENTRY_PARTITION, key))
+    if key is None or name.strip() != entry.subentries[key].title:
+        if errors := _check_name(name, [entry.title, house_name(hass, entry), *others]):
+            return errors
     if not intrusion_sensors(options):
         return {"base": "no_sensors"}
     return check_sensors(hass, options, elsewhere)

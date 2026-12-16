@@ -25,6 +25,7 @@ from custom_components.house_alarm.const import (
     SUBENTRY_USER,
 )
 from custom_components.house_alarm.engine import Mode, Status
+from custom_components.house_alarm.helpers import house_name
 from custom_components.house_alarm.runtime import HouseAlarm
 from custom_components.house_alarm.settings_page import SaveUserView
 from custom_components.house_alarm.users import users
@@ -321,6 +322,49 @@ async def test_what_a_new_partition_must_not_be(
     assert stored(entry) == before
     if None in expected and expected[None] == "sensor_elsewhere":
         assert result["errors"][0]["placeholders"]["taken"]
+
+
+async def _in_german(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    """Show the house as "Alarmanlage"."""
+    hass.config.language = "de"
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert house_name(hass, entry) == "Alarmanlage"
+
+
+@pytest.mark.parametrize("name", ["alarmanlage", "HOUSE ALARM"])
+async def test_no_partition_has_the_name_of_the_house(
+    hass: HomeAssistant, entry: MockConfigEntry, writer: Writer, name: str
+) -> None:
+    """Neither the one it is stored with, nor the one it is shown with."""
+    await _in_german(hass, entry)
+    before = stored(entry)
+    new = {CONF_NAME: name, "perimeter_sensors": [SHED]}
+    assert errors(await writer.partition(new)) == {CONF_NAME: "name_taken"}
+    assert errors(await writer.partition({CONF_NAME: name}, GARAGE)) == {CONF_NAME: "name_taken"}
+    # In the dialog, too.
+    flows = hass.config_entries.subentries
+    form = await flows.async_init((entry.entry_id, SUBENTRY_PARTITION), context={"source": "user"})
+    result = await flows.async_configure(form["flow_id"], {**new, "armed_by": "main"})
+    assert result["errors"] == {CONF_NAME: "name_taken"}
+    assert stored(entry) == before
+
+
+async def test_an_old_name_is_not_in_the_way(
+    hass: HomeAssistant, entry: MockConfigEntry, writer: Writer
+) -> None:
+    """Version 1.0 took it. Its sensors can still be changed, here and in the dialog."""
+    await _in_german(hass, entry)
+    hass.config_entries.async_update_subentry(entry, entry.subentries[CELLAR], title="Alarmanlage")
+    await hass.async_block_till_done()
+    await writer.open()
+    sensors = {"perimeter_sensors": [CELLAR_WINDOW, SHED]}
+    assert (await writer.partition(sensors, CELLAR))["saved"] is True
+    await hass.async_block_till_done()
+    await in_dialog(
+        hass, entry, SUBENTRY_PARTITION, CELLAR, "sensors", {"perimeter_sensors": [CELLAR_WINDOW]}
+    )
+    assert entry.subentries[CELLAR].data["perimeter_sensors"] == [CELLAR_WINDOW]
 
 
 DIALOG = {

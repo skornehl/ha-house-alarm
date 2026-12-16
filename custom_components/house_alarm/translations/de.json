@@ -870,7 +870,7 @@
     "missing_message": "Nicht mehr in Home Assistant: {names}.",
     "missing_lock": "Ohne das Schloss schärft Abschließen nicht mehr und Aufschließen entschärft nicht mehr, nutze das Panel.",
     "missing_sensors": "Fehlende Melder lösen keinen Alarm aus.",
-    "missing_fix": "In den Optionen von House Alarm neu auswählen.",
+    "missing_fix": "In den Einstellungen von House Alarm neu auswählen.",
     "code_title": "🔐 Falscher Code",
     "code_message": "Der Alarmcode war 3-mal falsch; er ist für {minutes} min gesperrt.",
     "card_name": "House Alarm",

@@ -118,7 +118,7 @@ ENGLISH: Mapping[str, str] = {
         "disarms the alarm, use the panel."
     ),
     "missing_sensors": "Missing sensors raise no alarm.",
-    "missing_fix": "Pick them again in the options of House Alarm.",
+    "missing_fix": "Pick them again in the settings of House Alarm.",
     "code_title": "🔐 Wrong code",
     "code_message": "The alarm code was wrong 3 times; it is locked for {minutes} min.",
 }

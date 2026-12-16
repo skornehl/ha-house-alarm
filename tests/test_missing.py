@@ -48,7 +48,7 @@ from .conftest import (
 )
 
 TITLE = "⚠️ Missing in Home Assistant"
-FIX = "Pick them again in the options of House Alarm."
+FIX = "Pick them again in the settings of House Alarm."
 
 
 def _options(house: dict[str, str], phones: dict[str, TestPhone], **changes: Any) -> dict[str, Any]:
@@ -444,7 +444,7 @@ async def test_quiet_in_test_mode_and_in_german(
     assert push["message"] == (
         "Nicht mehr in Home Assistant: Front door lock. Ohne das Schloss schärft Abschließen "
         "nicht mehr und Aufschließen entschärft nicht mehr, nutze das Panel. "
-        "In den Optionen von House Alarm neu auswählen."
+        "In den Einstellungen von House Alarm neu auswählen."
     )
     assert push["data"]["channel"] == "House Alarm Test"
 

@@ -18,9 +18,10 @@ rules:
       engine.py with the house above it in house.py, its connection to Home
       Assistant in runtime.py, entities that were deleted in missing.py, users
       and their codes in users.py and code.py, MQTT in mqtt_link.py, what can be
-      set and how it is checked in settings.py, for the dialog and the settings
-      page in settings_page.py, the dashboard card in frontend.py, and the
-      scripts of both in www/.
+      set and how it is checked in settings.py, and in subentries.py for
+      partitions and users, for the dialog and the settings page in
+      settings_page.py, the dashboard card in frontend.py, and the scripts of
+      both in www/.
   config-flow:
     status: done
     comment: >-
@@ -32,8 +33,8 @@ rules:
   config-flow-test-coverage:
     status: done
     comment: >-
-      100 % for config_flow.py and settings.py, enforced in CI; every error with
-      recovery, also when adding and changing a partition or a user.
+      100 % for config_flow.py, settings.py and subentries.py, enforced in CI;
+      every error with recovery, also when adding and changing a partition or a user.
   dependency-transparency:
     status: exempt
     comment: >-

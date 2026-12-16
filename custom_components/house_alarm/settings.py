@@ -19,6 +19,7 @@ import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.components.siren.const import ATTR_AVAILABLE_TONES
+from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.selector import (
@@ -62,6 +63,7 @@ from .const import (
     CONF_INTERIOR_SENSORS,
     CONF_LOCK,
     CONF_MQTT_COMMANDS,
+    CONF_MQTT_NAME,
     CONF_MQTT_STATE,
     CONF_MQTT_TOPIC,
     CONF_OUTAGE_ALARM,
@@ -389,8 +391,10 @@ def _picked_sensors(hass: HomeAssistant, options: Mapping[str, Any]) -> list[str
     ]
 
 
-def sensors_elsewhere(hass: HomeAssistant, entry: ConfigEntry, partition: str) -> set[str]:
-    """Return the sensors in all other partitions."""
+def sensors_elsewhere(
+    hass: HomeAssistant, entry: ConfigEntry, partition: str | None
+) -> set[str]:
+    """Return the sensors in all other partitions (None: one that is not stored yet)."""
     settings = {MAIN: entry.options, **{key: s.data for key, s in entry.subentries.items()}}
     return {
         stored
@@ -554,26 +558,35 @@ class Setting:
     optional: bool
 
 
-@cache
-def page_settings() -> dict[str, Setting]:
-    """Return every setting of the page, for every kind of alarm.
-
-    The same as in the dialog, except the modes and the confirmation groups: they
-    are shown as they are stored.
-    """
-    every = list(Kind)
-    steps = {
-        "general": GENERAL_SCHEMA,
-        "sensors": SENSORS_SCHEMA,
+def group_steps() -> dict[str, vol.Schema]:
+    """Return the steps that the page shows as they are stored, not as the dialog does."""
+    return {
         "modes": vol.Schema({vol.Optional(CONF_SENSOR_MODES, default={}): _Modes()}),
         "confirm": vol.Schema({vol.Optional(CONF_CONFIRM_GROUPS, default=[]): _Groups()}),
-        "alarms": alarms_schema(every, []),
-        "push": push_schema(every),
-        "siren": siren_schema(every, []),
-        "texts": texts_schema(every),
-        "code": CODE_SCHEMA,
-        "broker": MQTT_SCHEMA,
     }
+
+
+@cache
+def page_settings() -> dict[str, Setting]:
+    """Return every setting of the house on the page, for every kind of alarm."""
+    every = list(Kind)
+    return settings_of(
+        {
+            "general": GENERAL_SCHEMA,
+            "sensors": SENSORS_SCHEMA,
+            **group_steps(),
+            "alarms": alarms_schema(every, []),
+            "push": push_schema(every),
+            "siren": siren_schema(every, []),
+            "texts": texts_schema(every),
+            "code": CODE_SCHEMA,
+            "broker": MQTT_SCHEMA,
+        }
+    )
+
+
+def settings_of(steps: Mapping[str, vol.Schema]) -> dict[str, Setting]:
+    """Return every setting in some steps of a dialog."""
     result = {}
     for step, schema in steps.items():
         for marker, validator in schema.schema.items():
@@ -587,16 +600,22 @@ def page_settings() -> dict[str, Setting]:
     return result
 
 
-def shown_settings(options: Mapping[str, Any]) -> dict[str, Any]:
-    """Return the settings as they are stored, nothing else: no code, no hash."""
-    return {key: options.get(key, setting.default) for key, setting in page_settings().items()}
+def shown_settings(
+    options: Mapping[str, Any], settings: Mapping[str, Setting] | None = None
+) -> dict[str, Any]:
+    """Return the settings as they are stored, nothing else: no code, no hash.
+
+    Those of the house, if nothing else is said.
+    """
+    settings = settings or page_settings()
+    return {key: options.get(key, setting.default) for key, setting in settings.items()}
 
 
 def stored_references(settings: Mapping[str, Any]) -> set[str]:
     """Return every entity in the settings as it is stored."""
     return {
-        *(settings[key] for key in SINGLE_ENTITY if settings[key]),
-        *(stored for key in ENTITY_LISTS for stored in settings[key]),
+        *(settings[key] for key in SINGLE_ENTITY if settings.get(key)),
+        *(stored for key in ENTITY_LISTS for stored in settings.get(key, ())),
     }
 
 
@@ -611,17 +630,25 @@ class SettingsError:
     placeholders: Mapping[str, str] | None = None
 
 
-def with_changes(
-    hass: HomeAssistant, entry: ConfigEntry, changes: Mapping[str, Any]
-) -> tuple[dict[str, Any], list[SettingsError]]:
-    """Return the options with some settings changed (None: removed), or what is wrong.
+@dataclass(frozen=True, slots=True)
+class Changed:
+    """Options with some settings changed, before they are checked together."""
 
-    Only what is different is touched, and only steps with a change are checked:
-    something old that nobody touches must not be in the way.
-    """
-    before = shown_settings(entry.options)
-    settings = page_settings()
-    options = dict(entry.options)
+    options: dict[str, Any]
+    # The steps of the dialog with a change.
+    steps: set[str]
+    errors: list[SettingsError]
+
+
+def changed_options(
+    hass: HomeAssistant,
+    stored: Mapping[str, Any],
+    changes: Mapping[str, Any],
+    settings: Mapping[str, Setting],
+) -> Changed:
+    """Change some settings (None: removed). Only what is different is touched."""
+    before = shown_settings(stored, settings)
+    options = dict(stored)
     errors: list[SettingsError] = []
     values: dict[str, Any] = {}
     for key, value in changes.items():
@@ -637,10 +664,10 @@ def with_changes(
             except (vol.Invalid, TypeError, ValueError):
                 errors.append(SettingsError(setting.step, key, "invalid_value"))
     if errors:
-        return options, errors
+        return Changed(options, set(), errors)
     texts = {key: values.pop(key) or "" for key in text_options(Kind) if key in values}
     values |= {key: own_texts(hass, {key: value}).get(key) for key, value in texts.items()}
-    changed = set()
+    steps = set()
     # The modes last: which ones differ depends on the role of the sensor.
     for key in sorted(values, key=CONF_SENSOR_MODES.__eq__):
         value = values[key]
@@ -648,34 +675,60 @@ def with_changes(
             value = own_modes(options, value)
         if value == before[key]:
             continue
-        changed.add(key)
+        steps.add(settings[key].step)
         if value is None:
             del options[key]
         else:
             options[key] = value
-    if not changed:
-        return options, []
-    errors = _wrong_sensors(options, values)
+    return Changed(options, steps, _wrong_sensors(options, values, settings))
+
+
+def failed_checks(
+    checks: Mapping[str, Callable[[], dict[str, str]]],
+    steps: AbstractSet[str],
+    taken: Callable[[], dict[str, str]],
+) -> list[SettingsError]:
+    """Check the steps with a change: something old that nobody touches must not be in the way."""
+    return [
+        SettingsError(
+            step,
+            None if found == "base" else found,
+            error,
+            taken() if error == "sensor_elsewhere" else None,
+        )
+        for step, check in checks.items()
+        if step in steps
+        for found, error in check().items()
+    ]
+
+
+def with_changes(
+    hass: HomeAssistant, entry: ConfigEntry, changes: Mapping[str, Any]
+) -> tuple[dict[str, Any], list[SettingsError]]:
+    """Return the options of the house with some settings changed, or what is wrong."""
+    changed = changed_options(hass, entry.options, changes, page_settings())
+    options = changed.options
+    if not changed.steps:
+        return options, changed.errors
     elsewhere = sensors_elsewhere(hass, entry, MAIN)
-    checks: dict[str, Callable[[], dict[str, str]]] = {
-        "general": lambda: check_general(options),
-        "sensors": lambda: check_sensors(hass, options, elsewhere),
-        "confirm": lambda: check_groups(hass, options),
-        "push": lambda: check_push(options),
-        "siren": lambda: check_siren(hass, options),
-        "texts": lambda: check_placeholders(options),
-        "broker": lambda: check_mqtt(options),
-    }
-    touched = {settings[key].step for key in changed}
-    for step in [step for step in checks if step in touched]:
-        for found, error in checks[step]().items():
-            names = taken_names(hass, options, elsewhere) if error == "sensor_elsewhere" else None
-            errors.append(SettingsError(step, None if found == "base" else found, error, names))
-    return without_removed_sensors(options), errors
+    errors = failed_checks(
+        {
+            "general": lambda: check_general(options),
+            "sensors": lambda: check_sensors(hass, options, elsewhere),
+            "confirm": lambda: check_groups(hass, options),
+            "push": lambda: check_push(options),
+            "siren": lambda: check_siren(hass, options),
+            "texts": lambda: check_placeholders(options),
+            "broker": lambda: check_mqtt(options),
+        },
+        changed.steps,
+        lambda: taken_names(hass, options, elsewhere),
+    )
+    return without_removed_sensors(options), [*changed.errors, *errors]
 
 
 def _wrong_sensors(
-    options: Mapping[str, Any], values: Mapping[str, Any]
+    options: Mapping[str, Any], values: Mapping[str, Any], settings: Mapping[str, Setting]
 ) -> list[SettingsError]:
     """Modes, groups and outages are for doors, windows and motion sensors only."""
     picked = intrusion_sensors(options).keys()
@@ -687,7 +740,7 @@ def _wrong_sensors(
         },
     }
     return [
-        SettingsError(page_settings()[key].step, key, "invalid_value")
+        SettingsError(settings[key].step, key, "invalid_value")
         for key, sensors in named.items()
         if not sensors <= picked
     ]
@@ -704,7 +757,7 @@ def _valid(
     are stored with.
     """
     registry = er.async_get(hass)
-    sensors = {stored for role in ROLE_OPTIONS.values() for stored in before[role]}
+    sensors = {stored for role in ROLE_OPTIONS.values() for stored in before.get(role) or ()}
 
     def reference(
         stored: str, known: Collection[str] = sensors, check: Callable[[str], Any] | None = None
@@ -733,6 +786,6 @@ def _valid(
             {**group, CONF_SENSORS: [reference(stored) for stored in group[CONF_SENSORS]]}
             for group in value
         ]
-    if key == CONF_MQTT_TOPIC:
+    if key in (CONF_MQTT_TOPIC, CONF_MQTT_NAME, CONF_NAME):
         return value.strip()
     return to_options(hass, {key: value})[key]

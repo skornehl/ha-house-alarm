@@ -77,6 +77,7 @@ from .conftest import (
     WIFI,
     WINDOW_A,
     WINDOW_B,
+    Page,
     TestPhone,
     entity,
     make_options,
@@ -91,41 +92,6 @@ GARAGE = "garage_key"
 GAS = "binary_sensor.test_gas"
 ALL_MODES = [mode.value for mode in Mode]
 GROUP = {"count": 2, "window": 60}
-
-
-class Page:
-    """The settings page as the websocket sees it."""
-
-    def __init__(self, client: Any) -> None:
-        self.client = client
-        self.seen: dict[str, Any] = {}
-
-    async def ask(self, command: str, **data: Any) -> dict[str, Any]:
-        await self.client.send_json_auto_id({"type": f"{DOMAIN}/settings/{command}", **data})
-        answer: dict[str, Any] = await self.client.receive_json()
-        return answer
-
-    async def open(self) -> dict[str, Any]:
-        """Read the settings, as opening the page does."""
-        answer = await self.ask("get")
-        assert answer["success"], answer
-        self.seen = answer["result"]
-        return self.seen
-
-    async def save(self, changes: Mapping[str, Any]) -> dict[str, Any]:
-        """Store changes to what was read last."""
-        answer = await self.ask("save", revision=self.seen["revision"], changes=dict(changes))
-        assert answer["success"], answer
-        result: dict[str, Any] = answer["result"]
-        if result["saved"]:
-            self.seen = result
-        return result
-
-
-@pytest.fixture
-async def page(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> Page:
-    """The page of an administrator."""
-    return Page(await hass_ws_client(hass))
 
 
 @pytest.fixture(autouse=True)
@@ -152,6 +118,9 @@ def _his(house: dict[str, str], phone: TestPhone) -> dict[str, Any]:
     [
         {"type": "get"},
         {"type": "save", "revision": "x", "changes": {CONF_FAULT_DELAY: 9}},
+        {"type": "save_partition", "partition": GARAGE, "revision": "x", "changes": {"name": "x"}},
+        {"type": "delete_partition", "partition": GARAGE, "revision": "x"},
+        {"type": "delete_user", "user": "anna", "revision": "x"},
         {"type": "texts", "language": "en"},
     ],
 )
@@ -162,13 +131,18 @@ async def test_only_administrators(
     hass_read_only_access_token: str,
     command: dict[str, Any],
 ) -> None:
-    entry = await setup_alarm(hass, make_options(house))
-    before = dict(entry.options)
+    entry = await setup_alarm(
+        hass,
+        make_options(house),
+        partitions=(make_partition(GARAGE, "Garage", [house[GATE]]),),
+        users=(make_user("anna", "4711"),),
+    )
+    before = dict(entry.options), dict(entry.subentries)
     guest = Page(await hass_ws_client(hass, hass_read_only_access_token))
     kind = command["type"]
     answer = await guest.ask(kind, **{k: v for k, v in command.items() if k != "type"})
     assert (answer["success"], answer["error"]["code"]) == (False, "unauthorized")
-    assert dict(entry.options) == before
+    assert (dict(entry.options), dict(entry.subentries)) == before
 
 
 async def test_every_command_of_the_page_is_for_administrators(
@@ -177,7 +151,10 @@ async def test_every_command_of_the_page_is_for_administrators(
     """The test above has to know them all."""
     await setup_alarm(hass, make_options(house))
     ours = {name for name in hass.data["websocket_api"] if name.startswith(f"{DOMAIN}/settings/")}
-    assert ours == {f"{DOMAIN}/settings/{name}" for name in ("get", "save", "texts")}
+    assert ours == {
+        f"{DOMAIN}/settings/{name}"
+        for name in ("get", "save", "save_partition", "delete_partition", "delete_user", "texts")
+    }
 
 
 async def test_without_house_alarm(hass: HomeAssistant, page: Page) -> None:
@@ -215,7 +192,7 @@ async def test_what_the_page_gets(
 
     # No code, no hash, nothing that was not asked for.
     dumped = json.dumps(seen)
-    for secret in (code, SALT, code.rsplit("$", 1)[-1], CONF_CODE_HASH, CONF_CODE_USER, "4711"):
+    for secret in (code, SALT, code.rsplit("$", 1)[-1], CONF_CODE_HASH, CONF_CODE_USER):
         assert secret not in dumped
     assert seen["settings"].keys() == seen["fields"].keys() == page_settings().keys()
     for key, value in seen["settings"].items():
@@ -247,12 +224,10 @@ async def test_what_the_page_gets(
             "role": CONF_SMOKE_SENSORS,
         }
     ]
-    assert seen["partitions"] == [
-        {"id": GARAGE, "name": "Garage", "armed_by": "hand", "sensors": 1}
-    ]
-    assert seen["users"] == [
-        {"id": "anna", "name": "Anna", "enabled": True, "rights": ["disarm"], "partitions": [GARAGE]}
-    ]
+    (garage,), (anna,) = seen["partitions"], seen["users"]
+    assert garage.items() >= {"id": GARAGE, "name": "Garage", "armed_by": "hand", "sensors": 1}.items()
+    shown = {"name": "Anna", "enabled": True, "rights": ["disarm"], "partitions": [GARAGE]}
+    assert anna == {"id": "anna", "revision": anna["revision"], "settings": shown, **shown}
     assert seen["title"] == "House Alarm"
     assert seen["texts"]["water_title"] == "🌊 Water detected: {room}"
     assert seen["controls"] == {

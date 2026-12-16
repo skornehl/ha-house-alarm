@@ -1,6 +1,7 @@
 """Further partitions: sub-entries with their own panel, phones and alarms."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from copy import deepcopy
 from datetime import timedelta
 import json
@@ -396,7 +397,7 @@ async def test_arming_sends_one_push_per_phone(
 
 async def test_delete_a_partition_during_its_alarm(
     hass: HomeAssistant,
-    house: dict[str, str],
+    house: dict[str, str], delete: Callable[..., None],
     phones: dict[str, TestPhone],
     siren: dict[str, list[ServiceCall]],
     freezer: FrozenDateTimeFactory,
@@ -425,7 +426,7 @@ async def test_delete_a_partition_during_its_alarm(
     tag = phones["b"].calls[-1].data["data"]["tag"]
     phones["b"].calls.clear()
 
-    hass.config_entries.async_remove_subentry(entry, GARAGE)
+    delete(entry, GARAGE)
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.LOADED
     assert len(siren["turn_off"]) == 1
@@ -446,7 +447,7 @@ async def test_delete_a_partition_during_its_alarm(
 
 async def test_delete_a_partition_while_the_house_needs_the_siren(
     hass: HomeAssistant,
-    house: dict[str, str],
+    house: dict[str, str], delete: Callable[..., None],
     siren: dict[str, list[ServiceCall]],
 ) -> None:
     entry = await setup_three(hass, house, **{CONF_SIREN: SIREN})
@@ -454,14 +455,14 @@ async def test_delete_a_partition_while_the_house_needs_the_siren(
     entry.runtime_data.arm(Mode.AWAY, GARAGE)
     entry.runtime_data.trigger(GARAGE)
     await hass.async_block_till_done()
-    hass.config_entries.async_remove_subentry(entry, GARAGE)
+    delete(entry, GARAGE)
     await hass.async_block_till_done()
     assert siren["turn_off"] == []
     assert [i.kind for i in entry.runtime_data.house.incidents.values()] == [Kind.WATER]
 
 
 async def test_a_partition_brings_its_device_and_takes_it_along(
-    hass: HomeAssistant, house: dict[str, str]
+    hass: HomeAssistant, house: dict[str, str], delete: Callable[..., None]
 ) -> None:
     """The rules dynamic-devices and stale-devices, without a restart."""
     entry = await setup_alarm(hass, make_options(house))
@@ -483,7 +484,7 @@ async def test_a_partition_brings_its_device_and_takes_it_along(
     assert devices_and_entities() == (2, 22)
     (key,) = entry.subentries
     assert find_device(hass, key) is not None
-    hass.config_entries.async_remove_subentry(entry, key)
+    delete(entry, key)
     await hass.async_block_till_done()
     assert devices_and_entities() == (1, 14)
     assert find_device(hass, key) is None

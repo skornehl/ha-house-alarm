@@ -810,9 +810,9 @@ imports and are tested on their own. Tests use made-up entities only. The card
 headless Chromium or Chrome and are skipped without one. Every change of it
 needs a new `CARD_VERSION`, which a test checks. The same goes for the settings
 page: `www/house-alarm-settings.js`, `tests/page` and `PAGE_VERSION`. What can be
-set and how it is checked is in `settings.py`, for the page and the dialog.
-Changes to this README belong in both languages, `README.md` and `README.de.md`;
-a test compares them.
+set and how it is checked is in `settings.py`, and in `subentries.py` for
+partitions and users, for the page and the dialog. Changes to this README belong
+in both languages, `README.md` and `README.de.md`; a test compares them.
 
 ## License
 

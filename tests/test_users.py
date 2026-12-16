@@ -1,6 +1,7 @@
 """Users with a code of their own."""
 from __future__ import annotations
 
+from collections.abc import Callable
 import asyncio
 from copy import deepcopy
 import json
@@ -213,7 +214,9 @@ async def test_no_code_no_user(hass: HomeAssistant, house: dict[str, str]) -> No
 # The copy for going back to an older version
 
 
-async def test_the_copy_is_never_nobodys(hass: HomeAssistant, house: dict[str, str]) -> None:
+async def test_the_copy_is_never_nobodys(
+    hass: HomeAssistant, house: dict[str, str], delete: Callable[..., None]
+) -> None:
     anna = make_user("anna", "1111")
     bert = make_user("bert", "2222", rights=["disarm"], partitions=[MAIN])
     carl = make_user("carl", "3333", rights=["acknowledge"])
@@ -234,7 +237,7 @@ async def test_the_copy_is_never_nobodys(hass: HomeAssistant, house: dict[str, s
     await hass.async_block_till_done()
     assert copied(entry, *codes) == ["1111"]
     # Deleted.
-    config.async_remove_subentry(entry, "anna")
+    delete(entry, "anna")
     await hass.async_block_till_done()
     assert copied(entry, *codes) == ["2222"]
     # Nobody may disarm: still somebody's code rather than none.
@@ -251,7 +254,7 @@ async def test_the_copy_is_never_nobodys(hass: HomeAssistant, house: dict[str, s
     assert await panel(hass, "alarm_disarm", code="2222") == "invalid_code"
     # Without users there is no code, as asked for.
     for key in ("bert", "carl"):
-        config.async_remove_subentry(entry, key)
+        delete(entry, key)
     await hass.async_block_till_done()
     assert not {CONF_CODE_HASH, CONF_CODE_FORMAT, CONF_CODE_USER} & entry.options.keys()
     assert await panel(hass, "alarm_disarm") == "ok"
@@ -281,7 +284,9 @@ async def test_a_code_changed_in_an_older_version(
     assert copied(entry, "1111", "2222", "secret") == ["secret"]
 
 
-async def test_changes_while_it_is_not_loaded(hass: HomeAssistant, house: dict[str, str]) -> None:
+async def test_changes_while_it_is_not_loaded(
+    hass: HomeAssistant, house: dict[str, str], delete: Callable[..., None]
+) -> None:
     entry = await setup_users(hass, house, make_user("anna", "1111"), make_user("bert", "2222"))
     assert await hass.config_entries.async_unload(entry.entry_id)
     result = await _reconfigure(hass, entry, "anna", code="9999")
@@ -296,7 +301,7 @@ async def test_changes_while_it_is_not_loaded(hass: HomeAssistant, house: dict[s
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     for key in ("anna", "bert"):
-        hass.config_entries.async_remove_subentry(entry, key)
+        delete(entry, key)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     # Deleted is deleted: the copy does not bring one back.
@@ -561,13 +566,13 @@ async def test_only_a_code_without_limits_resets_the_lock(
 
 
 async def test_a_deleted_partition_does_not_open_the_others(
-    hass: HomeAssistant, house: dict[str, str]
+    hass: HomeAssistant, house: dict[str, str], delete: Callable[..., None]
 ) -> None:
     bert = make_user("bert", "2222", partitions=[GARAGE])
     entry = await setup_users(hass, house, make_user("anna", "1111"), bert)
     issues = ir.async_get(hass)
     assert issues.async_get_issue(DOMAIN, "user_without_partition") is None
-    hass.config_entries.async_remove_subentry(entry, GARAGE)
+    delete(entry, GARAGE)
     await hass.async_block_till_done()
     issue = issues.async_get_issue(DOMAIN, "user_without_partition")
     assert issue is not None
@@ -601,7 +606,10 @@ async def test_keypad_only_when_all_codes_are_digits(
 
 
 async def test_who_changed_it(
-    hass: HomeAssistant, house: dict[str, str], hass_storage: dict[str, Any]
+    hass: HomeAssistant,
+    house: dict[str, str],
+    delete: Callable[..., None],
+    hass_storage: dict[str, Any],
 ) -> None:
     entry = await setup_users(
         hass, house, make_user("anna", "1111", ANNA), make_user("bert", "2222", BERT)
@@ -629,7 +637,7 @@ async def test_who_changed_it(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert attribute(hass, "changed_by") == CARL
-    hass.config_entries.async_remove_subentry(entry, "bert")
+    delete(entry, "bert")
     await hass.async_block_till_done()
     assert attribute(hass, "changed_by") is None
 
@@ -727,6 +735,7 @@ async def test_add_users_by_form(hass: HomeAssistant, house: dict[str, str]) -> 
     for changes, errors in (
         ({CONF_NAME: " "}, {CONF_NAME: "name_missing"}),
         ({"code": "123"}, {"code": "code_too_short"}),
+        ({"code": ""}, {"code": "code_too_short"}),
         ({"rights": []}, {"rights": "no_rights"}),
         ({"partitions": []}, {"partitions": "no_partition"}),
     ):

@@ -13,7 +13,16 @@ import sys
 
 MINIMUM = 95.0
 REQUIRED = dict.fromkeys(
-    ("config_flow.py", "settings.py", "engine.py", "house.py", "code.py", "users.py"), 100.0
+    (
+        "config_flow.py",
+        "settings.py",
+        "subentries.py",
+        "engine.py",
+        "house.py",
+        "code.py",
+        "users.py",
+    ),
+    100.0,
 )
 
 

@@ -1,7 +1,7 @@
 """State and commands over MQTT."""
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from datetime import timedelta
 import json
 import logging
@@ -222,7 +222,7 @@ async def test_state_per_partition(
 
 
 async def test_old_topics_are_cleared(
-    hass: HomeAssistant, house: dict[str, str], mqtt_mock: MagicMock
+    hass: HomeAssistant, house: dict[str, str], delete: Callable[..., None], mqtt_mock: MagicMock
 ) -> None:
     entry = await setup_mqtt_house(hass, house)
     mqtt_mock.async_publish.reset_mock()
@@ -235,7 +235,7 @@ async def test_old_topics_are_cleared(
     assert ("alarm/house/test_garage/state", "disarmed", True) in published
     # Deleting a partition and switching the state off clear theirs.
     mqtt_mock.async_publish.reset_mock()
-    hass.config_entries.async_remove_subentry(entry, GARAGE)
+    delete(entry, GARAGE)
     await hass.async_block_till_done()
     cleared = [c.args[0] for c in mqtt_mock.async_publish.call_args_list if c.args[1] == ""]
     assert cleared == ["alarm/house/test_garage/state"]

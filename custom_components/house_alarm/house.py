@@ -111,7 +111,22 @@ class House:
 
     def set_lock(self, state: LockState, now: datetime) -> list[Effect]:
         """Handle a new lock state; a lock that fails is told once."""
-        return self._finish(self.main.set_lock(state, now), now)
+        silent = state is LockState.LOCKED and self.main.locks_silently(now)
+        effects = self.main.set_lock(state, now)
+        if silent:
+            # Locked by House Alarm: that arms no follower either.
+            for key, follower in self._followers():
+                if key not in self._adopting:
+                    follower.lock = follower.lock_position = state
+        return self._finish(effects, now)
+
+    def lock_stopped(self) -> None:
+        """The lock went from "locking" back to "unlocked"."""
+        self.main.lock_stopped()
+
+    def lock_failed(self, since: datetime, now: datetime) -> list[Effect]:
+        """The action to lock the door failed."""
+        return self._finish(self.main.lock_failed(since, now), now)
 
     def set_presence(self, anyone_home: bool, now: datetime) -> list[Effect]:
         """Handle a change of "anyone at home"."""
@@ -173,7 +188,9 @@ class House:
     def started(self, now: datetime) -> list[Effect]:
         """Finish a start: the sensors are known, so a new partition can arm."""
         self._adopting.clear()
-        return self.tick(now)
+        effects = self.tick(now)
+        self.main.starting = False
+        return effects
 
     def remove(self, partition: str, now: datetime) -> list[Effect]:
         """End everything in a partition that is being deleted."""
@@ -348,3 +365,5 @@ class House:
                 self.main = engine
         # Told before the restart.
         self._away = self._is_away
+        # Nothing locks the door before ``started``.
+        self.main.starting = True

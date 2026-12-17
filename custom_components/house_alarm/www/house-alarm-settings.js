@@ -12,7 +12,7 @@
  * Every name that comes from Home Assistant is set as text, never as HTML.
  */
 (() => {
-  const PAGE_VERSION = "5";
+  const PAGE_VERSION = "6";
   const DOMAIN = "house_alarm";
   const INTEGRATION = `/config/integrations/integration/${DOMAIN}`;
   const MODES = ["home", "night", "away", "vacation"];
@@ -619,7 +619,7 @@
     /** The tab a setting is on. A test opens every tab and looks for all of them. */
     _tabOf(key) {
       if (ROLES.includes(key) || ["sensor_modes", "confirm_groups", "outage_alarm_sensors"].includes(key)) return "sensors";
-      if (/_(delay|persons)$|^(lock|persons|presence_sources|home_ssids|strict_unlock|home_window_\w+)$/.test(key) && key !== "fault_delay") return "arming";
+      if (/_(delay|persons)$|^(lock|persons|presence_sources|home_ssids|strict_unlock|lock_when_arming|home_window_\w+)$/.test(key) && key !== "fault_delay") return "arming";
       if (/^(intrusion|water|smoke|carbon_monoxide|gas|heat)_|^critical_alarms$/.test(key)) return "alarms";
       return "more";
     }
@@ -1342,6 +1342,7 @@
           this._field("lock", this._t("lock"), this._entityField("lock")),
           this._field("persons", this._t("residents"), this._entitiesField("persons", this._t("person"))),
           this._field("strict_unlock", this._t("unlock_enough"), [this._boolean("strict_unlock", { invert: true }), h("span", { class: "dim" }, this._t(this._get("strict_unlock") ? "unlock_not_enough_text" : "unlock_enough_text"))]),
+          this._field("lock_when_arming", this._label("lock_when_arming"), this._boolean("lock_when_arming")),
           this._field("presence_sources", this._t("presence"), this._entitiesField("presence_sources", this._t("presence_add"))),
           this._field("home_ssids", this._t("ssids"), [
             h("div", { class: "chips" }, names.map((name) => this._chip(name, () => this._set("home_ssids", without(names, name)), { focus: `remove:ssid:${name}` }))),
@@ -1356,7 +1357,9 @@
             }, this._t("window_title")),
             (start || end) && h("span", { class: "times", "data-setting": "home_window_end" }, time("home_window_start"), " – ", time("home_window_end")),
             this._house.errors.filter((e) => e.setting === "home_window_end").map((e) => h("div", { class: "error" }, this._errorText(e))),
-          ]))),
+          ]),
+          // Does nothing without the times.
+          (start || end) && this._field("home_window_lock", this._label("home_window_lock"), this._boolean("home_window_lock")))),
       ];
     }
 

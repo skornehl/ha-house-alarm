@@ -429,14 +429,15 @@ const TESTS = {
     const page = await Page.open({ settings: { strict_unlock: false, home_window_start: null, home_window_end: null, home_ssids: ["old"], siren: null, siren_tone: null, siren_volume: null } });
     await page.go("arming");
     check("unlocking is enough", page.at("switch:strict_unlock").getAttribute("aria-checked") === "true");
-    await page.press("switch:strict_unlock", "switch:home-window");
+    check("no locking at a time that is not set", !page.has("switch:home_window_lock"));
+    await page.press("switch:strict_unlock", "switch:lock_when_arming", "switch:home-window", "switch:home_window_lock");
     await page.type("time:home_window_start", "23:15");
     await page.type("number:away_exit_delay", "45");
     await page.type("ssid", " new ");
     await page.press("ssid-add", "remove:ssid:old");
     await page.press(`remove:persons:${ANSWER.settings.persons[0]}`);
     is("arming", page.draft, {
-      strict_unlock: true, home_window_start: "23:15:00", home_window_end: "06:00:00", away_exit_delay: 45, home_ssids: ["new"], persons: ANSWER.settings.persons.slice(1),
+      strict_unlock: true, lock_when_arming: true, home_window_start: "23:15:00", home_window_end: "06:00:00", home_window_lock: true, away_exit_delay: 45, home_ssids: ["new"], persons: ANSWER.settings.persons.slice(1),
     });
     await page.press("switch:home-window");
     check("no window again", !("home_window_start" in page.draft) && !("home_window_end" in page.draft));

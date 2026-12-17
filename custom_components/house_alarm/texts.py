@@ -114,6 +114,18 @@ ENGLISH: Mapping[str, str] = {
     "arming_title": "⚠️ Armed with open sensors",
     "arming_open": "Left out until closed: {sensors}.",
     "arming_unavailable": "Not answering: {sensors}.",
+    "not_locked_title": "🔓 The door is not locked",
+    "not_locked_door_open": "Not locked, because it is open: {sensors}.",
+    "not_locked_jammed": "{lock} is jammed.",
+    "not_locked_unavailable": "{lock} does not answer.",
+    "not_locked_failed": "{lock} could not be locked.",
+    "not_locked_timeout": "{lock} should be locked by now, but does not say so.",
+    "not_locked_unlocked_again": "{lock} said that it is locked, and then unlocked again.",
+    "not_locked_restarted": (
+        "Home Assistant restarted at that moment, so {lock} was not told to lock."
+    ),
+    "not_locked_armed": "The alarm is armed.",
+    "not_locked_disarmed": "The alarm is not armed.",
     "fault_title": "⚠️ Fault: {sensor}",
     "fault_unavailable": "{sensor} ({room}) has not answered for {minutes} min.",
     "fault_jammed": "{sensor} is jammed.",

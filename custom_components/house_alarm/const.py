@@ -49,6 +49,9 @@ CONF_STRICT_UNLOCK: Final = "strict_unlock"
 # Local times "HH:MM:SS"; both empty: no home window.
 CONF_HOME_WINDOW_START: Final = "home_window_start"
 CONF_HOME_WINDOW_END: Final = "home_window_end"
+# House Alarm has the door locked: when it is armed, when the home window starts.
+CONF_LOCK_WHEN_ARMING: Final = "lock_when_arming"
+CONF_HOME_WINDOW_LOCK: Final = "home_window_lock"
 # Minutes.
 CONF_FAULT_DELAY: Final = "fault_delay"
 CONF_TEST_MODE_DURATION: Final = "test_mode_duration"
@@ -155,6 +158,8 @@ DEFAULT_OPTIONS: Final[dict[str, Any]] = {
     CONF_AWAY_EXIT_DELAY: 30,
     CONF_AWAY_ENTRY_DELAY: 30,
     CONF_STRICT_UNLOCK: False,
+    CONF_LOCK_WHEN_ARMING: False,
+    CONF_HOME_WINDOW_LOCK: False,
     CONF_FAULT_DELAY: 5,
     CONF_TEST_MODE_DURATION: 60,
     CONF_WATER_END: EndPolicy.BUTTON.value,
@@ -220,6 +225,7 @@ EVENT_ENDED: Final = f"{DOMAIN}_ended"
 EVENT_OPEN_SENSORS: Final = f"{DOMAIN}_open_sensors"
 EVENT_FAULT: Final = f"{DOMAIN}_fault"
 EVENT_UNCONFIRMED: Final = f"{DOMAIN}_unconfirmed"
+EVENT_NOT_LOCKED: Final = f"{DOMAIN}_not_locked"
 
 # Panel states plus "acknowledged" (armed again after an alarm) and "standby"
 # (door locked, someone at home outside the home window).

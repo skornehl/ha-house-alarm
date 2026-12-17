@@ -35,8 +35,10 @@ from .const import (
     CONF_HOME_ENTRY_DELAY,
     CONF_HOME_EXIT_DELAY,
     CONF_HOME_WINDOW_END,
+    CONF_HOME_WINDOW_LOCK,
     CONF_HOME_WINDOW_START,
     CONF_LOCK,
+    CONF_LOCK_WHEN_ARMING,
     CONF_OUTAGE_ALARM,
     CONF_SENSOR_MODES,
     CONF_SENSORS,
@@ -276,6 +278,8 @@ def engine_config(hass: HomeAssistant, options: Mapping[str, Any]) -> EngineConf
         test_mode_duration=timedelta(minutes=option(options, CONF_TEST_MODE_DURATION)),
         home_window=home_window(options),
         time_zone=dt_util.get_default_time_zone(),
+        lock_when_arming=option(options, CONF_LOCK_WHEN_ARMING),
+        lock_at_window=option(options, CONF_HOME_WINDOW_LOCK),
     )
 
 

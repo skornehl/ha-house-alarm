@@ -181,6 +181,48 @@ Es gelten Ortszeiten, auch bei Sommer- und Winterzeit. Quittierst du einen
 Alarm, nachdem das Zeitfenster geendet hat, geht das Haus in Bereitschaft. Auf
 den Testmodus wirkt das Zeitfenster nicht.
 
+### Tür abschließen (optional)
+
+House Alarm kann das Schloss abschließen lassen. Dafür gibt es zwei Schalter,
+beide sind ab Werk aus:
+
+| Option | Was sie macht |
+|---|---|
+| Beim Scharfschalten abschließen | Von Hand geschärft (Panel, Karte, Aktion oder MQTT), in jedem Modus: Das Schloss schließt am Ende der Ausgangsverzögerung ab |
+| Zur Startzeit abschließen | Das Zeitfenster beginnt, jemand ist zu Hause und die Tür ist nicht abgeschlossen: Das Schloss schließt ab, und das schärft wie immer *zu Hause*. Ist schon von Hand geschärft, schließt es nur ab |
+
+- Es bekommt den Befehl einmal, und nur wenn es `unlocked` meldet. Aufschließen
+  lässt House Alarm nie. Ist es in dem Moment in Bewegung (Falle, Aufschließen,
+  Abschließen), bekommt es den Befehl, sobald es `unlocked` meldet, innerhalb von
+  30 Sekunden.
+- Sein `locked` schärft nichts, auch nicht, wenn jemand entschärft hat, während
+  es sich noch dreht. Das gilt 2 Minuten lang, oder bis es von `locking` zurück
+  auf `unlocked` geht; danach zählt Abschließen wie ein Schlüssel.
+- Nicht, solange ein Melder des Eingangswegs offen ist, egal an welcher Tür.
+  Schließt du die Tür danach, wird sie nicht nachträglich abgeschlossen. Ohne
+  einen solchen Melder weiß House Alarm nicht, ob die Tür offen ist, und lässt
+  abschließen.
+- Ist die Tür offen oder klemmt das Schloss, antwortet es nicht, meldet es einen
+  Fehler oder nicht innerhalb von 30 Sekunden `locked`, sagt das ein einziger
+  Push, und `house_alarm_not_locked` wird ausgelöst. Ein zweiter Versuch folgt
+  nicht. Von Hand geschärft, bleibt das Haus scharf; zur Startzeit bleibt es, wie
+  es war.
+- Meldet das Schloss in diesen 30 Sekunden wieder `unlocked`, schaltet das
+  unscharf wie jedes Aufschließen, und auch das sagt ein Push: Es kann das Schloss
+  selbst gewesen sein.
+- Hinter einer nicht abgeschlossenen Tür kann Aufschließen nicht entschärfen, und
+  wer sie öffnet, startet die Eingangsverzögerung oder den Alarm. Entschärfe dann
+  am Panel oder an der Karte.
+- Nie nach einem Neustart oder Neuladen, auch nicht, wenn die Ausgangsverzögerung
+  noch lief oder das Zeitfenster gerade begonnen hat. Bei der
+  Ausgangsverzögerung sagt das ein Push.
+- Nicht, wenn ein scharfes Haus den Modus wechselt, nicht nach **Alarm aus** und
+  nicht, wenn ein weiterer Alarmbereich an seinem eigenen Panel geschärft wird.
+- **Auch im Testmodus wird abgeschlossen:** Das ist kein Alarm.
+- House Alarm speichert keinen Code für das Schloss. Braucht deines einen, trag
+  ihn in Home Assistant als *Standardcode* des Schlosses ein.
+- Wer in dem Moment draußen ist, braucht einen Schlüssel.
+
 ### Alarmbereiche (optional)
 
 Ein Teil des Grundstücks mit eigenem Panel, zum Beispiel die Garage, ein
@@ -296,7 +338,9 @@ geöffnet hat. Die Seite hat dieselben Optionen, manche mit kürzeren Namen.
 | Ausgangsverzögerung (jemand / niemand zu Hause) | 0 s / 30 s | Nach dem Abschließen, bis die Anlage scharf ist |
 | Eingangsverzögerung (jemand / niemand zu Hause) | 0 s / 30 s | Wie lange der Eingangsweg offen sein darf |
 | Aufschließen braucht jemanden zu Hause | aus | Ist niemand zu Hause, startet Aufschließen nur die Eingangsverzögerung, oder es lässt die laufen, die die Tür gestartet hat. Unscharf wird es erst, wenn jemand zu Hause ist, oder mit dem Code. Das schützt davor, dass nach einem Einbruch von innen aufgeschlossen wird. Dafür gibt es einen Alarm, wenn jemand heimkommt, dessen Handy nicht erkannt wird |
+| Beim Scharfschalten abschließen | aus | Siehe *Tür abschließen (optional)* |
 | Zu Hause scharf ab / bis | – | Das Zeitfenster zu Hause, siehe *So entscheidet House Alarm*. Beide oder keine; leer schärft wie bisher bei jedem Abschließen |
+| Zur Startzeit abschließen | aus | Nur mit den beiden Uhrzeiten, siehe *Tür abschließen (optional)* |
 
 ### Melder
 
@@ -634,6 +678,7 @@ sich die Sprache, ein Name oder House Alarm selbst ändert.
 | `house_alarm_open_sensors` | `open`, `unavailable` (beim Schärfen, am Ende der Ausgangsverzögerung mit dem, was seitdem aufging, und wenn durch einen Moduswechsel offene Melder zählen) |
 | `house_alarm_fault` | `entity_id`, `reason` (`unavailable`, `jammed`) |
 | `house_alarm_unconfirmed` | `entity_id`, `sensor`, `room`, `mode`, `reason` (`open`, `unavailable`) |
+| `house_alarm_not_locked` | `entity_id` (das Schloss), `reason` (`door_open`, `jammed`, `unavailable`, `failed`, `timeout`, `unlocked_again`, `restarted`), `open` (die offenen Melder), `armed` |
 
 Jedes Event und jedes Hook-Skript hat außerdem `partition_id` (`main` oder einen
 festen Schlüssel für einen weiteren Alarmbereich) und `partition` (dessen Namen;
@@ -833,6 +878,7 @@ nicht mehr unscharf.
 | Kein Push | Das Handy ist ein Gerät der Mobile-App und für diese Art gewählt. Seine Aktion `notify.mobile_app_<name>` muss es geben. Fehlgeschlagene Aufrufe stehen im Log |
 | **Alarm aus** tut nichts | Das Log sagt, warum: ein Alarm, der vorbei ist, ein Handy, das diese Art nicht quittieren darf, oder ein Event, das nicht von einem Handy kam |
 | Ein Melder oder das Schloss antwortet nicht | Nach der Zeit für Störungen (ein blockiertes Schloss sofort): eine Warnung im Log, ein Push und `house_alarm_fault`; eine Info-Zeile, wenn es wieder da ist. Die Anlage arbeitet weiter |
+| Push „Die Tür ist nicht abgeschlossen“ | Er sagt, warum. Bei einem Fehler des Schlosses steht dessen Meldung im Log, zum Beispiel dass es einen Code braucht (siehe *Tür abschließen (optional)*) |
 | Push „Fehlt in Home Assistant“, Reparatur „fehlen Entitäten“ | Die Entität in den Einstellungen neu wählen, etwa nach dem Umzug eines Geräts in eine andere Integration (siehe *Wenn eine Entität gelöscht wird*) |
 | Die Einstellungsseite lädt nicht | Schalte unter **⋮ → Neu konfigurieren** *Das Zahnrad öffnet die Einstellungsseite* aus: Das Zahnrad öffnet wieder den Dialog. Konnte die Seite nicht eingerichtet werden, sagt das Log, warum |
 | Sirene bleibt still | Testmodus aus und der Sirenen-Schalter des Modus an? Einen Ton, den die Sirene ablehnt, lässt House Alarm weg (siehe Log) |

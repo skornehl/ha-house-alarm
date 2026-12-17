@@ -91,6 +91,8 @@ class Outputs:
         self._off_tries = 0
         self._off_retry: CALLBACK_TYPE | None = None
         self._unsub_siren: CALLBACK_TYPE | None = None
+        # Waits for a lock that was moving to say "unlocked".
+        self._lock_waits: CALLBACK_TYPE | None = None
 
     @callback
     def async_start(self) -> None:
@@ -131,6 +133,7 @@ class Outputs:
             self._unsub_siren = None
         self._cancel_siren_timer()
         self._cancel_off_retry()
+        self._stop_waiting_for_lock()
 
     @callback
     def _on_effect(self, effect: Effect) -> None:
@@ -214,16 +217,19 @@ class Outputs:
     async def _async_lock(self, since: datetime) -> None:
         """Lock the door, if it still has to be and the lock says it is unlocked.
 
-        Nothing else is a reason to: somebody may be opening or locking it right
-        now. Whether it worked, the lock has to say.
+        A lock that is moving (somebody opens the latch, unlocks or locks it) is
+        waited for: once it says "unlocked", it is told to lock, as long as House
+        Alarm still waits for that. Whether it worked, the lock has to say.
         """
         alarm = self._alarm
         lock = alarm.entity_id(alarm.engine.config.lock)
+        self._stop_waiting_for_lock()
         if not alarm.house.main.wants_lock(since):
             # Disarmed by whoever reacted to the arming.
             alarm.lock_failed(since)
             return
         if not self.hass.states.is_state(lock, LockState.UNLOCKED):
+            self._wait_for_lock(lock, since)
             return
         try:
             await self.hass.services.async_call(
@@ -233,6 +239,20 @@ class Outputs:
             # Whatever it is, the door is not locked.
             _LOGGER.error("Locking %s failed: %s", lock, err or type(err).__name__)
             alarm.lock_failed(since)
+
+    def _wait_for_lock(self, lock: str, since: datetime) -> None:
+        """Look again whenever the lock says something else."""
+
+        @callback
+        def again(_event: Event[EventStateChangedData]) -> None:
+            self.hass.async_create_task(self._async_lock(since), "house_alarm lock the door")
+
+        self._lock_waits = async_track_state_change_event(self.hass, [lock], again)
+
+    def _stop_waiting_for_lock(self) -> None:
+        if self._lock_waits is not None:
+            self._lock_waits()
+            self._lock_waits = None
 
     # Siren
 

@@ -192,7 +192,12 @@ beide sind ab Werk aus:
 | Zur Startzeit abschließen | Das Zeitfenster beginnt, jemand ist zu Hause und die Tür ist nicht abgeschlossen: Das Schloss schließt ab, und das schärft wie immer *zu Hause*. Ist schon von Hand geschärft, schließt es nur ab |
 
 - Es bekommt den Befehl einmal, und nur wenn es `unlocked` meldet. Aufschließen
-  lässt House Alarm nie.
+  lässt House Alarm nie. Ist es in dem Moment in Bewegung (Falle, Aufschließen,
+  Abschließen), bekommt es den Befehl, sobald es `unlocked` meldet, innerhalb von
+  30 Sekunden.
+- Sein `locked` schärft nichts, auch nicht, wenn jemand entschärft hat, während
+  es sich noch dreht. Das gilt 2 Minuten lang, oder bis es von `locking` zurück
+  auf `unlocked` geht; danach zählt Abschließen wie ein Schlüssel.
 - Nicht, solange ein Melder des Eingangswegs offen ist, egal an welcher Tür.
   Schließt du die Tür danach, wird sie nicht nachträglich abgeschlossen. Ohne
   einen solchen Melder weiß House Alarm nicht, ob die Tür offen ist, und lässt

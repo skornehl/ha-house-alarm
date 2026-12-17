@@ -257,13 +257,37 @@ def test_disarmed_while_the_lock_turns() -> None:
     assert statuses(house) == [Status.ARMING] * 2
 
 
+@pytest.mark.parametrize("told", [False, True])
+def test_a_slow_lock_answers_after_it_was_disarmed(told: bool) -> None:
+    """Also after its time, and after the push about it: nobody armed again."""
+    house = make()
+    house.arm(Mode.AWAY, T0)
+    house.tick(at(30))
+    if told:
+        assert house.tick(at(60)) == [NotLocked(NotLockedReason.TIMEOUT, True)]
+    house.disarm(at(70))
+    assert house.set_lock(LOCKED, at(30 + 115)) == []
+    assert statuses(house) == [Status.DISARMED] * 2
+
+
 def test_locked_by_hand_long_after_it_was_disarmed() -> None:
-    """The lock never answered: after its time, locking arms as usual."""
+    """The lock never answered: after two minutes, locking arms as usual."""
     house = make(someone=True)
     house.arm(Mode.HOME, T0)
     house.disarm(at(5))
-    house.set_lock(LOCKED, at(31))
+    house.set_lock(LOCKED, at(121))
     assert house.main.status is Status.ARMED_HOME
+
+
+def test_the_lock_gave_up() -> None:
+    """It went from "locking" back to "unlocked": the next "locked" is somebody's."""
+    house = make(someone=True)
+    house.arm(Mode.HOME, T0)
+    house.lock_stopped()
+    assert house.tick(at(30)) == [NotLocked(NotLockedReason.TIMEOUT, True)]
+    house.disarm(at(40))
+    house.set_lock(LOCKED, at(50))
+    assert (house.main.status, house.main.forced) == (Status.ARMED_HOME, False)
 
 
 def test_armed_again_while_the_lock_turns() -> None:
@@ -589,6 +613,21 @@ def test_the_window_locks_and_the_lock_unlocks_again() -> None:
         NotLocked(NotLockedReason.UNLOCKED_AGAIN, False)
     ]
     assert statuses(house) == [Status.DISARMED] * 2
+
+
+def test_armed_again_right_after_the_action_failed() -> None:
+    house = make(someone=True)
+    house.arm(Mode.HOME, T0)
+    house.lock_failed(T0, at(1))
+    house.tick(at(6))
+    house.disarm(at(8))
+    assert house.arm(Mode.HOME, at(10)) == [LockDoor(at(10))]
+    # Nor is a key the answer to it.
+    house.lock_failed(at(10), at(11))
+    house.tick(at(16))
+    house.disarm(at(18))
+    house.set_lock(LOCKED, at(20))
+    assert (house.main.status, house.main.forced) == (Status.ARMED_HOME, False)
 
 
 def test_an_action_of_before_fails() -> None:
@@ -917,7 +956,7 @@ def test_what_is_stored_of_the_lock_cannot_be_read() -> None:
     house = make(someone=True)
     house.arm(Mode.HOME, T0)
     data = house.as_dict()
-    data["engine"]["locking"] = ["soon"]
+    data["engine"]["locking"] = {"since": "soon"}
     again = House(*configs())
     again.load(data)
     assert again.unread == ["the lock"]
@@ -1152,25 +1191,129 @@ async def test_one_push_for_a_lock_that_fails(
     assert _pushes(phones) == [("⚠️ Fault: Front door lock", "Front door lock is jammed.")]
 
 
-@pytest.mark.parametrize("state", ["locking", "open", "opening", "unlocking"])
-async def test_a_lock_that_is_moving_is_not_told_anything(
+@pytest.mark.parametrize("state", ["open", "opening", "unlocking", "locking"])
+@pytest.mark.parametrize("then", ["unlocked", "locked", "jammed", "stays"])
+async def test_a_lock_that_is_moving(
     hass: HomeAssistant,
     house: dict[str, str],
     phones: dict[str, TestPhone],
     lock_calls: list[ServiceCall],
     freezer: FrozenDateTimeFactory,
     state: str,
+    then: str,
 ) -> None:
+    """Somebody opens the latch, unlocks or locks it: once it says "unlocked", it is told."""
     await setup_alarm(hass, _options(house, phones))
     await set_state(hass, FRONT_LOCK, state)
-    await _arm(hass)
+    await _arm(hass, "night")
     assert lock_calls == []
-    if state == "locking":
-        # Somebody does it already.
+    await later(hass, freezer, 12)
+    if then != "stays":
+        await set_state(hass, FRONT_LOCK, then)
+    assert len(lock_calls) == (then == "unlocked")
+    if then == "unlocked":
         await set_state(hass, FRONT_LOCK, "locked")
+    await later(hass, freezer, 20)
+    # Once, also when it moves again.
+    await set_state(hass, FRONT_LOCK, "unlocking")
+    await set_state(hass, FRONT_LOCK, "unlocked")
+    assert len(lock_calls) == (then == "unlocked")
+    pushes = _pushes(phones)
+    if then in ("unlocked", "locked"):
+        # Locked in time; unlocking later disarms as always.
+        assert (pushes, _panel(hass)) == ([], "disarmed")
+    elif then == "jammed":
+        assert pushes == [(NOT_LOCKED, "Front door lock is jammed. The alarm is armed.")]
+    else:
+        assert pushes == [(NOT_LOCKED, "Front door lock should be locked by now, but does not say so. The alarm is armed.")]
+
+
+async def test_armed_again_while_the_lock_is_moving(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    lock_calls: list[ServiceCall],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    await setup_alarm(hass, _options(house, phones))
+    panel = {"entity_id": entity(hass, "alarm_control_panel", "panel")}
+    await set_state(hass, FRONT_LOCK, "opening")
+    await _arm(hass)
+    await hass.services.async_call("alarm_control_panel", "alarm_disarm", panel, blocking=True)
+    await _arm(hass, "night")
+    await set_state(hass, FRONT_LOCK, "open")
+    await set_state(hass, FRONT_LOCK, "unlocked")
+    assert len(lock_calls) == 1
+
+
+async def test_a_lock_that_is_moving_until_it_is_too_late(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    lock_calls: list[ServiceCall],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    await setup_alarm(hass, _options(house, phones))
+    await set_state(hass, FRONT_LOCK, "opening")
+    await _arm(hass)
     await later(hass, freezer, 31)
-    message = "Front door lock should be locked by now, but does not say so. The alarm is armed."
-    assert _pushes(phones) == ([] if state == "locking" else [(NOT_LOCKED, message)])
+    assert len(_pushes(phones)) == 1
+    await set_state(hass, FRONT_LOCK, "unlocked")
+    assert lock_calls == []
+    # Nothing turns: the next arming tells it again.
+    panel = {"entity_id": entity(hass, "alarm_control_panel", "panel")}
+    await hass.services.async_call("alarm_control_panel", "alarm_disarm", panel, blocking=True)
+    await _arm(hass, "night")
+    assert len(lock_calls) == 1
+
+
+async def test_a_slow_lock_after_disarming(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    lock_calls: list[ServiceCall],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """It says "locked" long after it was told, and after somebody disarmed."""
+    await setup_alarm(hass, _options(house, phones))
+    await _arm(hass, "away")
+    await later(hass, freezer, 31)
+    assert len(lock_calls) == 1
+    await set_state(hass, FRONT_LOCK, "locking")
+    await later(hass, freezer, 3)
+    await hass.services.async_call(
+        "alarm_control_panel", "alarm_disarm", {"entity_id": entity(hass, "alarm_control_panel", "panel")}, blocking=True
+    )
+    await later(hass, freezer, 37)
+    await set_state(hass, FRONT_LOCK, "locked")
+    await later(hass, freezer, 60)
+    assert _panel(hass) == "disarmed"
+    # A key later is a key.
+    await set_state(hass, FRONT_LOCK, "unlocked")
+    await set_state(hass, FRONT_LOCK, "locked")
+    assert _panel(hass) == "arming"
+
+
+async def test_a_lock_that_gives_up(
+    hass: HomeAssistant,
+    house: dict[str, str],
+    phones: dict[str, TestPhone],
+    lock_calls: list[ServiceCall],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """From "locking" back to "unlocked": then a key arms at once."""
+    await setup_alarm(hass, _options(house, phones))
+    await _arm(hass)
+    await set_state(hass, FRONT_LOCK, "locking")
+    await set_state(hass, FRONT_LOCK, "unlocked")
+    await later(hass, freezer, 31)
+    assert len(_pushes(phones)) == 1
+    await hass.services.async_call(
+        "alarm_control_panel", "alarm_disarm", {"entity_id": entity(hass, "alarm_control_panel", "panel")}, blocking=True
+    )
+    await later(hass, freezer, 5)
+    await set_state(hass, FRONT_LOCK, "locked")
+    assert _panel(hass) == "arming"
 
 
 async def test_the_lock_unlocks_again_by_itself(

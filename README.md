@@ -182,6 +182,11 @@ off by default:
 | Lock the door at the start time | The home window starts, someone is at home and the door is not locked: the lock locks, and that arms *home* as always. Armed by hand already, it only locks |
 
 - It is told once, and only when it says `unlocked`. House Alarm never unlocks.
+  One that is moving at that moment (latch, unlocking, locking) is told once it
+  says `unlocked`, within 30 seconds.
+- Its `locked` arms nothing, also when somebody disarmed while it was still
+  turning. That holds for 2 minutes, or until it goes from `locking` back to
+  `unlocked`; after that, locking counts like a key.
 - Not while a sensor of the entry route is open, whichever door that is. Closing
   the door afterwards does not lock it. Without such a sensor, House Alarm does
   not know whether the door is open, and has it locked.

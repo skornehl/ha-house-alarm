@@ -120,6 +120,10 @@ class House:
                     follower.lock = follower.lock_position = state
         return self._finish(effects, now)
 
+    def lock_stopped(self) -> None:
+        """The lock went from "locking" back to "unlocked"."""
+        self.main.lock_stopped()
+
     def lock_failed(self, since: datetime, now: datetime) -> list[Effect]:
         """The action to lock the door failed."""
         return self._finish(self.main.lock_failed(since, now), now)

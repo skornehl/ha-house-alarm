@@ -648,6 +648,10 @@ class HouseAlarm:
         now = dt_util.utcnow()
         effects: list[Effect] = []
         if entity_id == self._lock and (locked := lock_state(new_state)) is not None:
+            old = event.data["old_state"]
+            if locked is LockState.UNLOCKED and old is not None and old.state == "locking":
+                # It gave up, so the next "locked" is somebody's.
+                self.house.lock_stopped()
             effects += self.house.set_lock(locked, now)
         if entity_id in self._presence:
             effects += self.house.set_presence(self._anyone_home(), now)

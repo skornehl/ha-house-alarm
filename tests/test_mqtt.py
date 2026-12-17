@@ -14,6 +14,7 @@ from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_fire_mqtt_message,
     async_fire_time_changed,
+    async_mock_service,
 )
 
 from custom_components.house_alarm.const import ARMED_BY_HAND, CONF_ARMED_BY, DOMAIN
@@ -34,6 +35,7 @@ from .conftest import (
     DOOR,
     GATE,
     LOCK,
+    PERSON_A,
     entity,
     make_options,
     make_partition,
@@ -678,3 +680,15 @@ async def test_users_deleted_while_a_command_waits(
     assert results(mqtt_mock) == [{"command": "DISARM", "result": "no_codes"}]
     assert entry.runtime_data.engine.status is not Status.DISARMED
 
+
+
+async def test_arming_over_mqtt_locks_the_door(
+    hass: HomeAssistant, house: dict[str, str], mqtt_mock: MagicMock
+) -> None:
+    """Like every other way of arming by hand."""
+    calls = async_mock_service(hass, "lock", "lock")
+    await setup_mqtt_house(hass, house, lock_when_arming=True, home_exit_delay=0)
+    await set_state(hass, PERSON_A, "home")
+    await command(hass, "ARM_NIGHT")
+    assert results(mqtt_mock)[-1] == {"command": "ARM_NIGHT", "result": "ok"}
+    assert [call.data for call in calls] == [{"entity_id": LOCK}]

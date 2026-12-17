@@ -41,6 +41,9 @@ SAME_INCIDENT = timedelta(minutes=15)
 LOCK_TIMEOUT = timedelta(seconds=30)
 # Locking failed: in this time the lock may still say why (jammed, gone).
 LOCK_SETTLE = timedelta(seconds=5)
+# A "locked" this late is still the answer to us, unless the lock said something
+# else in between. Later it is somebody with a key.
+LOCK_ANSWER = timedelta(minutes=2)
 # The home window starts when its time has come, not hours later because the
 # computer was asleep.
 ON_TIME = timedelta(seconds=30)
@@ -613,6 +616,8 @@ class Engine:
         self._missing: set[str] = set()
         # When the lock was told to lock; None once it answered.
         self._locking: datetime | None = None
+        # Until then "locked" is the answer to us, see ``LOCK_ANSWER``.
+        self._answer_until: datetime | None = None
         # What it answers then arms nothing: it was armed already, and may have
         # been disarmed since.
         self._locking_only = False
@@ -1034,10 +1039,12 @@ class Engine:
     def locks_silently(self, now: datetime) -> bool:
         """Return whether "locked" would be the answer to us and arm nothing."""
         return (
-            self._locking_only
-            and self._locking is not None
-            and now - self._locking <= LOCK_TIMEOUT
+            self._locking_only and self._answer_until is not None and now <= self._answer_until
         )
+
+    def lock_stopped(self) -> None:
+        """The lock went from "locking" back to "unlocked": what it does next is somebody's."""
+        self._answer_until = None
 
     def lock_failed(self, since: datetime, now: datetime) -> list[Effect]:
         """The action to lock the door failed; it is told in a moment."""
@@ -1085,6 +1092,7 @@ class Engine:
             # Disarmed and armed again while the lock still turns.
             return []
         self._locking = now
+        self._answer_until = now + LOCK_ANSWER
         return [LockDoor(now)]
 
     def _not_locked(
@@ -1102,15 +1110,21 @@ class Engine:
 
     def _stop_locking(self) -> None:
         self._deadlines.pop(_LOCK, None)
-        self._locking = None
+        self._locking = self._answer_until = None
         self._lock_failed = False
         self._lock_awaited = False
         self._locked_until = None
 
     def _on_lock_timeout(self) -> list[Effect]:
-        """The lock did not say "locked" in time."""
+        """The lock did not say "locked" in time.
+
+        It may still: that is the answer to us for a while, see ``LOCK_ANSWER``.
+        """
         failed, told = self._lock_failed, self._locking is not None
-        self._stop_locking()
+        self._lock_failed = self._lock_awaited = False
+        if failed:
+            # Nothing turns, so arming again tells it again.
+            self._locking = self._answer_until = None
         if self._config.lock in self._missing:
             return []
         if self.lock is LockState.UNAVAILABLE:
@@ -1912,7 +1926,13 @@ class Engine:
             **({"arms_later": True} if self._arms_later else {}),
             **({"handled": handled} if handled else {}),
             **(
-                {"locking": [self._locking.isoformat(), self._locking_only]}
+                {
+                    "locking": {
+                        "since": self._locking.isoformat(),
+                        "silent": self._locking_only,
+                        "answer": self._answer_until.isoformat() if self._answer_until else None,
+                    }
+                }
                 if self._locking
                 else {}
             ),
@@ -2019,9 +2039,13 @@ class Engine:
         engine._detected = {s for s in detected if s in known}
         engine._arms_later = data.get("arms_later", False)
         if (stored := data.get("locking")) and (
-            locking := read(lambda v: (datetime.fromisoformat(v[0]), v[1]), stored, "the lock")
+            locking := read(
+                lambda v: (datetime.fromisoformat(v["since"]), v["silent"], _moment(v["answer"])),
+                stored,
+                "the lock",
+            )
         ):
-            engine._locking, engine._locking_only = locking
+            engine._locking, engine._locking_only, engine._answer_until = locking
         engine._handled = {
             s: handled
             for s, item in data.get("handled", {}).items()

@@ -303,8 +303,10 @@
           "away_exit_delay": "Ausgangsverzögerung, wenn niemand zu Hause ist",
           "away_entry_delay": "Eingangsverzögerung, wenn niemand zu Hause ist",
           "strict_unlock": "Aufschließen braucht jemanden zu Hause",
+          "lock_when_arming": "Beim Scharfschalten abschließen",
           "home_window_start": "Zu Hause scharf ab",
-          "home_window_end": "Zu Hause scharf bis"
+          "home_window_end": "Zu Hause scharf bis",
+          "home_window_lock": "Zur Startzeit abschließen"
         },
         "data_description": {
           "lock": "Abgeschlossen heißt scharf, aufgeschlossen unscharf.",
@@ -316,8 +318,10 @@
           "away_exit_delay": "Sekunden nach dem Abschließen, bis die Anlage scharf ist.",
           "away_entry_delay": "Sekunden, die der Eingangsweg offen sein darf, bevor der Alarm losgeht.",
           "strict_unlock": "Ist niemand zu Hause, startet Aufschließen nur die Eingangsverzögerung, oder es lässt die laufen, die die Tür gestartet hat. Unscharf wird es erst, wenn jemand zu Hause ist (oder mit dem Code), sonst geht der Alarm los. Schützt vor Aufschließen von innen nach einem Einbruch, kostet aber einen Alarm, wenn jemand heimkommt, dessen Handy nicht erkannt wird.",
+          "lock_when_arming": "Schaltest du die Anlage von Hand scharf, egal in welchem Modus, schließt das Schloss am Ende der Ausgangsverzögerung ab. Solange ein Melder des Eingangswegs offen ist, schließt es nicht ab. Ist die Tür dann nicht abgeschlossen, kommt ein Push. Das gilt auch im Testmodus. Wer draußen ist, braucht einen Schlüssel.",
           "home_window_start": "Ist jemand zu Hause, ist die Anlage nur zwischen diesen beiden Uhrzeiten scharf, jeden Tag und in Ortszeit (über Mitternacht geht, etwa 22:00 bis 06:00). Außerhalb wartet die abgeschlossene Tür: Sie schärft zur Startzeit, oder abwesend, sobald niemand mehr zu Hause ist. Beide leer lassen, um wie bisher bei jedem Abschließen zu schärfen.",
-          "home_window_end": "Zu dieser Uhrzeit wird eine zu Hause geschärfte Anlage ohne Push unscharf. Ist niemand zu Hause, entscheidet allein das Schloss, zu jeder Zeit."
+          "home_window_end": "Zu dieser Uhrzeit wird eine zu Hause geschärfte Anlage ohne Push unscharf. Ist niemand zu Hause, entscheidet allein das Schloss, zu jeder Zeit.",
+          "home_window_lock": "Ist zur Startzeit jemand zu Hause und die Tür nicht abgeschlossen, schließt das Schloss ab, und das schärft wie sonst auch. Klappt das nicht, bleibt die Anlage, wie sie ist, und es kommt ein Push. Nur mit den beiden Uhrzeiten darüber."
         }
       },
       "sensors": {
@@ -863,6 +867,16 @@
     "arming_title": "⚠️ Scharf mit offenen Meldern",
     "arming_open": "Bis zum Schließen ausgenommen: {sensors}.",
     "arming_unavailable": "Antworten nicht: {sensors}.",
+    "not_locked_title": "🔓 Die Tür ist nicht abgeschlossen",
+    "not_locked_door_open": "Nicht abgeschlossen, weil offen: {sensors}.",
+    "not_locked_jammed": "{lock} klemmt.",
+    "not_locked_unavailable": "{lock} antwortet nicht.",
+    "not_locked_failed": "{lock} ließ sich nicht abschließen.",
+    "not_locked_timeout": "{lock} sollte abschließen, meldet aber nicht, dass abgeschlossen ist.",
+    "not_locked_unlocked_again": "{lock} hat abgeschlossen gemeldet und dann wieder aufgeschlossen.",
+    "not_locked_restarted": "Home Assistant wurde in dem Moment neu gestartet. Deshalb hat {lock} nicht abgeschlossen.",
+    "not_locked_armed": "Die Anlage ist scharf.",
+    "not_locked_disarmed": "Die Anlage ist nicht scharf.",
     "fault_title": "⚠️ Störung: {sensor}",
     "fault_unavailable": "{sensor} ({room}) antwortet seit {minutes} min nicht.",
     "fault_jammed": "{sensor} ist blockiert.",

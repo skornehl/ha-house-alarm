@@ -59,9 +59,11 @@ from .const import (
     CONF_HOME_EXIT_DELAY,
     CONF_HOME_SSIDS,
     CONF_HOME_WINDOW_END,
+    CONF_HOME_WINDOW_LOCK,
     CONF_HOME_WINDOW_START,
     CONF_INTERIOR_SENSORS,
     CONF_LOCK,
+    CONF_LOCK_WHEN_ARMING,
     CONF_MQTT_COMMANDS,
     CONF_MQTT_NAME,
     CONF_MQTT_STATE,
@@ -164,8 +166,10 @@ GENERAL_SCHEMA = vol.Schema(
         vol.Required(CONF_AWAY_EXIT_DELAY): number_field(600, "s"),
         vol.Required(CONF_AWAY_ENTRY_DELAY): number_field(600, "s"),
         vol.Required(CONF_STRICT_UNLOCK): BooleanSelector(),
+        vol.Required(CONF_LOCK_WHEN_ARMING, default=False): BooleanSelector(),
         vol.Optional(CONF_HOME_WINDOW_START): TimeSelector(),
         vol.Optional(CONF_HOME_WINDOW_END): TimeSelector(),
+        vol.Required(CONF_HOME_WINDOW_LOCK, default=False): BooleanSelector(),
     }
 )
 HOME_WINDOW = (CONF_HOME_WINDOW_START, CONF_HOME_WINDOW_END)

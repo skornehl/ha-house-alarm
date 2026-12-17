@@ -1,4 +1,4 @@
-"""Siren, hook scripts and bus events of the alarms."""
+"""Siren, hook scripts, the door lock and bus events of the alarms."""
 from __future__ import annotations
 
 from collections.abc import Coroutine
@@ -7,6 +7,7 @@ import logging
 import math
 from typing import TYPE_CHECKING, Any
 
+from homeassistant.components.lock.const import DOMAIN as LOCK_DOMAIN, LockState
 from homeassistant.components.siren.const import (
     ATTR_DURATION,
     ATTR_TONE,
@@ -16,6 +17,7 @@ from homeassistant.components.siren.const import (
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
+    SERVICE_LOCK,
     STATE_OFF,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
@@ -37,6 +39,7 @@ from .const import (
     EVENT_ACKNOWLEDGED,
     EVENT_ENDED,
     EVENT_FAULT,
+    EVENT_NOT_LOCKED,
     EVENT_OPEN_SENSORS,
     EVENT_TRIGGERED,
     EVENT_UNCONFIRMED,
@@ -52,6 +55,8 @@ from .engine import (
     Effect,
     FaultReported,
     Incident,
+    LockDoor,
+    NotLocked,
     SensorUnconfirmed,
 )
 from .helpers import option, resolve
@@ -70,7 +75,7 @@ _AWAY = (STATE_UNAVAILABLE, STATE_UNKNOWN)
 
 
 class Outputs:
-    """Turns the siren on and off, starts the hook scripts, fires bus events."""
+    """Turns the siren on and off, starts the hook scripts, locks the door, fires bus events."""
 
     def __init__(self, alarm: HouseAlarm) -> None:
         """Prepare; ``async_start`` subscribes."""
@@ -184,6 +189,50 @@ class Outputs:
             )
         elif isinstance(effect, SensorUnconfirmed):
             bus.async_fire(EVENT_UNCONFIRMED, alarm.unconfirmed_values(effect))
+        elif isinstance(effect, LockDoor):
+            # Not a task of the entry: a slow lock would hold up a reload, and
+            # cancelling it could leave the door half locked.
+            self.hass.async_create_task(
+                self._async_lock(effect.since), "house_alarm lock the door"
+            )
+        elif isinstance(effect, NotLocked):
+            lock = alarm.entity_id(alarm.engine.config.lock)
+            _LOGGER.warning("%s is not locked: %s", lock, effect.reason.value)
+            bus.async_fire(
+                EVENT_NOT_LOCKED,
+                {
+                    "entity_id": lock,
+                    "reason": effect.reason.value,
+                    "open": [alarm.entity_id(s) for s in effect.sensors],
+                    "armed": effect.armed,
+                    **alarm.partition_values(effect.partition),
+                },
+            )
+
+    # The door
+
+    async def _async_lock(self, since: datetime) -> None:
+        """Lock the door, if it still has to be and the lock says it is unlocked.
+
+        Nothing else is a reason to: somebody may be opening or locking it right
+        now. Whether it worked, the lock has to say.
+        """
+        alarm = self._alarm
+        lock = alarm.entity_id(alarm.engine.config.lock)
+        if not alarm.house.main.wants_lock(since):
+            # Disarmed by whoever reacted to the arming.
+            alarm.lock_failed(since)
+            return
+        if not self.hass.states.is_state(lock, LockState.UNLOCKED):
+            return
+        try:
+            await self.hass.services.async_call(
+                LOCK_DOMAIN, SERVICE_LOCK, {ATTR_ENTITY_ID: lock}, blocking=True
+            )
+        except Exception as err:
+            # Whatever it is, the door is not locked.
+            _LOGGER.error("Locking %s failed: %s", lock, err or type(err).__name__)
+            alarm.lock_failed(since)
 
     # Siren
 

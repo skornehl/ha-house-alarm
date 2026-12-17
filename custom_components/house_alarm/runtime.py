@@ -454,6 +454,11 @@ class HouseAlarm:
         )
 
     @callback
+    def lock_failed(self, since: datetime) -> None:
+        """Locking the door did not work."""
+        self._handle(self.house.lock_failed(since, dt_util.utcnow()))
+
+    @callback
     def test_alarm(
         self, kind: Kind, mode: Mode | None, siren: bool, partition: str = MAIN
     ) -> None:

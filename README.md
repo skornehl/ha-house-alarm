@@ -171,6 +171,37 @@ The times are local times and follow summer and winter time. An alarm that is
 acknowledged after the window ended leaves the house in standby. Test mode is
 not affected by the window.
 
+### Locking the door (optional)
+
+House Alarm can have the lock lock the door. There are two switches for it, both
+off by default:
+
+| Option | What it does |
+|---|---|
+| Lock the door when arming | Armed by hand (panel, card, action or MQTT), in any mode: the lock locks at the end of the exit delay |
+| Lock the door at the start time | The home window starts, someone is at home and the door is not locked: the lock locks, and that arms *home* as always. Armed by hand already, it only locks |
+
+- It is told once, and only when it says `unlocked`. House Alarm never unlocks.
+- Not while a sensor of the entry route is open, whichever door that is. Closing
+  the door afterwards does not lock it. Without such a sensor, House Alarm does
+  not know whether the door is open, and has it locked.
+- If the door is open or the lock is jammed, does not answer, reports an error or
+  does not say `locked` within 30 seconds, one push says so, and
+  `house_alarm_not_locked` is fired. Nothing is tried again. Armed by hand, the
+  house stays armed; at the start time it stays as it was.
+- If the lock says `unlocked` again in these 30 seconds, that disarms like any
+  unlocking, and a push says so as well: it may have been the lock itself.
+- Behind a door that is not locked, unlocking cannot disarm, and opening the door
+  starts the entry delay or the alarm. Disarm on the panel or the card then.
+- Never after a restart or a reload, not even when the exit delay was still
+  running or the window has just started. A push says so for the exit delay.
+- Not when an armed house changes its mode, not after **Alarm off**, and not when
+  a further partition is armed on its own panel.
+- **The door is also locked in test mode:** that is no alarm.
+- House Alarm keeps no code for the lock. If yours needs one, set it as the
+  *default code* of the lock in Home Assistant.
+- Whoever is outside at that moment needs a key.
+
 ### Partitions (optional)
 
 A part of the property with a panel of its own, for example the garage, a shed
@@ -280,7 +311,9 @@ page has the same options, some with shorter names.
 | Exit delay (someone / nobody at home) | 0 s / 30 s | After locking, before it is armed |
 | Entry delay (someone / nobody at home) | 0 s / 30 s | How long the entry route may be open |
 | Unlocking needs someone at home | off | When nobody is at home, unlocking only starts the entry delay, or keeps the one the door started; it disarms once someone is at home or with the code. Guards against unlocking from inside after breaking in, at the cost of an alarm when someone comes home whose phone is not seen |
+| Lock the door when arming | off | See *Locking the door (optional)* |
 | Armed at home from / until | – | Home window, see *How it decides*. Both or neither; empty arms at every locking as before |
+| Lock the door at the start time | off | Only with the two times, see *Locking the door (optional)* |
 
 ### Sensors
 
@@ -597,6 +630,7 @@ device. They stay when the language, a name or House Alarm itself changes.
 | `house_alarm_open_sensors` | `open`, `unavailable` (when arming, at the end of the exit delay what was opened since, and when a change of the mode makes open sensors count) |
 | `house_alarm_fault` | `entity_id`, `reason` (`unavailable`, `jammed`) |
 | `house_alarm_unconfirmed` | `entity_id`, `sensor`, `room`, `mode`, `reason` (`open`, `unavailable`) |
+| `house_alarm_not_locked` | `entity_id` (the lock), `reason` (`door_open`, `jammed`, `unavailable`, `failed`, `timeout`, `unlocked_again`, `restarted`), `open` (the open sensors), `armed` |
 
 Every event and hook script also has `partition_id` (`main`, or a fixed key for
 a further partition) and `partition` (its name; the main partition has the one of
@@ -782,6 +816,7 @@ lock, locking no longer arms and unlocking no longer disarms.
 | No push | The phone is a Mobile App device and is picked for that kind. Its notify action `notify.mobile_app_<name>` must exist. Failed calls are logged |
 | **Alarm off** does nothing | The log says why: an alarm that is over, a phone that may not acknowledge that kind, or an event that did not come from a phone |
 | A sensor or the lock does not answer | After the fault delay (a jammed lock at once): a warning in the log, a push and `house_alarm_fault`; an info line when it is back. The alarm keeps working |
+| Push "The door is not locked" | It says why. For an error of the lock, the log has its message, for example that it needs a code (see *Locking the door (optional)*) |
 | Push "Missing in Home Assistant", repair issue "misses entities" | Pick the entity again in the settings, for example after moving a device to another integration (see *When an entity is deleted*) |
 | The settings page does not load | Switch off *The gear opens the settings page* under **⋮ → Reconfigure**: the gear opens the dialog again. When the page could not be set up, the log says why |
 | Siren silent | Test mode is off and the siren switch of the mode is on. A tone the siren rejects is left out (see the log) |

@@ -12,6 +12,8 @@ door waits (standby) for the window to start or for everybody to leave.
 "Night" and "vacation" are armed by hand only; they use the settings of "home"
 and "away" and do not follow presence. Every sensor counts in the modes of its
 role unless the options say otherwise.
+The main partition can have the door locked itself, when it is armed or when the
+home window starts. It never does after a restart, and never unlocks.
 A sensor can raise an alarm when it stops answering while armed, and sensors of
 a confirmation group only raise one together.
 Water, smoke, carbon monoxide, gas and heat are always armed and share the
@@ -34,6 +36,14 @@ MAIN = "main"
 # detects again after "Alarm off". Enough for a restart of a hub, the router or
 # Home Assistant; what happened in a longer time nobody knows.
 SAME_INCIDENT = timedelta(minutes=15)
+# The lock has to say "locked" in this time after it was told to lock, and not
+# take it back: some say "unlocked" again after a few seconds.
+LOCK_TIMEOUT = timedelta(seconds=30)
+# Locking failed: in this time the lock may still say why (jammed, gone).
+LOCK_SETTLE = timedelta(seconds=5)
+# The home window starts when its time has come, not hours later because the
+# computer was asleep.
+ON_TIME = timedelta(seconds=30)
 
 
 class Kind(StrEnum):
@@ -169,6 +179,22 @@ class FaultReason(StrEnum):
     JAMMED = "jammed"
 
 
+class NotLockedReason(StrEnum):
+    """Why the door is not locked although House Alarm should have locked it."""
+
+    DOOR_OPEN = "door_open"
+    JAMMED = "jammed"
+    UNAVAILABLE = "unavailable"
+    # The action failed, for example for a lock that wants a code.
+    FAILED = "failed"
+    # The lock did not say that it is locked.
+    TIMEOUT = "timeout"
+    # It did, and then said "unlocked".
+    UNLOCKED_AGAIN = "unlocked_again"
+    # Armed before a restart: nothing locks the door after it.
+    RESTARTED = "restarted"
+
+
 @dataclass(frozen=True, slots=True)
 class ModeSettings:
     """Delays of one armed mode."""
@@ -230,6 +256,10 @@ class EngineConfig:
     # day (over midnight when start is later). None: whenever the door is locked.
     home_window: tuple[time, time] | None = None
     time_zone: tzinfo = UTC
+    # Main partition only: have the door locked when it is armed, and when the
+    # home window starts with someone at home.
+    lock_when_arming: bool = False
+    lock_at_window: bool = False
     # Gets the signals of the main partition from the house (see house.py),
     # which also decides whether an unlocked door counts with ``strict_unlock``.
     follows: bool = False
@@ -418,6 +448,26 @@ class SensorUnconfirmed:
 
 
 @dataclass(frozen=True, slots=True)
+class LockDoor:
+    """The door has to be locked."""
+
+    # When it was asked for, to tell an answer that comes late.
+    since: datetime
+    partition: str = MAIN
+
+
+@dataclass(frozen=True, slots=True)
+class NotLocked:
+    """The door should be locked by now, but it is not."""
+
+    reason: NotLockedReason
+    armed: bool
+    # What is open.
+    sensors: tuple[str, ...] = ()
+    partition: str = MAIN
+
+
+@dataclass(frozen=True, slots=True)
 class _Hit:
     """When a sensor of a confirmation group detected last."""
 
@@ -444,6 +494,8 @@ type Effect = (
     | FaultReported
     | SensorUnconfirmed
     | PartitionsOff
+    | LockDoor
+    | NotLocked
 )
 
 _EXIT = "exit"
@@ -454,6 +506,8 @@ _AGAIN = "again"
 _LEAVING = "leaving"
 _TEST_MODE = "test_mode"
 _WINDOW = "home_window"
+# The lock has to say "locked" until then.
+_LOCK = "lock"
 _END = "end:"
 _FAULT = "fault:"
 
@@ -557,6 +611,23 @@ class Engine:
         self._window: tuple[time, time] | None = None
         # No longer in Home Assistant; told apart from the faults.
         self._missing: set[str] = set()
+        # When the lock was told to lock; None once it answered.
+        self._locking: datetime | None = None
+        # What it answers then arms nothing: it was armed already, and may have
+        # been disarmed since.
+        self._locking_only = False
+        # Locking failed, which is told unless the lock itself says why.
+        self._lock_failed = False
+        # The lock does not answer right now; it is told to lock once it does.
+        # Not stored: nothing locks after a restart.
+        self._lock_awaited = False
+        # Locked by us: when it is unlocked again until then, it is told. Not
+        # stored, as a restart is no time to say who moved the lock.
+        self._locked_until: datetime | None = None
+        # The exit delay is from before a restart.
+        self._interrupted = False
+        # After a restart or reload, until the house knows what is open now.
+        self.starting = False
 
     # Views
 
@@ -649,17 +720,32 @@ class Engine:
         self.lock = state
         lock = self._config.lock
         if state is LockState.JAMMED:
-            return self._report_fault(lock, FaultReason.JAMMED)
+            waiting = _LOCK in self._deadlines
+            self._stop_locking()
+            return self._not_locked(NotLockedReason.JAMMED) if waiting else (
+                self._report_fault(lock, FaultReason.JAMMED)
+            )
         if state is LockState.UNAVAILABLE:
             self._start_fault(lock, now)
             return []
         self._clear_fault(lock)
         if state is self.lock_position:
-            return []
+            return self._lock_door(now, silently=self._locking_only) if self._lock_awaited else []
         self.lock_position = state
         if state is LockState.LOCKED:
-            return self._on_locked(now)
-        return self._on_unlocked(now)
+            silent = self.locks_silently(now)
+            ours = self._locking if _LOCK in self._deadlines else None
+            self._stop_locking()
+            self._locked_until = ours + LOCK_TIMEOUT if ours else None
+            return [] if silent else self._on_locked(now)
+        again = self._locked_until is not None and now <= self._locked_until
+        self._stop_locking()
+        effects = self._on_unlocked(now)
+        if again:
+            # By a person or by itself, nobody can tell: whoever relies on the
+            # locked door has to know.
+            effects += self._not_locked(NotLockedReason.UNLOCKED_AGAIN)
+        return effects
 
     def set_presence(self, anyone_home: bool, now: datetime) -> list[Effect]:
         """Handle a change of "anyone at home"."""
@@ -930,10 +1016,109 @@ class Engine:
         """Run every deadline that is due."""
         effects: list[Effect] = []
         while due := [(when, key) for key, when in self._deadlines.items() if when <= now]:
-            _, key = min(due)
+            when, key = min(due)
             del self._deadlines[key]
-            effects.extend(self._on_deadline(key, now))
+            if key == _WINDOW:
+                on_time = not self.starting and now - when < ON_TIME
+                effects += self._on_window(now, on_time=on_time)
+            else:
+                effects += self._on_deadline(key, now)
         return [*effects, *self.end_test_alarms(now)]
+
+    # The lock
+
+    def wants_lock(self, since: datetime) -> bool:
+        """Return whether the door still has to be locked."""
+        return self._locking == since and _LOCK in self._deadlines
+
+    def locks_silently(self, now: datetime) -> bool:
+        """Return whether "locked" would be the answer to us and arm nothing."""
+        return (
+            self._locking_only
+            and self._locking is not None
+            and now - self._locking <= LOCK_TIMEOUT
+        )
+
+    def lock_failed(self, since: datetime, now: datetime) -> list[Effect]:
+        """The action to lock the door failed; it is told in a moment."""
+        if self._locking != since:
+            return []
+        if _LOCK not in self._deadlines:
+            # Disarmed in the meantime. The next "locked" is not from us.
+            self._stop_locking()
+            return []
+        self._lock_failed = True
+        self._deadlines[_LOCK] = now + LOCK_SETTLE
+        return []
+
+    def _lock_door(
+        self, now: datetime, *, silently: bool, interrupted: bool = False
+    ) -> list[Effect]:
+        """Have the door locked, or tell why not.
+
+        ``silently``: it is armed already, so "locked" arms nothing then.
+        """
+        if self.lock_position is LockState.LOCKED or self._config.lock in self._missing:
+            return []
+        # Waited for already: told once, with what is known now.
+        self._deadlines.pop(_LOCK, None)
+        self._lock_awaited = False
+        if interrupted or self.starting:
+            return self._not_locked(NotLockedReason.RESTARTED)
+        # Also one that was open when it stopped answering.
+        open_ = tuple(
+            sensor
+            for sensor, role in self._config.sensors.items()
+            if role is Role.ENTRY and sensor in self._detected
+        )
+        if open_:
+            return self._not_locked(NotLockedReason.DOOR_OPEN, open_)
+        if self.lock is LockState.JAMMED:
+            return self._not_locked(NotLockedReason.JAMMED)
+        self._locking_only = silently
+        self._deadlines[_LOCK] = now + LOCK_TIMEOUT
+        # A lock that is gone for some seconds is nothing special.
+        self._lock_awaited = self.lock is not LockState.UNLOCKED
+        if self._lock_awaited:
+            return []
+        if self._locking is not None and now - self._locking <= LOCK_TIMEOUT:
+            # Disarmed and armed again while the lock still turns.
+            return []
+        self._locking = now
+        return [LockDoor(now)]
+
+    def _not_locked(
+        self, reason: NotLockedReason, sensors: tuple[str, ...] = ()
+    ) -> list[Effect]:
+        """Tell it once: a fault of the lock comes with it, not later as well."""
+        effects: list[Effect] = [
+            NotLocked(reason, self.status is not Status.DISARMED, sensors)
+        ]
+        if reason is NotLockedReason.JAMMED:
+            effects += self._report_fault(self._config.lock, FaultReason.JAMMED)
+        if reason is NotLockedReason.UNAVAILABLE:
+            effects += self._report_fault(self._config.lock, FaultReason.UNAVAILABLE)
+        return effects
+
+    def _stop_locking(self) -> None:
+        self._deadlines.pop(_LOCK, None)
+        self._locking = None
+        self._lock_failed = False
+        self._lock_awaited = False
+        self._locked_until = None
+
+    def _on_lock_timeout(self) -> list[Effect]:
+        """The lock did not say "locked" in time."""
+        failed, told = self._lock_failed, self._locking is not None
+        self._stop_locking()
+        if self._config.lock in self._missing:
+            return []
+        if self.lock is LockState.UNAVAILABLE:
+            return self._not_locked(NotLockedReason.UNAVAILABLE)
+        if not told:
+            # It did not answer before the restart, so it was not told to lock.
+            return self._not_locked(NotLockedReason.RESTARTED)
+        return self._not_locked(NotLockedReason.FAILED if failed else NotLockedReason.TIMEOUT)
 
     # Intrusion
 
@@ -1004,8 +1189,11 @@ class Engine:
                 moments |= {first, max(first, local.replace(fold=1).astimezone(UTC))}
         return min(moment for moment in moments if moment > now)
 
-    def _on_window(self, now: datetime) -> list[Effect]:
-        """The home window started or ended (or changed in the options)."""
+    def _on_window(self, now: datetime, *, on_time: bool) -> list[Effect]:
+        """The home window started or ended (or changed in the options).
+
+        ``on_time``: just now, and not while Home Assistant was down.
+        """
         window = self._config.home_window
         if window is not None:
             self._deadlines[_WINDOW] = self._next_window_change(window, now)
@@ -1018,6 +1206,15 @@ class Engine:
                 if self.status is Status.DISARMED:
                     return self._start_arming(None, now)
                 self._arms_later = self.status is Status.TRIGGERED and self.mode is None
+            elif (
+                on_time
+                and window is not None
+                and self._config.lock_at_window
+                and self.anyone_home
+                and (self.armed or self.status is Status.DISARMED)
+            ):
+                # Once it is locked, that arms as if somebody had locked it.
+                return self._lock_door(now, silently=False)
             return []
         if (
             not self.forced
@@ -1096,6 +1293,7 @@ class Engine:
             self.held = True
             return []
         self.held = False
+        self._interrupted = False
         self.forced = mode is not None
         self.mode = mode or self._presence_mode()
         self.acknowledged = False
@@ -1130,7 +1328,10 @@ class Engine:
         self.status = ARMED[self.mode]
         self.bypassed = set(self.open_sensors(Kind.INTRUSION))
         # Opened since locking the door, and still open.
-        return self._name_left_out()
+        effects = self._name_left_out()
+        if self._config.lock_when_arming:
+            effects += self._lock_door(now, silently=True, interrupted=self._interrupted)
+        return effects
 
     def _on_intrusion_open(self, sensor: str, now: datetime) -> list[Effect]:
         if sensor in self.bypassed or self.status in (Status.DISARMED, Status.ARMING):
@@ -1408,6 +1609,13 @@ class Engine:
         self.acknowledged = False
         self.held = False
         self._arms_later = False
+        # Not any more; if the lock turns already, that arms nothing.
+        self._deadlines.pop(_LOCK, None)
+        self._lock_awaited = False
+        self._locked_until = None
+        self._locking_only = True
+        if self._lock_failed:
+            self._stop_locking()
         self.bypassed.clear()
         self._named.clear()
         self._hits.clear()
@@ -1577,8 +1785,8 @@ class Engine:
             if self.status is Status.ARMING:
                 return self._arm_now(now)
             return []
-        if key == _WINDOW:
-            return self._on_window(now)
+        if key == _LOCK:
+            return self._on_lock_timeout()
         if key == _ENTRY:
             if self.status is Status.PENDING:
                 return self._raise_intrusion((), now)
@@ -1612,6 +1820,10 @@ class Engine:
         entity = key.removeprefix(_FAULT)
         if not self._is_unavailable(entity) or not self._fault_relevant(entity):
             return []
+        if entity == self._config.lock and _LOCK in self._deadlines:
+            # One push for both.
+            self._stop_locking()
+            return self._not_locked(NotLockedReason.UNAVAILABLE)
         effects: list[Effect] = []
         if entity in self._outages:
             self._outages.discard(entity)
@@ -1699,6 +1911,11 @@ class Engine:
             "detected": sorted(self._detected),
             **({"arms_later": True} if self._arms_later else {}),
             **({"handled": handled} if handled else {}),
+            **(
+                {"locking": [self._locking.isoformat(), self._locking_only]}
+                if self._locking
+                else {}
+            ),
         }
 
     @classmethod
@@ -1801,6 +2018,10 @@ class Engine:
         detected = data.get("detected", [s for s, v in engine.sensors.items() if v is SensorState.OPEN])
         engine._detected = {s for s in detected if s in known}
         engine._arms_later = data.get("arms_later", False)
+        if (stored := data.get("locking")) and (
+            locking := read(lambda v: (datetime.fromisoformat(v[0]), v[1]), stored, "the lock")
+        ):
+            engine._locking, engine._locking_only = locking
         engine._handled = {
             s: handled
             for s, item in data.get("handled", {}).items()
@@ -1816,6 +2037,7 @@ class Engine:
         assert status is not None
         engine.status = status
         engine.mode = mode
+        engine._interrupted = status is Status.ARMING
         return engine
 
     def _start_over(self) -> None:
@@ -1825,4 +2047,5 @@ class Engine:
         counts as locking or unlocking.
         """
         self._disarm()
+        self._stop_locking()
         self.lock = self.lock_position = None

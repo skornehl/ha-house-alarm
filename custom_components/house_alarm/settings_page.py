@@ -98,7 +98,7 @@ ERR_CHANGED = "changed"
 
 # Change it with every change of the page, see CARD_VERSION in frontend.py. A test
 # compares it with the file.
-PAGE_VERSION = "5"
+PAGE_VERSION = "6"
 # A browser keeps a page under its name until it loads everything again: after an
 # update, only a new name brings the new page. The file takes the version from its address.
 PAGE_ELEMENT = f"house-alarm-settings-{PAGE_VERSION}"

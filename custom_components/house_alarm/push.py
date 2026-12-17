@@ -58,6 +58,7 @@ from .engine import (
     Incident,
     Kind,
     Mode,
+    NotLocked,
     PartitionsOff,
 )
 from .helpers import describe, option
@@ -238,7 +239,7 @@ class Pusher:
         # Swiped away again within the interval: sent once it is over.
         self._deferred: set[tuple[str, str]] = set()
         # What arming told in the current step, for one push per phone.
-        self._arming: list[ArmingWarning | PartitionsOff] = []
+        self._arming: list[ArmingWarning | PartitionsOff | NotLocked] = []
 
     @callback
     def async_start(self) -> None:
@@ -416,9 +417,14 @@ class Pusher:
             )
         elif isinstance(effect, AlarmEnded):
             self._finish(effect.incident, text(self.hass, "ended_title"), self._ended(effect))
-        elif isinstance(effect, ArmingWarning | PartitionsOff):
+        elif isinstance(effect, ArmingWarning | PartitionsOff | NotLocked):
             self._arming.append(effect)
         elif isinstance(effect, FaultReported):
+            if effect.entity == self._alarm.engine.config.lock and any(
+                isinstance(other, NotLocked) for other in self._arming
+            ):
+                # The same push says that the door is not locked, and why.
+                return
             self._send_fault(effect)
 
     @callback
@@ -430,16 +436,23 @@ class Pusher:
         effects, self._arming = self._arming, []
         parts: dict[Phone, list[str]] = {}
         left_out: set[Phone] = set()
+        unlocked: set[Phone] = set()
         for effect in effects:
             for phone in self.recipients(Kind.INTRUSION, effect.partition):
                 parts.setdefault(phone, []).append(self._arming_text(effect))
                 if isinstance(effect, ArmingWarning):
                     left_out.add(phone)
+                elif isinstance(effect, NotLocked):
+                    unlocked.add(phone)
         for phone, texts in parts.items():
             title = "arming_title" if phone in left_out else "partitions_title"
+            if phone in unlocked:
+                title = "not_locked_title"
             self._send_info([phone], text(self.hass, title), " ".join(texts))
 
-    def _arming_text(self, effect: ArmingWarning | PartitionsOff) -> str:
+    def _arming_text(self, effect: ArmingWarning | PartitionsOff | NotLocked) -> str:
+        if isinstance(effect, NotLocked):
+            return self._not_locked_text(effect)
         if isinstance(effect, PartitionsOff):
             names = ", ".join(self._alarm.partition_name(key) for key in effect.partitions)
             return render(text(self.hass, "partitions_off"), partitions=names)
@@ -456,6 +469,16 @@ class Pusher:
                 )
             )
         return " ".join(parts)
+
+    def _not_locked_text(self, effect: NotLocked) -> str:
+        """Say why the door is not locked, and what that means for the alarm."""
+        why = render(
+            text(self.hass, f"not_locked_{effect.reason.value}"),
+            lock=self._alarm.name(self._alarm.engine.config.lock),
+            sensors=self._names(effect.sensors),
+        )
+        armed = "not_locked_armed" if effect.armed else "not_locked_disarmed"
+        return f"{why} {text(self.hass, armed)}"
 
     def _ended(self, effect: AlarmEnded) -> str:
         alarm = self.alarm_texts(effect.incident)[0]
